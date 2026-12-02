@@ -36,7 +36,7 @@ variable "serve_image" {
 variable "serve_gate_passed" {
   type        = bool
   default     = null
-  description = "Records that the explicit serve_image passed its gate (ADR 0124 D7: the authorization-equivalence and /v1 compatibility tests), for a serve_image set explicitly only. Set it to true only for the exact image serve_image names, once that image has passed. With serve_image unset it must stay null: a release image's gate comes from that release's own serve_gate_passed in MANIFEST.json, never from this input. Null, the default, records no gate. With the gate recorded (and mode = \"production\"), ca-edge sends its serve routes to ca-serve instead of ca-api, so setting or unsetting it rolls a new ca-edge revision."
+  description = "Records that the explicit serve_image passed its gate (ADR 0124 D7: the authorization-equivalence and /v1 compatibility tests), for a serve_image set explicitly only. Set it to true only for the exact image serve_image names, once that image has passed. With serve_image unset it must stay null: a release image's gate comes from that release's own serve_gate_passed in MANIFEST.json, never from this input. Null, the default, records no gate. With the gate recorded (and mode = \"production\"), ca-edge sends its serve routes to ca-serve instead of ca-api, and ca-frontend gets ca-serve's origin for its browse and export calls (and, with builtin_auth_api, the audience for the tokens it presents there). So setting or unsetting it rolls a new ca-edge revision and a new ca-frontend revision."
 
   validation {
     condition     = var.serve_gate_passed == null || var.serve_image != null

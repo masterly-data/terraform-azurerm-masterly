@@ -203,6 +203,13 @@ locals {
   # MASTERLY_DPOP_INTERNAL_ORIGIN, the URL every session's DPoP proof must name (main.tf).
   api_internal_origin = local.api_in_app_environment ? "https://${local.api_cross_environment_host}" : "http://ca-api"
 
+  # The origin ca-frontend's BFF calls ca-serve on for browse and export (MASTERLY_SERVE_BASE_URL,
+  # main.tf), built the way api_internal_origin is: ca-serve runs in ca-api's environment, so it is
+  # http://ca-serve by default and https://ca-serve.<app default domain> with api_environment = "app",
+  # the host ca-edge's serve cluster uses (edge.tf). From the environment's default domain, never
+  # from module.serve's fqdn, for the reason above. Only read when local.serve_gate_recorded is true.
+  serve_internal_origin = local.api_in_app_environment ? "https://ca-serve.${try(module.environments["app"].default_domain, "")}" : "http://ca-serve"
+
   # The certificate identities go on the environment that runs the app they serve, and nowhere
   # else; concat(frontend, edge), the order module.aca_env always had.
   # The add-on environments run neither app, so they carry no identity at all: in the extension

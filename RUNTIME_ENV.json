@@ -78,7 +78,9 @@
         "MASTERLY_OIDC_REDIRECT_URI",
         "MASTERLY_OIDC_SCOPES",
         "MASTERLY_PUBLIC_API_URL",
-        "MASTERLY_REGION"
+        "MASTERLY_REGION",
+        "MASTERLY_SERVE_AUDIENCE",
+        "MASTERLY_SERVE_BASE_URL"
       ],
       "env_secret_refs": [
         "MASTERLY_BFF_DPOP_KEY",

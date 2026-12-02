@@ -1207,13 +1207,33 @@ either way is a narrower door:
     timeout, rate-limit descriptors (they still draw on the one `/v1` limiter), `jwt_authn`
     requirement and, with `edge.workload_token`, its token metadata: `ca-serve` checks the same
     workload-token audience as `ca-api`. `/v1`, `/mcp` and every other route stay on `ca-api`.
+  - **`ca-frontend`'s half, on the same gate.** The BFF sends browse and export to the origin in
+    `MASTERLY_SERVE_BASE_URL`, and everything else to `MASTERLY_API_BASE_URL`; with the first unset
+    it sends everything to `ca-api`. Gate not recorded, `ca-frontend` gets neither
+    `MASTERLY_SERVE_BASE_URL` nor `MASTERLY_SERVE_AUDIENCE`, and its env is exactly what earlier
+    versions set. Gate recorded, it gets `MASTERLY_SERVE_BASE_URL`: `http://ca-serve` in the
+    default placement, or `https://ca-serve.<app environment domain>` with
+    `api_environment = "app"`, the host the edge's `ca-serve` cluster uses, built from the short
+    name or the environment's default domain and never from `ca-serve`'s fqdn (which Azure can
+    report in the external form, which the proxy answers with `404`). With `builtin_auth_api` on,
+    it also gets `MASTERLY_SERVE_AUDIENCE`, `builtin_auth.client_id`, the audience `ca-serve`
+    verifies (`docs/identity.md`). `MASTERLY_API_BASE_URL` does not change.
   - **What flips it.** The gate is recorded only with `mode = "production"`, a serve image, and
     that image's own record that it passed its gate (ADR 0124 D7): `serve_gate_passed = true`
     beside `serve_image`, or, with no `serve_image`, `serve_gate_passed` on the release's entry in
     `MANIFEST.json`. A release's gate never covers an explicit `serve_image`, and demo mode never
-    records one. Flipping it either way changes the Envoy configuration, so the next apply **rolls
-    a new `ca-edge` revision**. To go back to `ca-api`, pin the previous module version (or, for
-    an explicit image, unset `serve_gate_passed`) and apply.
+    records one. Flipping it either way changes the Envoy configuration and `ca-frontend`'s env,
+    so the next apply **rolls a new `ca-edge` revision and a new `ca-frontend` revision**. To go
+    back to `ca-api`, pin the previous module version (or, for an explicit image, unset
+    `serve_gate_passed`) and apply.
+  - **The order within one apply.** `ca-frontend`'s revision is created or updated only after
+    `ca-serve`'s create or update has finished, so an apply that creates `ca-serve` and records its
+    gate at once does not give the BFF an origin that does not exist yet. This holds in every
+    apply that changes `ca-serve`, whatever the gate: if `ca-serve`'s change fails, that apply
+    leaves `ca-frontend` as it was. `ca-edge`'s revision is not ordered after `ca-serve`: in such
+    an apply its serve routes can fail until `ca-serve` answers. With an explicit `serve_image`,
+    you can avoid that by applying the image first and `serve_gate_passed = true` in a second
+    apply.
   A request no serve route matches, another method or another path under `/v1`, takes the `/v1`
   route as before. The list is read from the module's own files at plan time, never fetched, and
   `scripts/check_edge_serve_routes.py` holds it to reads (`GET`, `HEAD`, `POST`) under `/v1/`.

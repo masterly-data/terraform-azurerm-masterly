@@ -100,7 +100,7 @@ locals {
   )
 
   # ca-api gated: the switch, with builtin_auth set (builtin_auth_api's validation refuses it
-  # without). main.tf reads the switch only through this and the two env maps below.
+  # without). main.tf reads the switch only through this and the env maps below.
   workload_trust_enabled = local.builtin_auth_enabled && var.builtin_auth_api
 
   # ca-frontend's half of the L1 token, merged into local.frontend_env (main.tf): the audience its
@@ -109,10 +109,20 @@ locals {
   # which a v2.0 token carries as aud; an api:// form would need an allowed_additional_audience
   # entry. AZURE_CLIENT_ID names the frontend's identity because ca-frontend can carry a second
   # one, the pull identity (registry_identity_id), and a token request that names none is then
-  # ambiguous. MASTERLY_SERVE_AUDIENCE waits for ca-serve's gate.
+  # ambiguous. MASTERLY_SERVE_AUDIENCE is frontend_serve_token_env's, below.
   workload_token_env = local.workload_trust_enabled ? {
     MASTERLY_API_AUDIENCE = var.builtin_auth.client_id
     AZURE_CLIENT_ID       = module.frontend_identity.client_id
+  } : {}
+
+  # The audience ca-frontend requests its workload token for when the BFF calls ca-serve (browse
+  # and export, ADR 0120 §2), merged into local.frontend_env right after workload_token_env. The
+  # value ca-serve verifies as MASTERLY_WORKLOAD_API_AUDIENCE (serve_env below), never another, so
+  # the two cannot drift and the token admits no more callers than ca-api's. Set only with ca-api's
+  # gate on and ca-serve's gate recorded (local.serve_gate_recorded, identity.tf), the same gate
+  # that gives the BFF ca-serve's origin; without either it is unset.
+  frontend_serve_token_env = local.workload_trust_enabled && local.serve_gate_recorded ? {
+    MASTERLY_SERVE_AUDIENCE = var.builtin_auth.client_id
   } : {}
 
   # ca-api's half, merged into local.api_env (main.tf): the trust it verifies the L1 token
@@ -134,10 +144,11 @@ locals {
   # ca-serve's whole env (module.serve, main.tf): the identity it runs as, and the same L1 trust
   # ca-api verifies, so the two agree on every key. AZURE_CLIENT_ID names the serve identity because
   # ca-serve can carry a second one, the pull identity (registry_identity_id). Nothing else: its data,
-  # queue, signing-key and ACS settings wait for their grants (MAS-5678, MAS-5679), and
-  # MASTERLY_SERVE_AUDIENCE for the route switch (MAS-5680). Here rather than in main.tf, so main.tf
-  # still reads local.workload_trust_env once, through ca-api's env. Empty without ca-serve, whose
-  # identity then may not exist.
+  # queue, signing-key and ACS settings wait for their grants (MAS-5678, MAS-5679). Not
+  # MASTERLY_SERVE_AUDIENCE either: that is the caller's, ca-frontend's (frontend_serve_token_env
+  # above), and the value ca-serve checks it against is this env's MASTERLY_WORKLOAD_API_AUDIENCE.
+  # Here rather than in main.tf, so main.tf still reads local.workload_trust_env once, through
+  # ca-api's env. Empty without ca-serve, whose identity then may not exist.
   serve_env = local.serve_app ? merge(
     { AZURE_CLIENT_ID = module.serve_identity[0].client_id },
     local.workload_trust_env,

@@ -147,7 +147,9 @@ locals {
   # (ADR 0124 D7): serve_gate_passed = true beside an explicit serve_image, or, with no explicit
   # image, the release's serve_gate_passed in MANIFEST.json. A release's gate never covers an
   # explicit image, and demo mode never records one. ca-edge reads it (edge.tf): true sends the
-  # serve routes to ca-serve, false keeps them on ca-api. MAS-5821 will build on it too.
+  # serve routes to ca-serve, false keeps them on ca-api. So does ca-frontend: true gives its BFF
+  # ca-serve's origin as MASTERLY_SERVE_BASE_URL (main.tf) and, with builtin_auth_api, the audience
+  # MASTERLY_SERVE_AUDIENCE (builtin-auth.tf); false sets neither, and the BFF calls ca-api for all.
   serve_gate_recorded = local.serve_app && (var.serve_image != null ? var.serve_gate_passed == true : module.release_channel.serve_gate_passed == true)
 }
 

@@ -229,7 +229,7 @@ run "builtin_auth_api_off_gates_the_frontend_only" {
         lookup(local.frontend_env, "AZURE_CLIENT_ID", "") == lookup(local.api_env, "MASTERLY_WORKLOAD_FRONTEND_CLIENT_ID", "")
       )
     ) && !contains(keys(local.frontend_env), "MASTERLY_SERVE_AUDIENCE")
-    error_message = "ca-api's L1 trust must be whole or absent: none of the six MASTERLY_WORKLOAD_* settings, or all six with the issuer, audience, frontend client id and JWKS URI non-empty, the edge client id empty exactly without edge, the recovery client id empty, the non-empty client ids distinct, MASTERLY_L1_TOKEN_REQUIRED = \"true\" with them, and ca-frontend's audience and identity the ones ca-api verifies. MASTERLY_SERVE_AUDIENCE is never set."
+    error_message = "ca-api's L1 trust must be whole or absent: none of the six MASTERLY_WORKLOAD_* settings, or all six with the issuer, audience, frontend client id and JWKS URI non-empty, the edge client id empty exactly without edge, the recovery client id empty, the non-empty client ids distinct, MASTERLY_L1_TOKEN_REQUIRED = \"true\" with them, and ca-frontend's audience and identity the ones ca-api verifies. MASTERLY_SERVE_AUDIENCE is not set without a recorded serve gate."
   }
 
   assert {
@@ -515,7 +515,7 @@ run "builtin_auth_api_off_leaves_the_edge_unchanged" {
         lookup(local.frontend_env, "AZURE_CLIENT_ID", "") == lookup(local.api_env, "MASTERLY_WORKLOAD_FRONTEND_CLIENT_ID", "")
       )
     ) && !contains(keys(local.frontend_env), "MASTERLY_SERVE_AUDIENCE")
-    error_message = "ca-api's L1 trust must be whole or absent: none of the six MASTERLY_WORKLOAD_* settings, or all six with the issuer, audience, frontend client id and JWKS URI non-empty, the edge client id empty exactly without edge, the recovery client id empty, the non-empty client ids distinct, MASTERLY_L1_TOKEN_REQUIRED = \"true\" with them, and ca-frontend's audience and identity the ones ca-api verifies. MASTERLY_SERVE_AUDIENCE is never set."
+    error_message = "ca-api's L1 trust must be whole or absent: none of the six MASTERLY_WORKLOAD_* settings, or all six with the issuer, audience, frontend client id and JWKS URI non-empty, the edge client id empty exactly without edge, the recovery client id empty, the non-empty client ids distinct, MASTERLY_L1_TOKEN_REQUIRED = \"true\" with them, and ca-frontend's audience and identity the ones ca-api verifies. MASTERLY_SERVE_AUDIENCE is not set without a recorded serve gate."
   }
 }
 
@@ -641,7 +641,7 @@ run "builtin_auth_api_on_admits_only_the_frontend_identity" {
       local.api_env["MASTERLY_WORKLOAD_FRONTEND_CLIENT_ID"] == module.frontend_identity.client_id &&
       !contains(keys(local.frontend_env), "MASTERLY_SERVE_AUDIENCE")
     )
-    error_message = "With builtin_auth_api = true and edge unset, ca-api's L1 trust must be the gate's v2.0 issuer and the tenant's v2.0 JWKS, builtin_auth.client_id as the audience the frontend requests, the frontend identity, empty edge and recovery client ids, and MASTERLY_L1_TOKEN_REQUIRED = \"true\"; MASTERLY_SERVE_AUDIENCE stays unset."
+    error_message = "With builtin_auth_api = true and edge unset, ca-api's L1 trust must be the gate's v2.0 issuer and the tenant's v2.0 JWKS, builtin_auth.client_id as the audience the frontend requests, the frontend identity, empty edge and recovery client ids, and MASTERLY_L1_TOKEN_REQUIRED = \"true\"; MASTERLY_SERVE_AUDIENCE stays unset without a recorded serve gate."
   }
 
   # The L1 trust, whole or absent (the header).
@@ -662,7 +662,7 @@ run "builtin_auth_api_on_admits_only_the_frontend_identity" {
         lookup(local.frontend_env, "AZURE_CLIENT_ID", "") == lookup(local.api_env, "MASTERLY_WORKLOAD_FRONTEND_CLIENT_ID", "")
       )
     ) && !contains(keys(local.frontend_env), "MASTERLY_SERVE_AUDIENCE")
-    error_message = "ca-api's L1 trust must be whole or absent: none of the six MASTERLY_WORKLOAD_* settings, or all six with the issuer, audience, frontend client id and JWKS URI non-empty, the edge client id empty exactly without edge, the recovery client id empty, the non-empty client ids distinct, MASTERLY_L1_TOKEN_REQUIRED = \"true\" with them, and ca-frontend's audience and identity the ones ca-api verifies. MASTERLY_SERVE_AUDIENCE is never set."
+    error_message = "ca-api's L1 trust must be whole or absent: none of the six MASTERLY_WORKLOAD_* settings, or all six with the issuer, audience, frontend client id and JWKS URI non-empty, the edge client id empty exactly without edge, the recovery client id empty, the non-empty client ids distinct, MASTERLY_L1_TOKEN_REQUIRED = \"true\" with them, and ca-frontend's audience and identity the ones ca-api verifies. MASTERLY_SERVE_AUDIENCE is not set without a recorded serve gate."
   }
 
   # Turning the switch on changes nothing else: the frontend's configuration is the off run's
@@ -1035,7 +1035,7 @@ run "builtin_auth_api_on_admits_the_frontend_and_edge_identities" {
         lookup(local.frontend_env, "AZURE_CLIENT_ID", "") == lookup(local.api_env, "MASTERLY_WORKLOAD_FRONTEND_CLIENT_ID", "")
       )
     ) && !contains(keys(local.frontend_env), "MASTERLY_SERVE_AUDIENCE")
-    error_message = "ca-api's L1 trust must be whole or absent: none of the six MASTERLY_WORKLOAD_* settings, or all six with the issuer, audience, frontend client id and JWKS URI non-empty, the edge client id empty exactly without edge, the recovery client id empty, the non-empty client ids distinct, MASTERLY_L1_TOKEN_REQUIRED = \"true\" with them, and ca-frontend's audience and identity the ones ca-api verifies. MASTERLY_SERVE_AUDIENCE is never set."
+    error_message = "ca-api's L1 trust must be whole or absent: none of the six MASTERLY_WORKLOAD_* settings, or all six with the issuer, audience, frontend client id and JWKS URI non-empty, the edge client id empty exactly without edge, the recovery client id empty, the non-empty client ids distinct, MASTERLY_L1_TOKEN_REQUIRED = \"true\" with them, and ca-frontend's audience and identity the ones ca-api verifies. MASTERLY_SERVE_AUDIENCE is not set without a recorded serve gate."
   }
 }
 
@@ -1111,7 +1111,7 @@ run "builtin_auth_api_alerts_on_api_auth_config_writes" {
         lookup(local.frontend_env, "AZURE_CLIENT_ID", "") == lookup(local.api_env, "MASTERLY_WORKLOAD_FRONTEND_CLIENT_ID", "")
       )
     ) && !contains(keys(local.frontend_env), "MASTERLY_SERVE_AUDIENCE")
-    error_message = "ca-api's L1 trust must be whole or absent: none of the six MASTERLY_WORKLOAD_* settings, or all six with the issuer, audience, frontend client id and JWKS URI non-empty, the edge client id empty exactly without edge, the recovery client id empty, the non-empty client ids distinct, MASTERLY_L1_TOKEN_REQUIRED = \"true\" with them, and ca-frontend's audience and identity the ones ca-api verifies. MASTERLY_SERVE_AUDIENCE is never set."
+    error_message = "ca-api's L1 trust must be whole or absent: none of the six MASTERLY_WORKLOAD_* settings, or all six with the issuer, audience, frontend client id and JWKS URI non-empty, the edge client id empty exactly without edge, the recovery client id empty, the non-empty client ids distinct, MASTERLY_L1_TOKEN_REQUIRED = \"true\" with them, and ca-frontend's audience and identity the ones ca-api verifies. MASTERLY_SERVE_AUDIENCE is not set without a recorded serve gate."
   }
 }
 
@@ -1281,7 +1281,7 @@ run "builtin_auth_recovery_turns_off_the_frontend_and_api_gates" {
         lookup(local.frontend_env, "AZURE_CLIENT_ID", "") == lookup(local.api_env, "MASTERLY_WORKLOAD_FRONTEND_CLIENT_ID", "")
       )
     ) && !contains(keys(local.frontend_env), "MASTERLY_SERVE_AUDIENCE")
-    error_message = "ca-api's L1 trust must be whole or absent: none of the six MASTERLY_WORKLOAD_* settings, or all six with the issuer, audience, frontend client id and JWKS URI non-empty, the edge client id empty exactly without edge, the recovery client id empty, the non-empty client ids distinct, MASTERLY_L1_TOKEN_REQUIRED = \"true\" with them, and ca-frontend's audience and identity the ones ca-api verifies. MASTERLY_SERVE_AUDIENCE is never set."
+    error_message = "ca-api's L1 trust must be whole or absent: none of the six MASTERLY_WORKLOAD_* settings, or all six with the issuer, audience, frontend client id and JWKS URI non-empty, the edge client id empty exactly without edge, the recovery client id empty, the non-empty client ids distinct, MASTERLY_L1_TOKEN_REQUIRED = \"true\" with them, and ca-frontend's audience and identity the ones ca-api verifies. MASTERLY_SERVE_AUDIENCE is not set without a recorded serve gate."
   }
 }
 
@@ -1342,7 +1342,7 @@ run "builtin_auth_api_workers_env_with_the_window_closed" {
         lookup(local.frontend_env, "AZURE_CLIENT_ID", "") == lookup(local.api_env, "MASTERLY_WORKLOAD_FRONTEND_CLIENT_ID", "")
       )
     ) && !contains(keys(local.frontend_env), "MASTERLY_SERVE_AUDIENCE")
-    error_message = "ca-api's L1 trust must be whole or absent: none of the six MASTERLY_WORKLOAD_* settings, or all six with the issuer, audience, frontend client id and JWKS URI non-empty, the edge client id empty exactly without edge, the recovery client id empty, the non-empty client ids distinct, MASTERLY_L1_TOKEN_REQUIRED = \"true\" with them, and ca-frontend's audience and identity the ones ca-api verifies. MASTERLY_SERVE_AUDIENCE is never set."
+    error_message = "ca-api's L1 trust must be whole or absent: none of the six MASTERLY_WORKLOAD_* settings, or all six with the issuer, audience, frontend client id and JWKS URI non-empty, the edge client id empty exactly without edge, the recovery client id empty, the non-empty client ids distinct, MASTERLY_L1_TOKEN_REQUIRED = \"true\" with them, and ca-frontend's audience and identity the ones ca-api verifies. MASTERLY_SERVE_AUDIENCE is not set without a recorded serve gate."
   }
 }
 
@@ -1409,7 +1409,7 @@ run "builtin_auth_recovery_leaves_the_workers_env_unchanged" {
         lookup(local.frontend_env, "AZURE_CLIENT_ID", "") == lookup(local.api_env, "MASTERLY_WORKLOAD_FRONTEND_CLIENT_ID", "")
       )
     ) && !contains(keys(local.frontend_env), "MASTERLY_SERVE_AUDIENCE")
-    error_message = "ca-api's L1 trust must be whole or absent: none of the six MASTERLY_WORKLOAD_* settings, or all six with the issuer, audience, frontend client id and JWKS URI non-empty, the edge client id empty exactly without edge, the recovery client id empty, the non-empty client ids distinct, MASTERLY_L1_TOKEN_REQUIRED = \"true\" with them, and ca-frontend's audience and identity the ones ca-api verifies. MASTERLY_SERVE_AUDIENCE is never set."
+    error_message = "ca-api's L1 trust must be whole or absent: none of the six MASTERLY_WORKLOAD_* settings, or all six with the issuer, audience, frontend client id and JWKS URI non-empty, the edge client id empty exactly without edge, the recovery client id empty, the non-empty client ids distinct, MASTERLY_L1_TOKEN_REQUIRED = \"true\" with them, and ca-frontend's audience and identity the ones ca-api verifies. MASTERLY_SERVE_AUDIENCE is not set without a recorded serve gate."
   }
 }
 
@@ -1458,7 +1458,7 @@ run "builtin_auth_recovery_without_builtin_auth_api_turns_off_the_frontend_only"
         lookup(local.frontend_env, "AZURE_CLIENT_ID", "") == lookup(local.api_env, "MASTERLY_WORKLOAD_FRONTEND_CLIENT_ID", "")
       )
     ) && !contains(keys(local.frontend_env), "MASTERLY_SERVE_AUDIENCE")
-    error_message = "ca-api's L1 trust must be whole or absent: none of the six MASTERLY_WORKLOAD_* settings, or all six with the issuer, audience, frontend client id and JWKS URI non-empty, the edge client id empty exactly without edge, the recovery client id empty, the non-empty client ids distinct, MASTERLY_L1_TOKEN_REQUIRED = \"true\" with them, and ca-frontend's audience and identity the ones ca-api verifies. MASTERLY_SERVE_AUDIENCE is never set."
+    error_message = "ca-api's L1 trust must be whole or absent: none of the six MASTERLY_WORKLOAD_* settings, or all six with the issuer, audience, frontend client id and JWKS URI non-empty, the edge client id empty exactly without edge, the recovery client id empty, the non-empty client ids distinct, MASTERLY_L1_TOKEN_REQUIRED = \"true\" with them, and ca-frontend's audience and identity the ones ca-api verifies. MASTERLY_SERVE_AUDIENCE is not set without a recorded serve gate."
   }
 }
 
@@ -1500,7 +1500,7 @@ run "builtin_auth_recovery_expired_restores_the_frontend_and_api_gates" {
         lookup(local.frontend_env, "AZURE_CLIENT_ID", "") == lookup(local.api_env, "MASTERLY_WORKLOAD_FRONTEND_CLIENT_ID", "")
       )
     ) && !contains(keys(local.frontend_env), "MASTERLY_SERVE_AUDIENCE")
-    error_message = "ca-api's L1 trust must be whole or absent: none of the six MASTERLY_WORKLOAD_* settings, or all six with the issuer, audience, frontend client id and JWKS URI non-empty, the edge client id empty exactly without edge, the recovery client id empty, the non-empty client ids distinct, MASTERLY_L1_TOKEN_REQUIRED = \"true\" with them, and ca-frontend's audience and identity the ones ca-api verifies. MASTERLY_SERVE_AUDIENCE is never set."
+    error_message = "ca-api's L1 trust must be whole or absent: none of the six MASTERLY_WORKLOAD_* settings, or all six with the issuer, audience, frontend client id and JWKS URI non-empty, the edge client id empty exactly without edge, the recovery client id empty, the non-empty client ids distinct, MASTERLY_L1_TOKEN_REQUIRED = \"true\" with them, and ca-frontend's audience and identity the ones ca-api verifies. MASTERLY_SERVE_AUDIENCE is not set without a recorded serve gate."
   }
 
   expect_failures = [check.builtin_auth_recovery_window_has_expired]
@@ -1603,7 +1603,7 @@ run "builtin_auth_api_gates_the_internal_api_with_edge" {
         lookup(local.frontend_env, "AZURE_CLIENT_ID", "") == lookup(local.api_env, "MASTERLY_WORKLOAD_FRONTEND_CLIENT_ID", "")
       )
     ) && !contains(keys(local.frontend_env), "MASTERLY_SERVE_AUDIENCE")
-    error_message = "ca-api's L1 trust must be whole or absent: none of the six MASTERLY_WORKLOAD_* settings, or all six with the issuer, audience, frontend client id and JWKS URI non-empty, the edge client id empty exactly without edge, the recovery client id empty, the non-empty client ids distinct, MASTERLY_L1_TOKEN_REQUIRED = \"true\" with them, and ca-frontend's audience and identity the ones ca-api verifies. MASTERLY_SERVE_AUDIENCE is never set."
+    error_message = "ca-api's L1 trust must be whole or absent: none of the six MASTERLY_WORKLOAD_* settings, or all six with the issuer, audience, frontend client id and JWKS URI non-empty, the edge client id empty exactly without edge, the recovery client id empty, the non-empty client ids distinct, MASTERLY_L1_TOKEN_REQUIRED = \"true\" with them, and ca-frontend's audience and identity the ones ca-api verifies. MASTERLY_SERVE_AUDIENCE is not set without a recorded serve gate."
   }
 }
 
@@ -1733,7 +1733,7 @@ run "builtin_auth_api_admits_no_other_application" {
         lookup(local.frontend_env, "AZURE_CLIENT_ID", "") == lookup(local.api_env, "MASTERLY_WORKLOAD_FRONTEND_CLIENT_ID", "")
       )
     ) && !contains(keys(local.frontend_env), "MASTERLY_SERVE_AUDIENCE")
-    error_message = "ca-api's L1 trust must be whole or absent: none of the six MASTERLY_WORKLOAD_* settings, or all six with the issuer, audience, frontend client id and JWKS URI non-empty, the edge client id empty exactly without edge, the recovery client id empty, the non-empty client ids distinct, MASTERLY_L1_TOKEN_REQUIRED = \"true\" with them, and ca-frontend's audience and identity the ones ca-api verifies. MASTERLY_SERVE_AUDIENCE is never set."
+    error_message = "ca-api's L1 trust must be whole or absent: none of the six MASTERLY_WORKLOAD_* settings, or all six with the issuer, audience, frontend client id and JWKS URI non-empty, the edge client id empty exactly without edge, the recovery client id empty, the non-empty client ids distinct, MASTERLY_L1_TOKEN_REQUIRED = \"true\" with them, and ca-frontend's audience and identity the ones ca-api verifies. MASTERLY_SERVE_AUDIENCE is not set without a recorded serve gate."
   }
 
   expect_failures = [check.builtin_auth_api_entries_are_ignored]
@@ -1783,7 +1783,7 @@ run "builtin_auth_api_warns_when_the_registration_is_in_another_tenant" {
         lookup(local.frontend_env, "AZURE_CLIENT_ID", "") == lookup(local.api_env, "MASTERLY_WORKLOAD_FRONTEND_CLIENT_ID", "")
       )
     ) && !contains(keys(local.frontend_env), "MASTERLY_SERVE_AUDIENCE")
-    error_message = "ca-api's L1 trust must be whole or absent: none of the six MASTERLY_WORKLOAD_* settings, or all six with the issuer, audience, frontend client id and JWKS URI non-empty, the edge client id empty exactly without edge, the recovery client id empty, the non-empty client ids distinct, MASTERLY_L1_TOKEN_REQUIRED = \"true\" with them, and ca-frontend's audience and identity the ones ca-api verifies. MASTERLY_SERVE_AUDIENCE is never set."
+    error_message = "ca-api's L1 trust must be whole or absent: none of the six MASTERLY_WORKLOAD_* settings, or all six with the issuer, audience, frontend client id and JWKS URI non-empty, the edge client id empty exactly without edge, the recovery client id empty, the non-empty client ids distinct, MASTERLY_L1_TOKEN_REQUIRED = \"true\" with them, and ca-frontend's audience and identity the ones ca-api verifies. MASTERLY_SERVE_AUDIENCE is not set without a recorded serve gate."
   }
 
   expect_failures = [check.builtin_auth_tenant_is_the_deployment_tenant]
@@ -1829,7 +1829,7 @@ run "builtin_auth_api_off_does_not_check_the_tenant" {
         lookup(local.frontend_env, "AZURE_CLIENT_ID", "") == lookup(local.api_env, "MASTERLY_WORKLOAD_FRONTEND_CLIENT_ID", "")
       )
     ) && !contains(keys(local.frontend_env), "MASTERLY_SERVE_AUDIENCE")
-    error_message = "ca-api's L1 trust must be whole or absent: none of the six MASTERLY_WORKLOAD_* settings, or all six with the issuer, audience, frontend client id and JWKS URI non-empty, the edge client id empty exactly without edge, the recovery client id empty, the non-empty client ids distinct, MASTERLY_L1_TOKEN_REQUIRED = \"true\" with them, and ca-frontend's audience and identity the ones ca-api verifies. MASTERLY_SERVE_AUDIENCE is never set."
+    error_message = "ca-api's L1 trust must be whole or absent: none of the six MASTERLY_WORKLOAD_* settings, or all six with the issuer, audience, frontend client id and JWKS URI non-empty, the edge client id empty exactly without edge, the recovery client id empty, the non-empty client ids distinct, MASTERLY_L1_TOKEN_REQUIRED = \"true\" with them, and ca-frontend's audience and identity the ones ca-api verifies. MASTERLY_SERVE_AUDIENCE is not set without a recorded serve gate."
   }
 }
 
@@ -1864,7 +1864,7 @@ run "api_401_alert_absent_with_builtin_auth_api_off" {
         lookup(local.frontend_env, "AZURE_CLIENT_ID", "") == lookup(local.api_env, "MASTERLY_WORKLOAD_FRONTEND_CLIENT_ID", "")
       )
     ) && !contains(keys(local.frontend_env), "MASTERLY_SERVE_AUDIENCE")
-    error_message = "ca-api's L1 trust must be whole or absent: none of the six MASTERLY_WORKLOAD_* settings, or all six with the issuer, audience, frontend client id and JWKS URI non-empty, the edge client id empty exactly without edge, the recovery client id empty, the non-empty client ids distinct, MASTERLY_L1_TOKEN_REQUIRED = \"true\" with them, and ca-frontend's audience and identity the ones ca-api verifies. MASTERLY_SERVE_AUDIENCE is never set."
+    error_message = "ca-api's L1 trust must be whole or absent: none of the six MASTERLY_WORKLOAD_* settings, or all six with the issuer, audience, frontend client id and JWKS URI non-empty, the edge client id empty exactly without edge, the recovery client id empty, the non-empty client ids distinct, MASTERLY_L1_TOKEN_REQUIRED = \"true\" with them, and ca-frontend's audience and identity the ones ca-api verifies. MASTERLY_SERVE_AUDIENCE is not set without a recorded serve gate."
   }
 }
 
@@ -1902,7 +1902,7 @@ run "api_401_alert_planned_with_builtin_auth_api_on" {
         lookup(local.frontend_env, "AZURE_CLIENT_ID", "") == lookup(local.api_env, "MASTERLY_WORKLOAD_FRONTEND_CLIENT_ID", "")
       )
     ) && !contains(keys(local.frontend_env), "MASTERLY_SERVE_AUDIENCE")
-    error_message = "ca-api's L1 trust must be whole or absent: none of the six MASTERLY_WORKLOAD_* settings, or all six with the issuer, audience, frontend client id and JWKS URI non-empty, the edge client id empty exactly without edge, the recovery client id empty, the non-empty client ids distinct, MASTERLY_L1_TOKEN_REQUIRED = \"true\" with them, and ca-frontend's audience and identity the ones ca-api verifies. MASTERLY_SERVE_AUDIENCE is never set."
+    error_message = "ca-api's L1 trust must be whole or absent: none of the six MASTERLY_WORKLOAD_* settings, or all six with the issuer, audience, frontend client id and JWKS URI non-empty, the edge client id empty exactly without edge, the recovery client id empty, the non-empty client ids distinct, MASTERLY_L1_TOKEN_REQUIRED = \"true\" with them, and ca-frontend's audience and identity the ones ca-api verifies. MASTERLY_SERVE_AUDIENCE is not set without a recorded serve gate."
   }
 }
 
@@ -1937,7 +1937,7 @@ run "api_401_alert_planned_with_diagnostics_explicitly_off" {
         lookup(local.frontend_env, "AZURE_CLIENT_ID", "") == lookup(local.api_env, "MASTERLY_WORKLOAD_FRONTEND_CLIENT_ID", "")
       )
     ) && !contains(keys(local.frontend_env), "MASTERLY_SERVE_AUDIENCE")
-    error_message = "ca-api's L1 trust must be whole or absent: none of the six MASTERLY_WORKLOAD_* settings, or all six with the issuer, audience, frontend client id and JWKS URI non-empty, the edge client id empty exactly without edge, the recovery client id empty, the non-empty client ids distinct, MASTERLY_L1_TOKEN_REQUIRED = \"true\" with them, and ca-frontend's audience and identity the ones ca-api verifies. MASTERLY_SERVE_AUDIENCE is never set."
+    error_message = "ca-api's L1 trust must be whole or absent: none of the six MASTERLY_WORKLOAD_* settings, or all six with the issuer, audience, frontend client id and JWKS URI non-empty, the edge client id empty exactly without edge, the recovery client id empty, the non-empty client ids distinct, MASTERLY_L1_TOKEN_REQUIRED = \"true\" with them, and ca-frontend's audience and identity the ones ca-api verifies. MASTERLY_SERVE_AUDIENCE is not set without a recorded serve gate."
   }
 }
 
@@ -1997,6 +1997,6 @@ run "api_401_alert_watches_ca_api_401s" {
         lookup(local.frontend_env, "AZURE_CLIENT_ID", "") == lookup(local.api_env, "MASTERLY_WORKLOAD_FRONTEND_CLIENT_ID", "")
       )
     ) && !contains(keys(local.frontend_env), "MASTERLY_SERVE_AUDIENCE")
-    error_message = "ca-api's L1 trust must be whole or absent: none of the six MASTERLY_WORKLOAD_* settings, or all six with the issuer, audience, frontend client id and JWKS URI non-empty, the edge client id empty exactly without edge, the recovery client id empty, the non-empty client ids distinct, MASTERLY_L1_TOKEN_REQUIRED = \"true\" with them, and ca-frontend's audience and identity the ones ca-api verifies. MASTERLY_SERVE_AUDIENCE is never set."
+    error_message = "ca-api's L1 trust must be whole or absent: none of the six MASTERLY_WORKLOAD_* settings, or all six with the issuer, audience, frontend client id and JWKS URI non-empty, the edge client id empty exactly without edge, the recovery client id empty, the non-empty client ids distinct, MASTERLY_L1_TOKEN_REQUIRED = \"true\" with them, and ca-frontend's audience and identity the ones ca-api verifies. MASTERLY_SERVE_AUDIENCE is not set without a recorded serve gate."
   }
 }

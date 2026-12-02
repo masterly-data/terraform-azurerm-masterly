@@ -203,8 +203,11 @@ the api's gate. The application still authenticates every caller as `identity_bi
   `MASTERLY_WORKLOAD_EDGE_CLIENT_ID` (`ca-edge`'s identity with `edge`, empty without it),
   `MASTERLY_WORKLOAD_RECOVERY_CLIENT_ID` (empty until `ca-recovery` exists), and
   `MASTERLY_L1_TOKEN_REQUIRED = "true"`. `ca-serve`, where it exists, gets the same trust, each
-  value equal to `ca-api`'s. Off, none of them is set. `MASTERLY_SERVE_AUDIENCE` is left unset
-  until `ca-serve` has a gate of its own.
+  value equal to `ca-api`'s. Off, none of them is set. Once `ca-serve`'s gate is recorded
+  (`serve_gate_passed`; `docs/networking.md`, "The ca-serve routes"), `ca-frontend` also gets
+  `MASTERLY_SERVE_AUDIENCE`, the audience it requests its token for when it calls `ca-serve`:
+  `builtin_auth.client_id`, the same value `ca-serve` verifies as `MASTERLY_WORKLOAD_API_AUDIENCE`.
+  With the switch off or the gate not recorded, it is not set.
 - **The registration must issue v2.0 access tokens.** Set `requestedAccessTokenVersion` to `2`
   in the app registration's manifest (`api.requestedAccessTokenVersion` in the Microsoft Graph
   form). Without it Entra issues v1 tokens, whose issuer is `https://sts.windows.net/<tenant>/`,

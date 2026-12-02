@@ -1756,8 +1756,9 @@ module "api" {
 #
 # The serving role, as its own identity (id-<prefix>-serve, identity.tf) and with mode = "production"
 # only, once a serve image is known (serve_image, or the release's images.serve). It carries no data,
-# queue, signing-key or ACS settings yet (MAS-5678, MAS-5679). ca-edge's serve routes go to it only
-# once its gate is recorded (local.serve_gate_recorded, edge.tf); until then nothing routes to it.
+# queue, signing-key or ACS settings yet (MAS-5678, MAS-5679). ca-edge's serve routes (edge.tf) and
+# ca-frontend's browse and export calls (local.frontend_env below) go to it only once its gate is
+# recorded (local.serve_gate_recorded); until then nothing routes to it.
 
 module "serve" {
   source = "./modules/aca-container-app"
@@ -1885,6 +1886,17 @@ locals {
     # The workload token ca-api's gate admits (builtin-auth.tf): its audience, and the identity
     # the frontend requests it as. Empty unless ca-api's gate is on.
     local.workload_token_env,
+    # Browse and export go to ca-serve, everything else to ca-api (ADR 0120 §2), once ca-serve's
+    # gate is recorded (identity.tf). The BFF reads this as ca-serve's origin, and with it unset
+    # sends everything to ca-api (masterly-application-frontend MAS-3196), so an install whose gate
+    # is not recorded keeps exactly the env it had. The host is the one ca-edge's serve cluster
+    # uses, built from the short name or the app environment's default domain (environment.tf),
+    # never from module.serve's fqdn, for the reason above. So nothing here makes ca-frontend's
+    # revision wait for ca-serve: module "frontend"'s depends_on does.
+    local.serve_gate_recorded ? { MASTERLY_SERVE_BASE_URL = local.serve_internal_origin } : {},
+    # The audience of the workload token the BFF presents to ca-serve (builtin-auth.tf): the one
+    # ca-serve verifies. Empty unless ca-api's gate is on and ca-serve's gate is recorded.
+    local.frontend_serve_token_env,
     var.identity_binding == "oidc" ? merge(
       {
         MASTERLY_OIDC_CLIENT_ID    = var.oidc_client_id
@@ -1986,6 +1998,13 @@ module "frontend" {
     # With egress_firewall, the first pull takes the firewall's route, as on the api.
     azurerm_subnet_route_table_association.aca,
     azurerm_subnet_route_table_association.environment,
+    # With ca-serve's gate recorded, the BFF is given ca-serve's origin (MASTERLY_SERVE_BASE_URL in
+    # local.frontend_env). That origin is built from the short name or the environment's default
+    # domain, never from module.serve's outputs, so the env alone does not order the two: in an
+    # apply that creates ca-serve and records its gate at once, terraform would be free to roll
+    # this revision while ca-serve does not exist yet. Named here, ca-serve's create or update
+    # finishes first. With no serve image the module has no instance, so nothing changes.
+    module.serve,
     time_sleep.environment_move["frontend"],
   ]
 }

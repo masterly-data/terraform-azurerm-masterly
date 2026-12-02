@@ -51,9 +51,9 @@ module "masterly" {
   # masterly.azurecr.io/release/<role>@<digest>, the pair MANIFEST.json records for the
   # release channel.
   # serve_image is also left unset: ca-serve is created only when the selected release names
-  # images.serve or you set an explicit serve_image. It runs only in production and receives
-  # ca-edge's serve routes only once its gate is recorded; leave it unset until you have a
-  # serving-role image to deploy.
+  # images.serve or you set an explicit serve_image. It runs only in production, and ca-edge's
+  # serve routes and ca-frontend's browse and export calls reach it only once its gate is
+  # recorded; leave it unset until you have a serving-role image to deploy.
   # Leave serve_gate_passed unset too: a release image uses its own gate record in MANIFEST.json.
   # Set serve_gate_passed = true only beside an explicit serve_image once that exact image has
   # passed the authorization-equivalence and /v1 compatibility tests (ADR 0124 D7).
