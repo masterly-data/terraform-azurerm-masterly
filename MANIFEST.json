@@ -1,0 +1,179 @@
+{
+  "$comment": "The release manifest for terraform-azurerm-masterly. One entry per released module version, keyed by that version - the module version is the one customer-facing version (ADR 0062). A release is cut in a commit that merges to main before its vX.Y.Z tag exists, so on main the newest entries may not be published yet; a version is published once its tag exists, and the file at a tag lists only published versions. Each entry names the api and frontend images that module version was released against: the pair Masterly's own reference install had applied when the release was cut, optionally the digests of those builds, optionally a known_issue on a release later found faulty, and the licence claims version the api image verifies (api_claims_version; it may be absent from a release cut before the field, and then reads as 0). image_floors states, per app, the oldest image an install can run and the image tags that have no published image. Machine-readable on purpose - the README, the public docs and any pinned install are meant to READ this, never to retype it. The shape is a published contract: docs/release-manifest.md documents every field, what is stable and what may be added. Checked by scripts/check_release_manifest.py; see 'Cutting a release' in the README.",
+  "schema_version": 1,
+  "module": "masterly-data/masterly/azurerm",
+  "latest": "0.27.0",
+  "image_floors": {
+    "api": {
+      "minimum": "v0.132.2",
+      "below_minimum": "registers no job handlers on ca-workers, so the pipeline is silently inert",
+      "unpublished": ["v0.133.9", "v0.133.10", "v0.133.11", "v0.133.12"]
+    },
+    "frontend": {
+      "minimum": "v0.138.2",
+      "below_minimum": "leaves a fresh install unable to create its first Environment"
+    }
+  },
+  "releases": {
+    "0.27.0": {
+      "date": "2026-12-02",
+      "images": {
+        "api": "masterly.azurecr.io/release/api:v0.143.0",
+        "frontend": "masterly.azurecr.io/release/frontend:v0.151.0"
+      },
+      "digests": {
+        "api": "sha256:44e46f0640d0814f730a7681a011eda8a28295f5c79d94fbb5f7a134f1668830",
+        "frontend": "sha256:880c27b7b18ef1320033c446d2829bfd0bded29d00e90df7ea498927658cb054"
+      },
+      "api_claims_version": 4,
+      "edge_image": "docker.io/envoyproxy/envoy:v1.40.2@sha256:8de97e654644827d62afdbf7e1d3dc9fee01a8690d410dd1c63a30dc6b6cecbb"
+    },
+    "0.26.0": {
+      "date": "2026-11-23",
+      "images": {
+        "api": "masterly.azurecr.io/release/api:v0.138.0",
+        "frontend": "masterly.azurecr.io/release/frontend:v0.146.0"
+      },
+      "digests": {
+        "api": "sha256:24b2cbe1a8357627337e6033df34abf5971c90c1caf6980627dd6b4fec696fb7",
+        "frontend": "sha256:679e3899d8ad50fbb885e76d2198b7e6e162ef6937009da737f5db9f692a12c6"
+      },
+      "api_claims_version": 4
+    },
+    "0.25.0": {
+      "date": "2026-11-20",
+      "images": {
+        "api": "masterly.azurecr.io/release/api:v0.138.0",
+        "frontend": "masterly.azurecr.io/release/frontend:v0.146.0"
+      },
+      "digests": {
+        "api": "sha256:24b2cbe1a8357627337e6033df34abf5971c90c1caf6980627dd6b4fec696fb7",
+        "frontend": "sha256:679e3899d8ad50fbb885e76d2198b7e6e162ef6937009da737f5db9f692a12c6"
+      },
+      "api_claims_version": 4
+    },
+    "0.24.0": {
+      "date": "2026-11-10",
+      "images": {
+        "api": "masterly.azurecr.io/release/api:v0.137.0",
+        "frontend": "masterly.azurecr.io/release/frontend:v0.145.0"
+      },
+      "digests": {
+        "api": "sha256:d27497ab948e39a5b7c18215e7acfdcbccdcbc0903b93b6f7011f674f0b229b5",
+        "frontend": "sha256:b743b9342c171c1dcca06813674c6c41c474f924c36f77b2aa8e627a121b39cb"
+      },
+      "api_claims_version": 3
+    },
+    "0.23.0": {
+      "date": "2026-11-05",
+      "known_issue": "Its images masterly.azurecr.io/release/api:v0.135.0 (sha256:00b0c775ff83cd4b1d0a9c79e9290d3166f471b5576f43e4272ab0d031a9ed04) and masterly.azurecr.io/release/frontend:v0.143.0 (sha256:e1e59d896125ee033a461297b9c36b57507320d7cb8c4b0897011aa7066e6a2b) have known HIGH-severity vulnerability findings: a Trivy scan on 2026-11-08 found 2 in the api image and 10 in the frontend image, each with a fix available. Move to 0.24.0.",
+      "images": {
+        "api": "masterly.azurecr.io/release/api:v0.135.0",
+        "frontend": "masterly.azurecr.io/release/frontend:v0.143.0"
+      },
+      "digests": {
+        "api": "sha256:00b0c775ff83cd4b1d0a9c79e9290d3166f471b5576f43e4272ab0d031a9ed04",
+        "frontend": "sha256:e1e59d896125ee033a461297b9c36b57507320d7cb8c4b0897011aa7066e6a2b"
+      },
+      "api_claims_version": 2
+    },
+    "0.22.0": {
+      "date": "2026-10-29",
+      "known_issue": "Its images masterly.azurecr.io/release/api:v0.135.0 (sha256:00b0c775ff83cd4b1d0a9c79e9290d3166f471b5576f43e4272ab0d031a9ed04) and masterly.azurecr.io/release/frontend:v0.143.0 (sha256:e1e59d896125ee033a461297b9c36b57507320d7cb8c4b0897011aa7066e6a2b) have known HIGH-severity vulnerability findings: a Trivy scan on 2026-11-08 found 2 in the api image and 10 in the frontend image, each with a fix available. Move to 0.24.0.",
+      "images": {
+        "api": "masterly.azurecr.io/release/api:v0.135.0",
+        "frontend": "masterly.azurecr.io/release/frontend:v0.143.0"
+      },
+      "digests": {
+        "api": "sha256:00b0c775ff83cd4b1d0a9c79e9290d3166f471b5576f43e4272ab0d031a9ed04",
+        "frontend": "sha256:e1e59d896125ee033a461297b9c36b57507320d7cb8c4b0897011aa7066e6a2b"
+      },
+      "api_claims_version": 2
+    },
+    "0.21.0": {
+      "date": "2026-10-28",
+      "images": {
+        "api": "masterly.azurecr.io/release/api:v0.134.0",
+        "frontend": "masterly.azurecr.io/release/frontend:v0.142.0"
+      },
+      "digests": {
+        "api": "sha256:dd8ff5d45c7e65c7a9f3df679bf896fecc59f0ea50c44ab0097a7bee879aefce",
+        "frontend": "sha256:9a35a7062cdd159884c084f2165f4d9646876d0148fa5464409eb76837d7a0c3"
+      },
+      "api_claims_version": 1
+    },
+    "0.20.0": {
+      "date": "2026-10-23",
+      "images": {
+        "api": "masterly.azurecr.io/release/api:v0.134.0",
+        "frontend": "masterly.azurecr.io/release/frontend:v0.142.0"
+      },
+      "digests": {
+        "api": "sha256:dd8ff5d45c7e65c7a9f3df679bf896fecc59f0ea50c44ab0097a7bee879aefce",
+        "frontend": "sha256:9a35a7062cdd159884c084f2165f4d9646876d0148fa5464409eb76837d7a0c3"
+      },
+      "api_claims_version": 1
+    },
+    "0.19.1": {
+      "date": "2026-10-22",
+      "images": {
+        "api": "masterly.azurecr.io/release/api:v0.134.0",
+        "frontend": "masterly.azurecr.io/release/frontend:v0.142.0"
+      },
+      "digests": {
+        "api": "sha256:dd8ff5d45c7e65c7a9f3df679bf896fecc59f0ea50c44ab0097a7bee879aefce",
+        "frontend": "sha256:9a35a7062cdd159884c084f2165f4d9646876d0148fa5464409eb76837d7a0c3"
+      },
+      "api_claims_version": 1
+    },
+    "0.19.0": {
+      "date": "2026-10-22",
+      "images": {
+        "api": "masterly.azurecr.io/release/api:v0.134.0",
+        "frontend": "masterly.azurecr.io/release/frontend:v0.142.0"
+      },
+      "digests": {
+        "api": "sha256:dd8ff5d45c7e65c7a9f3df679bf896fecc59f0ea50c44ab0097a7bee879aefce",
+        "frontend": "sha256:9a35a7062cdd159884c084f2165f4d9646876d0148fa5464409eb76837d7a0c3"
+      },
+      "api_claims_version": 1
+    },
+    "0.18.0": {
+      "date": "2026-10-19",
+      "images": {
+        "api": "masterly.azurecr.io/release/api:v0.133.13",
+        "frontend": "masterly.azurecr.io/release/frontend:v0.141.0"
+      },
+      "digests": {
+        "api": "sha256:55618dedac57e3e4eb70ecc0f9f3f49510e1ddf1c8f0679a517d04440013ba86",
+        "frontend": "sha256:6764d56b54895927aee5ae0911bbf095bcf843ef329b3b884ee33997c17789e9"
+      },
+      "api_claims_version": 0
+    },
+    "0.17.0": {
+      "date": "2026-10-05",
+      "known_issue": "Its api image masterly.azurecr.io/api:v0.133.11 was never published, so an install pinned to 0.17.0 cannot pull it. Move to 0.18.0.",
+      "images": {
+        "api": "masterly.azurecr.io/api:v0.133.11",
+        "frontend": "masterly.azurecr.io/frontend:v0.139.5"
+      },
+      "api_claims_version": 0
+    },
+    "0.16.0": {
+      "date": "2026-09-24",
+      "known_issue": "Its images masterly.azurecr.io/api:v0.133.5 and masterly.azurecr.io/frontend:v0.139.0 are unsigned and exist only at the registry root, never under release/. Move to 0.18.0 or later.",
+      "images": {
+        "api": "masterly.azurecr.io/api:v0.133.5",
+        "frontend": "masterly.azurecr.io/frontend:v0.139.0"
+      }
+    },
+    "0.15.0": {
+      "date": "2026-09-07",
+      "known_issue": "Its images masterly.azurecr.io/api:v0.133.2 and masterly.azurecr.io/frontend:v0.138.2 are unsigned and exist only at the registry root, never under release/. Move to 0.18.0 or later.",
+      "images": {
+        "api": "masterly.azurecr.io/api:v0.133.2",
+        "frontend": "masterly.azurecr.io/frontend:v0.138.2"
+      }
+    }
+  }
+}

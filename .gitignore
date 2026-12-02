@@ -1,0 +1,20 @@
+
+# Local variable files. NO un-ignore exception here on purpose: this repo carries no
+# OS / editor
+# Terraform
+# deployments, and a rule un-ignoring deployments/**/terraform.tfvars would follow anyone
+# they would put a tfvars holding a licence JWT and an OIDC client secret.
+# who copies this file into their own install repo — where that is exactly the directory
+*.tfplan
+*.tfstate
+*.tfstate.*
+*.tfvars
+.DS_Store
+.claude/worktrees/
+.idea/
+.terraform.lock.hcl
+.terraform/
+.vscode/
+__pycache__/
+crash.log
+tfplan
