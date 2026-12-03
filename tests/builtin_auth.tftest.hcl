@@ -82,8 +82,10 @@ run "builtin_auth_gates_the_frontend_only" {
     error_message = "The frontend's auth configuration must be authConfigs/current at 2025-01-01, as in earlier versions, or the upgrade replaces it."
   }
 
-  # The body exactly as 0.19.0 and 0.19.1 planned it for the frontend. Any difference is an
-  # update to ca-frontend's gate on upgrade, which this version must not make.
+  # The body as 0.19.0 and 0.19.1 planned it for the frontend, with one difference made on
+  # purpose: /api/healthz in excludedPaths, so a gateway's health probe gets 200. That is the
+  # only update to ca-frontend's gate on upgrade; any other difference is one this version must
+  # not make.
   assert {
     condition = jsonencode(azapi_resource.builtin_auth["frontend"].body) == jsonencode({
       properties = {
@@ -92,7 +94,7 @@ run "builtin_auth_gates_the_frontend_only" {
         }
         globalValidation = {
           unauthenticatedClientAction = "RedirectToLoginPage"
-          excludedPaths               = []
+          excludedPaths               = ["/api/healthz"]
           redirectToProvider          = "azureactivedirectory"
         }
         identityProviders = {
@@ -112,7 +114,7 @@ run "builtin_auth_gates_the_frontend_only" {
         }
       }
     })
-    error_message = "The frontend's auth configuration body must be unchanged from 0.19.1: redirect to Entra sign-in, no excluded path by default, and only its own registration's tokens admitted."
+    error_message = "The frontend's auth configuration body must be 0.19.1's plus /api/healthz: redirect to Entra sign-in, only /api/healthz excluded by default, and only its own registration's tokens admitted."
   }
 
   assert {
@@ -300,8 +302,85 @@ run "builtin_auth_excluded_paths_reach_the_frontend" {
   }
 
   assert {
-    condition     = jsonencode(azapi_resource.builtin_auth["frontend"].body.properties.globalValidation.excludedPaths) == jsonencode(["/", "/login"])
-    error_message = "frontend_excluded_paths must reach ca-frontend's configuration."
+    condition     = jsonencode(azapi_resource.builtin_auth["frontend"].body.properties.globalValidation.excludedPaths) == jsonencode(["/api/healthz", "/", "/login"])
+    error_message = "frontend_excluded_paths must reach ca-frontend's configuration, as given, after /api/healthz."
+  }
+}
+
+# The frontend's gate always lets ca-frontend's liveness path through, so a gateway's health
+# probe gets 200, and nothing else when frontend_excluded_paths is unset: no wildcard, no prefix,
+# and not /api/readyz, which calls ca-api. ca-api's and ca-edge's lists are not touched.
+run "builtin_auth_frontend_always_exempts_healthz_only" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    builtin_auth = {
+      tenant_id = "11111111-1111-1111-1111-111111111111"
+      client_id = "22222222-2222-2222-2222-222222222222"
+    }
+    builtin_auth_client_secret = "test-only-not-a-secret"
+  }
+
+  assert {
+    condition = (
+      jsonencode(local.builtin_auth_frontend_excluded_paths) == jsonencode(["/api/healthz"]) &&
+      jsonencode(azapi_resource.builtin_auth["frontend"].body.properties.globalValidation.excludedPaths) == jsonencode(["/api/healthz"])
+    )
+    error_message = "With frontend_excluded_paths unset, ca-frontend must exclude exactly [\"/api/healthz\"]."
+  }
+
+  assert {
+    condition = (
+      alltrue([for p in azapi_resource.builtin_auth["frontend"].body.properties.globalValidation.excludedPaths : !strcontains(p, "*")]) &&
+      !contains(azapi_resource.builtin_auth["frontend"].body.properties.globalValidation.excludedPaths, "/api/readyz")
+    )
+    error_message = "ca-frontend's excluded paths must hold no wildcard and never /api/readyz."
+  }
+
+  assert {
+    condition     = jsonencode(local.builtin_auth_api_excluded_paths) == jsonencode([])
+    error_message = "The /api/healthz exemption is ca-frontend's alone: ca-api's excluded paths must stay empty."
+  }
+}
+
+# A customer's paths come after /api/healthz, in the order given.
+run "builtin_auth_frontend_excluded_paths_follow_healthz" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    builtin_auth = {
+      tenant_id               = "11111111-1111-1111-1111-111111111111"
+      client_id               = "22222222-2222-2222-2222-222222222222"
+      frontend_excluded_paths = ["/", "/start"]
+    }
+    builtin_auth_client_secret = "test-only-not-a-secret"
+  }
+
+  assert {
+    condition     = jsonencode(azapi_resource.builtin_auth["frontend"].body.properties.globalValidation.excludedPaths) == jsonencode(["/api/healthz", "/", "/start"])
+    error_message = "frontend_excluded_paths = [\"/\", \"/start\"] must give exactly [\"/api/healthz\", \"/\", \"/start\"]."
+  }
+}
+
+# A customer entry repeating /api/healthz is dropped: the path stays first, once.
+run "builtin_auth_frontend_excluded_paths_drop_a_repeated_healthz" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    builtin_auth = {
+      tenant_id               = "11111111-1111-1111-1111-111111111111"
+      client_id               = "22222222-2222-2222-2222-222222222222"
+      frontend_excluded_paths = ["/", "/api/healthz"]
+    }
+    builtin_auth_client_secret = "test-only-not-a-secret"
+  }
+
+  assert {
+    condition     = jsonencode(azapi_resource.builtin_auth["frontend"].body.properties.globalValidation.excludedPaths) == jsonencode(["/api/healthz", "/"])
+    error_message = "frontend_excluded_paths = [\"/\", \"/api/healthz\"] must give exactly [\"/api/healthz\", \"/\"], with no duplicate."
   }
 }
 
@@ -630,12 +709,13 @@ run "builtin_auth_recovery_opens_only_the_frontend_gate" {
     error_message = "With the recovery window open, ca-frontend's built-in authentication must be planned off."
   }
 
-  # Only platform.enabled differs from the configuration without the window.
+  # Only platform.enabled differs from the configuration without the window: the excluded
+  # paths are the same list, /api/healthz included, so the restore puts back exactly that.
   assert {
     condition = (
       jsonencode(azapi_resource.builtin_auth["frontend"].body.properties.globalValidation) == jsonencode({
         unauthenticatedClientAction = "RedirectToLoginPage"
-        excludedPaths               = []
+        excludedPaths               = ["/api/healthz"]
         redirectToProvider          = "azureactivedirectory"
       }) &&
       azapi_resource.builtin_auth["frontend"].body.properties.identityProviders.azureActiveDirectory.registration.clientId == "22222222-2222-2222-2222-222222222222" &&
@@ -1127,7 +1207,8 @@ run "builtin_auth_edge_off_configures_nothing_on_ca_edge" {
     error_message = "With builtin_auth_edge unset, built-in auth must configure ca-frontend only, nothing under the key \"edge\", and no ca-edge auth-config alert."
   }
 
-  # The body builtin_auth_gates_the_frontend_only pins, with edge set.
+  # The body builtin_auth_gates_the_frontend_only pins, with edge set: /api/healthz is the only
+  # excluded path, as without edge.
   assert {
     condition = jsonencode(azapi_resource.builtin_auth["frontend"].body) == jsonencode({
       properties = {
@@ -1136,7 +1217,7 @@ run "builtin_auth_edge_off_configures_nothing_on_ca_edge" {
         }
         globalValidation = {
           unauthenticatedClientAction = "RedirectToLoginPage"
-          excludedPaths               = []
+          excludedPaths               = ["/api/healthz"]
           redirectToProvider          = "azureactivedirectory"
         }
         identityProviders = {
@@ -1156,7 +1237,7 @@ run "builtin_auth_edge_off_configures_nothing_on_ca_edge" {
         }
       }
     })
-    error_message = "With builtin_auth_edge unset, ca-frontend's auth configuration must be as before this input existed."
+    error_message = "With builtin_auth_edge unset, ca-frontend's auth configuration must be the one builtin_auth_gates_the_frontend_only pins, /api/healthz its only excluded path."
   }
 }
 
@@ -1322,7 +1403,8 @@ run "builtin_auth_edge_on_returns_401_outside_the_machine_paths" {
     error_message = "With builtin_auth_edge on, ca-edge must still strip the four x-ms-client-principal headers before ca-api."
   }
 
-  # ca-frontend's gate is the one builtin_auth_gates_the_frontend_only pins.
+  # ca-frontend's gate is the one builtin_auth_gates_the_frontend_only pins: /api/healthz is its
+  # only excluded path, never one of ca-edge's machine paths.
   assert {
     condition = jsonencode(azapi_resource.builtin_auth["frontend"].body) == jsonencode({
       properties = {
@@ -1331,7 +1413,7 @@ run "builtin_auth_edge_on_returns_401_outside_the_machine_paths" {
         }
         globalValidation = {
           unauthenticatedClientAction = "RedirectToLoginPage"
-          excludedPaths               = []
+          excludedPaths               = ["/api/healthz"]
           redirectToProvider          = "azureactivedirectory"
         }
         identityProviders = {
@@ -1351,7 +1433,7 @@ run "builtin_auth_edge_on_returns_401_outside_the_machine_paths" {
         }
       }
     })
-    error_message = "builtin_auth_edge must not move ca-frontend's auth configuration."
+    error_message = "builtin_auth_edge must not move ca-frontend's auth configuration, whose only excluded path is /api/healthz."
   }
 
   assert {

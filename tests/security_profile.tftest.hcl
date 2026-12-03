@@ -67,7 +67,7 @@ run "demo_defaults_plan_as_before" {
 }
 
 # builtin_auth in demo with frontend_excluded_paths unset: one configuration, on ca-frontend, that
-# excludes no path, as before.
+# excludes only its liveness path, /api/healthz, so a gateway's health probe gets 200.
 run "demo_builtin_auth_plans_as_before" {
   command = plan
 
@@ -82,9 +82,9 @@ run "demo_builtin_auth_plans_as_before" {
   assert {
     condition = (
       length(azapi_resource.builtin_auth) == 1 &&
-      jsonencode(azapi_resource.builtin_auth["frontend"].body.properties.globalValidation.excludedPaths) == jsonencode([])
+      jsonencode(azapi_resource.builtin_auth["frontend"].body.properties.globalValidation.excludedPaths) == jsonencode(["/api/healthz"])
     )
-    error_message = "In demo, builtin_auth with frontend_excluded_paths unset must configure ca-frontend alone, excluding no path, as before."
+    error_message = "In demo, builtin_auth with frontend_excluded_paths unset must configure ca-frontend alone, excluding exactly [\"/api/healthz\"]."
   }
 
   assert {
@@ -107,8 +107,8 @@ run "demo_excluded_paths_accept_another_page" {
   }
 
   assert {
-    condition     = jsonencode(azapi_resource.builtin_auth["frontend"].body.properties.globalValidation.excludedPaths) == jsonencode(["/", "/login"])
-    error_message = "In demo, frontend_excluded_paths = [\"/\", \"/login\"] must still be accepted and reach ca-frontend as given."
+    condition     = jsonencode(azapi_resource.builtin_auth["frontend"].body.properties.globalValidation.excludedPaths) == jsonencode(["/api/healthz", "/", "/login"])
+    error_message = "In demo, frontend_excluded_paths = [\"/\", \"/login\"] must still be accepted and reach ca-frontend as given, after /api/healthz."
   }
 }
 
@@ -294,8 +294,8 @@ run "production_edge_keeps_the_api_internal_by_default" {
   }
 
   assert {
-    condition     = jsonencode(azapi_resource.builtin_auth["frontend"].body.properties.globalValidation.excludedPaths) == jsonencode([])
-    error_message = "In production with frontend_excluded_paths unset, ca-frontend must exclude no paths, as before."
+    condition     = jsonencode(azapi_resource.builtin_auth["frontend"].body.properties.globalValidation.excludedPaths) == jsonencode(["/api/healthz"])
+    error_message = "In production with frontend_excluded_paths unset, ca-frontend must exclude exactly [\"/api/healthz\"], its liveness path."
   }
 }
 
@@ -352,8 +352,8 @@ run "production_edge_ignores_api_ingress_external" {
   expect_failures = [check.api_ingress_external_is_ignored_with_edge]
 
   assert {
-    condition     = jsonencode(azapi_resource.builtin_auth["frontend"].body.properties.globalValidation.excludedPaths) == jsonencode(["/", "/login"])
-    error_message = "In production, frontend_excluded_paths = [\"/\", \"/login\"] must reach ca-frontend as given."
+    condition     = jsonencode(azapi_resource.builtin_auth["frontend"].body.properties.globalValidation.excludedPaths) == jsonencode(["/api/healthz", "/", "/login"])
+    error_message = "In production, frontend_excluded_paths = [\"/\", \"/login\"] must reach ca-frontend as given, after /api/healthz."
   }
 }
 

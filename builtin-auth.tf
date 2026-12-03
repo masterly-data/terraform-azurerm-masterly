@@ -1,6 +1,7 @@
 # Container Apps built-in authentication with Microsoft Entra ID (builtin_auth). It is the
 # platform's gate, in front of the application's own sign-in: on ca-frontend, a browser request
-# that does not carry an Entra sign-in for builtin_auth.tenant_id never reaches the container.
+# that does not carry an Entra sign-in for builtin_auth.tenant_id never reaches the container,
+# except on its liveness path, /api/healthz, and the paths frontend_excluded_paths lists.
 #
 # ca-api is not gated unless builtin_auth_api is true (it is false by default). Without it,
 # ca-api is reached internally, by the frontend's server-side calls inside the Container Apps
@@ -64,7 +65,7 @@ locals {
   # The registration each gate validates against, by the keys of builtin_auth_apps. Kept out of
   # builtin_auth_apps for the reason builtin_auth_forward_proxy is: the edge's has no secret
   # name, so its type differs from the others'. The frontend and ca-api keep the registration
-  # earlier versions wrote, so their bodies do not change.
+  # earlier versions wrote, so that part of their bodies does not change.
   builtin_auth_registrations = {
     frontend = local.builtin_auth_registration
     api      = local.builtin_auth_registration
@@ -90,6 +91,13 @@ locals {
   # The paths on ca-api served without a token: none. A path that must be reached without one,
   # such as a webhook, is for ca-edge's proxy in front of ca-api to exempt, never ca-api's gate.
   builtin_auth_api_excluded_paths = []
+
+  # The paths on ca-frontend served without sign-in: its liveness path, /api/healthz, always, so
+  # a gateway's health probe gets 200 rather than a redirect or 401, then the customer's
+  # frontend_excluded_paths. Each entry matches its path exactly; /api/readyz, which calls ca-api,
+  # and every other path stay gated unless listed. distinct keeps the first occurrence, so
+  # /api/healthz comes first and a customer entry repeating it is dropped.
+  builtin_auth_frontend_excluded_paths = local.builtin_auth_enabled ? distinct(concat(["/api/healthz"], var.builtin_auth.frontend_excluded_paths)) : []
 
   # Who may present a token to ca-api: ca-frontend's workload identity and, with edge set,
   # ca-edge's, and nothing else. Not the registration itself, whose tokens are what a browser
@@ -156,12 +164,14 @@ locals {
 
   # Per app: whether the gate is on, what an unauthenticated request gets, which paths skip the
   # gate, and who besides the registration itself may present a token. The frontend admits
-  # only tokens issued to its own registration, which is what a browser sign-in yields. ca-api,
-  # with builtin_auth_api, answers 401. Both gates are off while the recovery fallback is open,
-  # and only platform_enabled changes: every other field is as with the window closed, so the
-  # restore puts back exactly what was there. The map and its keys are the ones earlier versions
-  # used, so the frontend's configuration keeps its address and its body, and an install's
-  # import blocks for ["api"] from 0.19.0 and 0.19.1 line up again.
+  # only tokens issued to its own registration, which is what a browser sign-in yields, and
+  # skips the gate on builtin_auth_frontend_excluded_paths. ca-api, with builtin_auth_api,
+  # answers 401. Both gates are off while the recovery fallback is open, and only
+  # platform_enabled changes: every other field is as with the window closed, so the restore
+  # puts back exactly what was there. The map and its keys are the ones earlier versions used,
+  # so the frontend's configuration keeps its address and is updated in place, its body gaining
+  # only /api/healthz in excludedPaths, and an install's import blocks for ["api"] from 0.19.0
+  # and 0.19.1 line up again.
   builtin_auth_apps = local.builtin_auth_enabled ? merge(
     {
       frontend = {
@@ -169,7 +179,7 @@ locals {
         platform_enabled            = !local.builtin_auth_recovery_open
         unauthenticated_action      = "RedirectToLoginPage"
         redirect_to_provider        = "azureactivedirectory"
-        excluded_paths              = var.builtin_auth.frontend_excluded_paths
+        excluded_paths              = local.builtin_auth_frontend_excluded_paths
         allowed_applications        = [var.builtin_auth.client_id]
         allowed_additional_audience = []
       }

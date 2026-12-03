@@ -38,9 +38,14 @@ variable "builtin_auth" {
     platform signs users in with. Both are UUIDs in lower case, as Entra writes them in a
     token; an upper-case id is refused. Register
     https://<frontend host>/.auth/login/aad/callback as a web redirect URI on it and enable ID
-    token issuance; its client secret is builtin_auth_client_secret. frontend_excluded_paths: paths on ca-frontend served without
-    sign-in; every path listed is reachable by anyone ingress_allowed_cidrs admits, so leave it
-    empty unless a page must be public.
+    token issuance; its client secret is builtin_auth_client_secret.
+
+    frontend_excluded_paths: further paths on ca-frontend served without sign-in, each matched
+    exactly. The module always serves ca-frontend's liveness path, /api/healthz, without sign-in,
+    first in the list, so a gateway's health probe gets 200 rather than a redirect or 401; listing
+    it again changes nothing. /api/readyz and every other path stay gated unless listed. Every path
+    served without sign-in, /api/healthz included, is reachable by anyone ingress_allowed_cidrs
+    admits, so leave the list empty (the default) unless a page must be public.
 
     forward_proxy: for ca-frontend behind a reverse proxy that replaces the Host header, such as
     Azure Front Door or an Application Gateway sending the app's default hostname. Without it the
