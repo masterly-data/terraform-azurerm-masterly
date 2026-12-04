@@ -56,7 +56,8 @@ locals {
 
   # ca-edge's registration: the same client id, and the issuer Envoy's jwt_authn trusts
   # (oidc_allowed_issuers, a single Entra v2.0 tenant issuer, which builtin_auth_edge's validation
-  # requires). No client secret: ca-edge never redeems a sign-in code, and carries no secret.
+  # requires). No client secret: ca-edge never redeems a sign-in code, and carries none (its one
+  # possible secret is the registry token's password, in the token mode, for its image pull).
   builtin_auth_edge_registration = local.builtin_auth_enabled ? {
     clientId     = var.builtin_auth.client_id
     openIdIssuer = local.oidc_allowed_issuers

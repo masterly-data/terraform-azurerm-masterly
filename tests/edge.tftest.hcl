@@ -9,8 +9,9 @@
 # file at once (tests/README.md). A run's own `variables` block overrides the file's.
 #
 # The Envoy configuration is asserted from local.edge_envoy_config, the object the container's
-# args carry. The last two pairs of runs apply against tests/mocks/migrate (ARM-shaped ids, so
-# a plan against the applied state validates), under the alias "applied", and so come last.
+# args carry. The last two pairs of runs, and the token-mode vault run after them, apply against
+# tests/mocks/migrate (ARM-shaped ids, so a plan against the applied state validates, and vault
+# secret ids are known), under the alias "applied", and so come last.
 
 mock_provider "azurerm" {
   source = "./tests/mocks/install"
@@ -203,11 +204,20 @@ run "edge_default_image_is_pinned_by_digest" {
   }
 
   assert {
-    condition = (
-      can(regex("^[^@\\s]+@sha256:[0-9a-f]{64}$", local.edge_default_image)) &&
-      azurerm_container_app.edge[0].template[0].container[0].image == local.edge_default_image
-    )
+    condition     = can(regex("^[^@\\s]+@sha256:[0-9a-f]{64}$", local.edge_default_image))
     error_message = "ca-edge's default image must be a reference pinned by @sha256 digest."
+  }
+
+  # This file's apps have no registry block (acr_login_server = ""): the edge pulls the same tag
+  # and digest from upstream, Docker Hub.
+  assert {
+    condition = (
+      local.edge_upstream_image == replace(local.edge_default_image, "masterly.azurecr.io/release/edge:", "docker.io/envoyproxy/envoy:") &&
+      startswith(local.edge_upstream_image, "docker.io/envoyproxy/envoy:v") &&
+      azurerm_container_app.edge[0].template[0].container[0].image == local.edge_upstream_image &&
+      length(azurerm_container_app.edge[0].registry) == 0
+    )
+    error_message = "With no registry block, ca-edge must pull the pinned tag and digest from docker.io/envoyproxy/envoy, anonymously."
   }
 
   # The shape alone admits a placeholder such as 64 zeros, which plans cleanly and never pulls.
@@ -219,8 +229,8 @@ run "edge_default_image_is_pinned_by_digest" {
   }
 
   assert {
-    condition     = startswith(local.edge_default_image, "docker.io/envoyproxy/envoy:v")
-    error_message = "ca-edge's default image must be the upstream envoyproxy/envoy on Docker Hub, with its release tag beside the digest."
+    condition     = startswith(local.edge_default_image, "masterly.azurecr.io/release/edge:v")
+    error_message = "ca-edge's default image must be Masterly's copy of envoyproxy/envoy, release/edge on masterly.azurecr.io, with upstream's release tag beside the digest."
   }
 }
 
@@ -477,15 +487,18 @@ run "edge_identity_is_its_own_and_holds_no_data_role" {
     error_message = "This run must turn on the Key Vault, Service Bus, Entra Postgres and Entra Redis grants it checks."
   }
 
-  # The default image is on Docker Hub, not local.registry_server: no registry login, no grant,
-  # even with acr_id set.
+  # The default image is Masterly's copy on local.registry_server: pulled as ca-edge's own
+  # identity, with AcrPull on acr_id and nothing else.
   assert {
     condition = (
       local.registry_server == "masterly.azurecr.io" &&
-      length(azurerm_role_assignment.acr_pull_edge) == 0 &&
-      length(azurerm_container_app.edge[0].registry) == 0
+      azurerm_container_app.edge[0].template[0].container[0].image == local.edge_default_image &&
+      length(azurerm_role_assignment.acr_pull_edge) == 1 &&
+      length(azurerm_container_app.edge[0].registry) == 1 &&
+      azurerm_container_app.edge[0].registry[0].identity == module.edge_identity[0].id &&
+      length(azurerm_role_assignment.kv_secrets_user_edge) == 0
     )
-    error_message = "An edge image off the install's registry must get no AcrPull grant and no registry block."
+    error_message = "The default edge image on the install's registry must be pulled as ca-edge's own identity with AcrPull, and read no Key Vault secret."
   }
 
   assert {
@@ -507,9 +520,9 @@ run "edge_identity_is_its_own_and_holds_no_data_role" {
       !strcontains(lower(jsonencode(local.edge_envoy_config)), "redis") &&
       length(azurerm_container_app.edge) == 1 &&
       length(module.edge_identity) == 1 &&
-      length(azurerm_role_assignment.acr_pull_edge) == 0
+      length(azurerm_role_assignment.acr_pull_edge) == 1
     )
-    error_message = "The rate limits must add no rate-limit service, no cluster but ca-api, no Redis reference, and no app, identity or grant for the edge."
+    error_message = "The rate limits must add no rate-limit service, no cluster but ca-api, no Redis reference, and no app, identity or grant for the edge beyond its image pull."
   }
 
   expect_failures = [check.builtin_auth_opted_out_in_production]
@@ -566,18 +579,68 @@ run "edge_image_on_the_install_registry_gets_acr_pull" {
   }
 }
 
-# The token credential is an app secret, and ca-edge holds none: refused rather than half-wired.
-run "edge_image_on_a_token_registry_is_refused" {
+# A customer registry (registry_location): the default follows it, as the api and frontend
+# defaults do, so ca-edge pulls the mirrored release/edge with no egress of its own.
+run "edge_default_image_follows_registry_location" {
   command = plan
 
   variables {
-    edge                  = { image = "masterly.azurecr.io/mirror/envoy:v1.40.2@sha256:1111111111111111111111111111111111111111111111111111111111111111" }
+    edge                  = {}
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    acr_login_server      = null
+    registry_location     = "acme.azurecr.io"
+  }
+
+  assert {
+    condition = (
+      azurerm_container_app.edge[0].template[0].container[0].image == replace(local.edge_default_image, "masterly.azurecr.io/", "acme.azurecr.io/") &&
+      startswith(azurerm_container_app.edge[0].template[0].container[0].image, "acme.azurecr.io/release/edge:v") &&
+      length(azurerm_container_app.edge[0].registry) == 1 &&
+      azurerm_container_app.edge[0].registry[0].server == "acme.azurecr.io"
+    )
+    error_message = "With registry_location set, ca-edge's default image must be release/edge on that registry, pulled through a registry block."
+  }
+
+  assert {
+    condition     = alltrue([for k, l in output.outbound_allowlist : alltrue([for e in l : !strcontains(e.destination, "docker")])])
+    error_message = "With the edge's image on the install's registry, no subnet may list Docker Hub."
+  }
+}
+
+# The token mode (ADR 0067): ca-edge pulls with the registry token, its password a secret the
+# registry block alone reads; without the vault it is the value, as on the other apps.
+run "edge_pulls_with_the_registry_token_without_the_vault" {
+  command = plan
+
+  variables {
+    edge                  = {}
     ingress_allowed_cidrs = ["203.0.113.7/32"]
     acr_login_server      = null
     registry_token        = { username = "00000000-0000-0000-0000-000000000001", password = "test-only" }
   }
 
-  expect_failures = [azurerm_container_app.edge]
+  assert {
+    condition = (
+      length(azurerm_container_app.edge[0].registry) == 1 &&
+      azurerm_container_app.edge[0].registry[0].server == "masterly.azurecr.io" &&
+      azurerm_container_app.edge[0].registry[0].username == "00000000-0000-0000-0000-000000000001" &&
+      azurerm_container_app.edge[0].registry[0].password_secret_name == "registry-password" &&
+      azurerm_container_app.edge[0].registry[0].identity == null
+    )
+    error_message = "In the token mode ca-edge must log in to the install's registry with the token's username and the registry-password secret, not an identity."
+  }
+
+  assert {
+    condition = (
+      [for x in azurerm_container_app.edge[0].secret : x.name] == ["registry-password"] &&
+      one([for x in azurerm_container_app.edge[0].secret : x.key_vault_secret_id]) == null &&
+      length(azurerm_container_app.edge[0].template[0].container[0].env) == 0 &&
+      length(azurerm_container_app.edge[0].template[0].volume) == 0 &&
+      length(azurerm_role_assignment.acr_pull_edge) == 0 &&
+      length(azurerm_role_assignment.kv_secrets_user_edge) == 0
+    )
+    error_message = "In the token mode without the vault ca-edge must carry registry-password alone, as a value, with no env or volume naming it and no grant."
+  }
 }
 
 # --- The Envoy configuration -----------------------------------------------------------------
@@ -2445,5 +2508,49 @@ run "edge_configuration_change_is_planned_onto_the_args" {
       !strcontains(azurerm_container_app.edge[0].template[0].container[0].args[2], "\"start\":10485761")
     )
     error_message = "A change to the rendered Envoy configuration must be planned onto ca-edge's container args, which are part of the revision template."
+  }
+}
+
+# With the vault, the password is a reference ca-edge's own identity resolves, granted read on that
+# one secret and nothing else in the vault. Last, because it applies.
+run "edge_reads_the_registry_token_from_the_vault" {
+  command = apply
+
+  # Applied against the ARM-shaped mocks, so the vault secret's ids are known to compare with.
+  providers = {
+    azurerm = azurerm.applied
+  }
+
+  variables {
+    edge                  = {}
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    acr_login_server      = null
+    registry_token        = { username = "00000000-0000-0000-0000-000000000001", password = "test-only" }
+    enable_key_vault      = true
+  }
+
+  override_module {
+    target  = module.edge_identity
+    outputs = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-aca/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-masterly-edge", principal_id = "99999999-9999-9999-9999-999999999999", client_id = "99999999-9999-9999-9999-cccccccccccc", tenant_id = "00000000-0000-0000-0000-000000000000", name = "id-masterly-edge" }
+  }
+
+  assert {
+    condition = (
+      [for x in azurerm_container_app.edge[0].secret : x.name] == ["registry-password"] &&
+      one([for x in azurerm_container_app.edge[0].secret : x.identity]) == module.edge_identity[0].id &&
+      one([for x in azurerm_container_app.edge[0].secret : x.key_vault_secret_id]) == azurerm_key_vault_secret.install["registry-password"].versionless_id &&
+      one([for x in azurerm_container_app.edge[0].secret : x.value]) == null
+    )
+    error_message = "With the vault, ca-edge's registry-password must be a Key Vault reference resolved as its own identity."
+  }
+
+  assert {
+    condition = (
+      length(azurerm_role_assignment.kv_secrets_user_edge) == 1 &&
+      azurerm_role_assignment.kv_secrets_user_edge[0].role_definition_name == "Key Vault Secrets User" &&
+      azurerm_role_assignment.kv_secrets_user_edge[0].scope == azurerm_key_vault_secret.install["registry-password"].resource_versionless_id &&
+      azurerm_role_assignment.kv_secrets_user_edge[0].principal_id == module.edge_identity[0].principal_id
+    )
+    error_message = "ca-edge's identity must hold Key Vault Secrets User on registry-password alone."
   }
 }
