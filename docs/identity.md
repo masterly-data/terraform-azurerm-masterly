@@ -151,7 +151,7 @@ together with `builtin_auth`. In `mode = "demo"` the opt-out is accepted and has
 
 | App | Unauthenticated request | Who is admitted |
 |---|---|---|
-| `ca-frontend` | Redirected to Entra sign-in | Users of `tenant_id` signing in through `client_id`. `frontend_excluded_paths` (empty by default) are served without sign-in. |
+| `ca-frontend` | Redirected to Entra sign-in | Users of `tenant_id` signing in through `client_id`. The module always serves the liveness path `/api/healthz` without sign-in, so a gateway's health probe gets `200`; the paths in `frontend_excluded_paths` (empty by default), each matched exactly, are served without sign-in too. `/api/readyz` and every other path stay gated unless listed. Every path served without sign-in is reachable by anyone `ingress_allowed_cidrs` admits. |
 | `ca-api`, `builtin_auth_api = false` (the default) | Not gated | The module configures no built-in auth on the api. |
 | `ca-api`, `builtin_auth_api = true` | `401`, on every path, with no redirect | Tokens for the audience `client_id` issued to `ca-frontend`'s workload identity (`id-<prefix>-frontend`) and, with `edge` set, `ca-edge`'s (`id-<prefix>-edge`). Nothing else: not a browser sign-in through `client_id`, and no other identity of the install. No path is excluded. |
 | `ca-edge`, `builtin_auth_edge = false` (the default) | Not gated at the platform | Envoy alone answers: `jwt_authn` (`edge.jwt_authn`) on the machine paths, and `404` elsewhere. |

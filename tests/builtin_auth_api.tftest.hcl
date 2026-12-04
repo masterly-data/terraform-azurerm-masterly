@@ -134,6 +134,8 @@ run "builtin_auth_api_off_gates_the_frontend_only" {
     error_message = "With builtin_auth_api unset, built-in auth must configure ca-frontend only, and nothing under the key \"api\"."
   }
 
+  # The frontend's gate as builtin_auth.tftest.hcl pins it: /api/healthz, ca-frontend's liveness
+  # path, is its only excluded path.
   assert {
     condition = jsonencode(azapi_resource.builtin_auth["frontend"].body) == jsonencode({
       properties = {
@@ -142,7 +144,7 @@ run "builtin_auth_api_off_gates_the_frontend_only" {
         }
         globalValidation = {
           unauthenticatedClientAction = "RedirectToLoginPage"
-          excludedPaths               = []
+          excludedPaths               = ["/api/healthz"]
           redirectToProvider          = "azureactivedirectory"
         }
         identityProviders = {
@@ -162,7 +164,7 @@ run "builtin_auth_api_off_gates_the_frontend_only" {
         }
       }
     })
-    error_message = "With builtin_auth_api unset, ca-frontend's auth configuration must be as before this input existed."
+    error_message = "With builtin_auth_api unset, ca-frontend's auth configuration must be as before this input existed, but for /api/healthz, its only excluded path."
   }
 
   assert {
@@ -666,7 +668,8 @@ run "builtin_auth_api_on_admits_only_the_frontend_identity" {
   }
 
   # Turning the switch on changes nothing else: the frontend's configuration is the off run's
-  # literal, and both container apps are the off run's literals but for the env above.
+  # literal, /api/healthz its only excluded path, and both container apps are the off run's
+  # literals but for the env above.
   assert {
     condition = jsonencode(azapi_resource.builtin_auth["frontend"].body) == jsonencode({
       properties = {
@@ -675,7 +678,7 @@ run "builtin_auth_api_on_admits_only_the_frontend_identity" {
         }
         globalValidation = {
           unauthenticatedClientAction = "RedirectToLoginPage"
-          excludedPaths               = []
+          excludedPaths               = ["/api/healthz"]
           redirectToProvider          = "azureactivedirectory"
         }
         identityProviders = {

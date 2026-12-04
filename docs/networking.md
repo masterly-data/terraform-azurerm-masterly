@@ -436,7 +436,7 @@ app and the certificate by it:
 | Backend settings: protocol and port | **HTTPS**, 443. Not HTTP: `ca-frontend` takes HTTPS only, and port 80 answers with a redirect |
 | Backend settings: host name | **Keep your hostname** as the backend host: "pick host name from incoming request", or override it with your hostname itself. Never the default domain or the IP: the environment would not route the request to `ca-frontend` |
 | Backend settings: trusted certificate | Your certificate's issuer; "well-known CA certificate" when a public CA issued it, otherwise upload your private root |
-| Health probe | HTTPS, host = **your hostname**, path **`/api/healthz`** (`ca-frontend`'s liveness path), healthy on 200-399 |
+| Health probe | HTTPS, host = **your hostname**, path **`/api/healthz`** (`ca-frontend`'s liveness path), healthy on 200-399. With `builtin_auth` the module always serves `/api/healthz` without sign-in, so the probe gets `200` and not a redirect or `401`; it is then reachable by anyone `ingress_allowed_cidrs` admits. Do not probe `/api/readyz`: it stays behind the sign-in gate, as does every other path not in `frontend_excluded_paths` |
 
 `ingress_allowed_cidrs` applies to the hostname as it does to the FQDN, and behind a gateway the
 address `ca-frontend` sees is the gateway's: include the gateway subnet's range in it, and do the
