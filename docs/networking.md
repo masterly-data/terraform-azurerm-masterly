@@ -248,7 +248,7 @@ and ports of `oidc_authority` and `oidc_jwks_uri`.
 | Microsoft Entra ID for managed identities (service tag `AzureActiveDirectory`; `login.microsoftonline.com`, `*.login.microsoftonline.com`, `login.microsoft.com`, `*.login.microsoft.com` and `*.identity.azure.net`; part of the set above). `login.microsoft.com` is listed by its bare name, which a rule for `*.login.microsoft.com` does not match | Always: the apps' identities get tokens for the registry (`managed_identity` and `customer_registry` modes), Key Vault references (`enable_key_vault`), and Postgres and Redis with `database_auth = "entra"` | Every pull, secret reference or database sign-in that uses an identity fails: a new revision has no ready replica, or the apps cannot open their database connection |
 | The image registry: its login server (`masterly.azurecr.io` by default, or `registry_location`) and its data endpoint (`<registry>.<region>.data.azurecr.io` with dedicated data endpoints, otherwise the registry's `*.blob.core.windows.net` storage; see [Configure rules to access an Azure container registry behind a firewall](https://learn.microsoft.com/azure/container-registry/container-registry-firewall-access-rules)) | Always, **unless** `registry_private_endpoint = true`, which keeps pulls on the registry's private endpoint in the VNet | The image pull fails: a new revision (a fresh install, an upgrade or a restart onto a new replica) has no ready replica, and `ContainerAppSystemLogs` records the failed pull |
 | Azure Container Registry and its storage by service tag (`AzureContainerRegistry`, and `Storage.<region>` for the install's `location`; part of the set above) | On every subnet, for a firewall or NSG that admits by service tag. Needed while an image is pulled from an Azure container registry over its public endpoint; the output still lists both with `registry_private_endpoint = true`, where you can leave them out unless `edge.image` names another Azure container registry | As the image registry row above. A registry in another region serves its layers from that region's storage: admit `*.blob.core.windows.net`, or that region's `Storage` tag |
-| Docker Hub (`registry-1.docker.io`, `auth.docker.io`, `production.cloudflare.docker.com`) | `edge` set with `edge.image` unset, or naming Docker Hub (`docker.io`, `index.docker.io` or `registry-1.docker.io`): `ca-edge` pulls its Envoy image anonymously | `ca-edge`'s image pull fails, so its revision has no ready replica. Mirror the image instead (see [Where the edge's image comes from](#where-the-edges-image-comes-from)) |
+| Docker Hub (`registry-1.docker.io`, `auth.docker.io`, `production.cloudflare.docker.com`) | `edge` set with `edge.image` unset on an install whose apps have no registry block (no `registry_location`, credential mode, pull credential, `acr_id` or `registry_identity_id`), or with an `edge.image` naming Docker Hub (`docker.io`, `index.docker.io` or `registry-1.docker.io`): `ca-edge` pulls its Envoy image anonymously. With a registry, the default is `release/edge` there and needs no Docker Hub | `ca-edge`'s image pull fails, so its revision has no ready replica. Pull from a registry instead (see [Where the edge's image comes from](#where-the-edges-image-comes-from)) |
 | Your identity provider's issuer and its endpoints: the discovery document under `oidc_authority`, the token endpoint it names, and the signing keys at `oidc_jwks_uri` (all `https://login.microsoftonline.com/<tenant>/...` when only `oidc_tenant_id` is set) | `identity_binding = "oidc"`: `ca-frontend`'s BFF signs users in against the authority, and `ca-api` fetches the signing keys. With `builtin_auth`, Azure's built-in authentication on `ca-frontend` reaches Microsoft Entra ID (`login.microsoftonline.com`), which the platform set already lists on every subnet. With `edge.jwt_authn` set, `ca-edge` itself also fetches the signing keys at `oidc_jwks_uri`, from `login.microsoftonline.com` on 443, through `egress_firewall` when that is set | With the token endpoint or discovery document unreachable, sign-in fails with an error after the IdP redirects back. With the keys unreachable, `ca-api` cannot validate a token, so authenticated requests are refused; with `edge.jwt_authn` set, `ca-edge` cannot either, and answers every request to `/v1` and `/mcp` with `401` |
 | Masterly's control plane: the host of `license_issuer_url` | `license_issuer_url` set (licence refresh), from `ca-workers` with `enable_workers` and from `ca-api` without it | Licence refresh fails. After seven days without a successful refresh the install is read-only: reads, exports and sign-in continue, writes are refused, until refresh succeeds again |
 | Masterly's control plane: the host of `telemetry_url` | `telemetry_url` set (fleet telemetry), from the same app as the licence refresh | Usage reports do not reach the control plane. Licence refresh is a separate call (ADR 0074) and is not affected |
@@ -301,12 +301,12 @@ Where each entry comes from, and which subnets carry it:
 | The platform set's FQDNs: `mcr.microsoft.com`, `*.data.mcr.microsoft.com`, `packages.aks.azure.com`, `acs-mirror.azureedge.net`, `login.microsoftonline.com`, `*.login.microsoftonline.com`, `login.microsoft.com`, `*.login.microsoft.com` and `*.identity.azure.net` | Microsoft Learn, [Azure Container Apps environment integration with Azure Firewall](https://learn.microsoft.com/azure/container-apps/use-azure-firewall#application-rules), its application rules, read 2026-11-23 | Every subnet |
 | Azure management | ADR 0120 §5, which adds it to the platform set (the Learn pages above do not list it) | Every subnet |
 | The image registry's login server, and `*.data.azurecr.io` and `*.blob.core.windows.net` for an Azure container registry | `registry_location`, `api_image` and `frontend_image`; Microsoft Learn, [Configure rules to access an Azure container registry behind a firewall](https://learn.microsoft.com/azure/container-registry/container-registry-firewall-access-rules), read 2026-11-23 | Every subnet, unless `registry_private_endpoint` |
-| Docker Hub's three pull hosts | `edge` with `edge.image` unset, or `edge.image` when it names Docker Hub | Where `ca-edge` runs |
-| The registry `edge.image` names, when it is not Docker Hub (with its data endpoints for an Azure container registry) | `edge.image` | Where `ca-edge` runs |
+| Docker Hub's three pull hosts | `edge` with `edge.image` unset and no registry block on the apps, or `edge.image` when it names Docker Hub | Where `ca-edge` runs |
+| The registry `edge.image` names, when it is neither Docker Hub nor the install's registry (with its data endpoints for an Azure container registry) | `edge.image` | Where `ca-edge` runs |
 | The issuer's host | `oidc_authority`, with `identity_binding = "oidc"` | Where `ca-frontend` runs |
 | The signing keys' host | `oidc_jwks_uri`, with `identity_binding = "oidc"`, and with `edge.jwt_authn` | Where `ca-api` runs, and `ca-edge` with `edge.jwt_authn` |
 | The certificate vault's host | `frontend_custom_domain`, `edge_custom_domain` | Where `ca-frontend`, and `ca-edge`, run |
-| The install's Key Vault | `enable_key_vault` outside `mode = "production"` | Where `ca-frontend`, `ca-api`, `ca-workers` and `caj-migrate` run (`ca-edge` reads no vault reference) |
+| The install's Key Vault | `enable_key_vault` outside `mode = "production"` | Where `ca-frontend`, `ca-api`, `ca-workers` and `caj-migrate` run (`ca-edge` reads one, `registry-password`, only in the token mode, and the environment resolves it, not `ca-edge`'s container) |
 | The install's Service Bus namespace | `enable_service_bus`, unless Premium in production | Where `ca-api` and `ca-workers` run |
 | The install's Communication Services resource | `email_acs_enabled` | Where `ca-api` and `ca-workers` run |
 | Your own Postgres's host and port | `external_database_url`, and `external_database_admin_url` for `caj-migrate` | Where `ca-api`, `ca-workers` and `caj-migrate` run |
@@ -327,8 +327,10 @@ pipeline. That is `ca-workers` once it exists, and `ca-api` otherwise. So the tw
 where `ca-workers` runs, and where `ca-api` runs only without `enable_workers`. If you pin an
 `api_image` older than v0.133.4, admit the two hosts from `ca-api`'s subnet as well.
 
-`ca-edge`'s image on Docker Hub is listed as Docker Hub's three pull hosts, whichever name the
-reference carries: with `edge.image` unset, and with an `edge.image` that names `docker.io`,
+`ca-edge`'s default image is `release/edge` on the install's registry, already listed for every
+subnet (or reached over its private endpoint), so it adds no entry. On Docker Hub it is listed as
+Docker Hub's three pull hosts, whichever name the reference carries: with `edge.image` unset on an
+install whose apps have no registry block, and with an `edge.image` that names `docker.io`,
 `index.docker.io` or `registry-1.docker.io`. Any other registry is listed by the host in the
 reference.
 
@@ -1269,9 +1271,11 @@ either way is a narrower door:
   at the configured limit only while one replica runs. A replica keeps buckets for up to 1000
   distinct tokens and 1000 client addresses for `/v1` and again for `/mcp`, dropping the least
   recently seen; a dropped token's count starts afresh, and the per-client limit still holds.
-- **No control plane, no secrets.** Envoy's admin interface is not configured. The whole Envoy
-  configuration travels in the container's arguments (`args`), visible in the plan, and holds
-  nothing secret; a change to it rolls a new revision. Because it is passed as arguments, the
+- **No control plane, no secrets in Envoy.** Envoy's admin interface is not configured. The
+  whole Envoy configuration travels in the container's arguments (`args`), visible in the plan,
+  and holds nothing secret. In the token mode the app carries one secret, `registry-password`,
+  which only its registry block reads to pull the image: no env var or volume names it, so Envoy
+  never sees it; a change to it rolls a new revision. Because it is passed as arguments, the
   image's entrypoint still runs and starts Envoy as the image's unprivileged `envoy` user, not
   root; the listener is on port 8080. A mirror set in `edge.image` must keep that entrypoint. With
   `edge.workload_token` set, the arguments start a short `/bin/sh` script that fills the managed
@@ -1329,21 +1333,40 @@ Setting or changing `edge.jwt_authn` rolls a new `ca-edge` revision.
 
 ### Where the edge's image comes from
 
-By default `ca-edge` runs the upstream `envoyproxy/envoy` image from **Docker Hub** (v1.40.2,
-pinned by digest), and pulls it anonymously. The environment then needs outbound HTTPS to Docker Hub
-(`registry-1.docker.io`, `auth.docker.io` and the content host it redirects to,
-`production.cloudflare.docker.com`): on a network whose egress goes through a firewall, allow
-those, or mirror the image. An `edge.image` that names Docker Hub (`docker.io`, `index.docker.io`
-or `registry-1.docker.io`) needs the same three hosts, and `outbound_allowlist` lists them.
+`ca-edge` runs upstream's `envoyproxy/envoy` image (v1.40.2, pinned by digest), which Masterly
+republishes unchanged, at the same digest, as `release/edge` on its registry beside `release/api`
+and `release/frontend`. By default `ca-edge` pulls it from the registry the other apps pull from,
+in the same way:
 
-To mirror it, copy the image, digest unchanged, to a registry the environment can reach and set
-`edge.image` to the copy, for example `myregistry.azurecr.io/envoyproxy/envoy:<tag>@sha256:<digest>`.
-The reference must carry a digest; the plan refuses one without. When the copy is on the install's
-registry (`registry_location`), `ca-edge` pulls it as `id-<prefix>-edge`: the module grants AcrPull
-when `acr_id` is set, and otherwise you grant it to `edge_identity_principal_id`. An install that
-pulls with a registry token cannot do that, because `ca-edge` holds no secret: put the mirror on a
-registry it pulls from anonymously or as its identity. Changing `edge.image` rolls `ca-edge` on the
-next apply; nothing else moves its image.
+- **Masterly's registry** (`masterly.azurecr.io`, with a pull credential or a credential mode set):
+  `masterly.azurecr.io/release/edge`. With the registry token (`registry_credential_mode =
+  "token"`), `ca-edge` logs in with the token like the other apps, so it carries the token's
+  password as the app secret `registry-password`, used only by its registry block; with
+  `enable_key_vault` it is a Key Vault reference that `ca-edge`'s identity reads, granted Key
+  Vault Secrets User on that one secret. In the identity modes it pulls as its own identity
+  (`acr_id` grants AcrPull) or as `registry_identity_id`.
+- **Your own registry** (`registry_location`): `<registry_location>/release/edge`. Mirror
+  `release/edge` with the other `release/` repositories, at the digest `MANIFEST.json` records as
+  the release's `edge_image`, before you upgrade to a module version that pins a new one: a
+  missing image leaves `ca-edge`'s new revision with no ready replica.
+- **No registry block** (none of `registry_location`, a credential mode, a pull credential,
+  `acr_id` or `registry_identity_id` set): Docker Hub, `docker.io/envoyproxy/envoy` at the same tag
+  and digest, pulled anonymously. The environment then needs outbound HTTPS to Docker Hub
+  (`registry-1.docker.io`, `auth.docker.io` and the content host it redirects to,
+  `production.cloudflare.docker.com`), and `outbound_allowlist` lists them. Docker Hub limits
+  anonymous pulls per client address, which an install behind a shared NAT or firewall address
+  can reach during a scale-out or a revision roll.
+
+The copy is byte for byte upstream's build: compare its digest with
+`docker buildx imagetools inspect docker.io/envoyproxy/envoy:<tag>`.
+
+To run another copy, set `edge.image` to it, for example
+`myregistry.azurecr.io/envoyproxy/envoy:<tag>@sha256:<digest>`. The reference must carry a
+digest; the plan refuses one without. An `edge.image` that names Docker Hub (`docker.io`,
+`index.docker.io` or `registry-1.docker.io`) needs the three Docker Hub hosts above. When the copy
+is on the install's registry (`registry_location`), `ca-edge` pulls it as the default above;
+anywhere else, anonymously. Changing `edge.image`, or upgrading to a module version that pins a
+new Envoy, rolls `ca-edge` on the next apply; nothing else moves its image.
 
 ### ca-edge on your own domain
 

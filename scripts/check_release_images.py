@@ -16,12 +16,18 @@ This script asks the registry, for the release commit's manifest read as data:
     records none. Each must resolve.
   * where an entry records a digest, the tag of the image it names must also resolve to that
     digest: a tag that names another build is not the build that was released.
+  * the stable entry's `edge_image`, when it names `<registry>/release/edge:<tag>@<digest>`, is
+    the module's default ca-edge image (edge.tf): Masterly's unchanged copy of upstream's Envoy.
+    It must resolve at its digest, and its tag to that digest, like the others. It is the module
+    version's default, not the channel's, so the previous entry's is not read; an entry recording
+    the upstream Docker Hub reference was cut before the copy existed and names nothing here.
 
 Any reference that does not resolve, or a tag at a digest the manifest does not record, fails with
 an `::error::` that names it.
 
 The credential is a repository-scoped ACR token on the `pull-product-images` scope map, which can
-pull `release/api` and `release/frontend` and nothing else. It is read from the environment only —
+pull the `release/` repositories it names (`api`, `frontend`, and `serve` and `edge` once
+published) and nothing else. It is read from the environment only —
 `RELEASE_ACR_TOKEN_NAME` and `RELEASE_ACR_TOKEN_PASSWORD` — never from the command line, and the
 password is never printed. When either is unset the check fails naming it: it is never skipped.
 The password is exchanged once for a short-lived access token (`/oauth2/token`, pull scope on the
@@ -71,6 +77,8 @@ TAG_RE = re.compile(r":([^:@/]+)$")
 # What a reference may carry, so nothing from the manifest reaches a request or a log line unchecked.
 TAG_SHAPE_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$")
 DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+# The edge image as a release records it once Masterly publishes it, after the registry's host.
+EDGE_RE = re.compile(r"^release/edge:([A-Za-z0-9_][A-Za-z0-9_.-]{0,127})@(sha256:[0-9a-f]{64})$")
 # Every manifest type a release build can be stored as. Without the index types a multi-arch
 # build's digest can answer 404, or another digest, and read as missing or moved.
 MANIFEST_ACCEPT = ", ".join((
@@ -188,6 +196,18 @@ def resolve(manifest: dict, registry: str) -> tuple[dict[str, str | None], list[
             tag_ref = f"{repository}:{match.group(1)}" if match else None
             checks.append(Check(channel, version, "serve", f"{repository}@{digest}", digest,
                                 tag_ref))
+        edge = entry.get("edge_image")
+        if channel == "stable" and isinstance(edge, str) and edge.startswith(f"{registry}/"):
+            # The module's default ca-edge image, on this registry: release/edge, always by tag
+            # and digest (edge.tf pins both). Any other reference on this registry is refused, so
+            # the check cannot be stepped around by a typo in the repository.
+            match = EDGE_RE.match(edge[len(registry) + 1:])
+            if not match:
+                raise Refused(f"release {version} records its edge image as {edge!r}, which is "
+                              f"not {registry}/release/edge:<tag>@sha256:<64 hex>.")
+            repository = f"{registry}/release/edge"
+            checks.append(Check(channel, version, "edge", f"{repository}@{match.group(2)}",
+                                match.group(2), f"{repository}:{match.group(1)}"))
     return versions, checks
 
 
@@ -524,6 +544,21 @@ def _selftest_scenarios() -> list[tuple]:
                                                        "s2 ::warning:: x", _d("9")),
                               v0_1_0=_release("v1", "v10", _d("c"), _d("e")))
     serve_scopes = (*ROLES, "serve")
+    edge_ref = f"{REG}/release/edge:v1.40.2@{_d('7')}"
+    with_edge = _manifest("0.2.0", v0_2_0={**_release("v2", "v20", _d("a"), _d("b")),
+                                           "edge_image": edge_ref},
+                          v0_1_0=_release("v1", "v10", _d("c"), _d("e")))
+    edge_there = {**both_there, "release/edge": {"v1.40.2": _d("7")}}
+    edge_scopes = (*ROLES, "edge")
+    upstream_edge = _manifest("0.2.0", v0_2_0={**_release("v2", "v20", _d("a"), _d("b")),
+                                               "edge_image": f"docker.io/envoyproxy/envoy:v1.40.2@{_d('7')}"},
+                              v0_1_0=_release("v1", "v10", _d("c"), _d("e")))
+    previous_edge = _manifest("0.2.0", v0_2_0=_release("v2", "v20", _d("a"), _d("b")),
+                              v0_1_0={**_release("v1", "v10", _d("c"), _d("e")),
+                                      "edge_image": edge_ref})
+    bad_edge = _manifest("0.2.0", v0_2_0={**_release("v2", "v20", _d("a"), _d("b")),
+                                          "edge_image": f"{REG}/release/envoy:v1.40.2@{_d('7')}"},
+                         v0_1_0=_release("v1", "v10", _d("c"), _d("e")))
     no_name = {k: v for k, v in env.items() if k != NAME_ENV}
     no_password = {k: v for k, v in env.items() if k != PASSWORD_ENV}
     return [
@@ -614,6 +649,29 @@ def _selftest_scenarios() -> list[tuple]:
         ("a release naming no serve checks no release/serve and asks for no serve scope: passes",
          two, env, _FakeRegistry(both_there), 0,
          ["Every default image"], ["release/serve", "::error::"]),
+        ("a stable release recording release/edge is checked at its digest and by tag, and its "
+         "scope is requested: passes",
+         with_edge, env, _FakeRegistry(edge_there, scopes=edge_scopes), 0,
+         [f"check     {REG}/release/edge@{_d('7')}", f"check     {REG}/release/edge:v1.40.2",
+          "Every default image"], ["::error::"]),
+        ("a release/edge the registry does not hold is refused naming release/edge@<digest>",
+         with_edge, env, _FakeRegistry(both_there, scopes=edge_scopes), 1,
+         [f"::error::{REG}/release/edge@{_d('7')} does not resolve"], ["Every default image"]),
+        ("a release/edge tag at another digest is refused naming both digests",
+         with_edge, env, _FakeRegistry({**both_there, "release/edge": {"v1.40.2": _d("8"),
+                                                                       "old": _d("7")}},
+                                       scopes=edge_scopes), 1,
+         [f"::error::{REG}/release/edge:v1.40.2 resolves to {_d('8')}"], ["Every default image"]),
+        ("an edge image recorded on Docker Hub, before the copy, is not read here: passes",
+         upstream_edge, env, _FakeRegistry(both_there), 0,
+         ["Every default image"], ["release/edge", "envoy", "::error::"]),
+        ("only the stable entry's edge image is read, not the previous one's: passes",
+         previous_edge, env, _FakeRegistry(both_there), 0,
+         ["Every default image"], ["release/edge", "::error::"]),
+        ("an edge image on this registry outside release/edge is refused before anything is read",
+         bad_edge, env, _FakeRegistry(edge_there, scopes=edge_scopes), 1,
+         ["records its edge image as", "not masterly.azurecr.io/release/edge:<tag>@sha256"],
+         ["Every default image"]),
         ("'latest' naming no release fails",
          _manifest("0.3.0", v0_2_0=_release("v2", "v20")), env, _FakeRegistry(both_there), 1,
          ["::error::'latest' is '0.3.0', which is no release"], []),

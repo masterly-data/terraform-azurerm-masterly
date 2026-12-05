@@ -33,7 +33,7 @@ variable "edge" {
     workload_token = optional(bool, false)
   })
   default     = null
-  description = "Run ca-edge for SDK and MCP clients: 429 with Retry-After over rate_limit_per_token (600) or rate_limit_per_client (1800) per rate_limit_interval_seconds (60) per replica, so limits multiply by 1 to 3 running replicas. It is the machine entry point, off by default: an Envoy proxy for the Python SDK and MCP clients, published on the same CIDR allowlist as the frontend (ingress_allowed_cidrs, which must not be empty), that forwards /v1 and /mcp to ca-api and answers every other path with 404. Unset, the install plans exactly as before this input existed. With jwt_authn unset (the default) it does no authentication: it forwards the caller's Authorization header to ca-api unchanged, and ca-api checks it. With jwt_authn set it also validates that token itself first (below). It removes the identity headers ca-api could otherwise be handed (x-jwt-payload and X-MS-CLIENT-PRINCIPAL*) and holds streamed responses open. It runs as its own identity, id-<prefix>-edge, with no role but AcrPull, and that only when its image is on the install's registry (with registry_identity_id set it pulls as that identity instead, and its own holds no role). image: the Envoy image, pinned by digest (registry/repository[:tag]@sha256:<64 hex>); null uses the upstream envoyproxy/envoy image on Docker Hub the module pins. Set it to a mirror in your own registry when the environment cannot reach Docker Hub. max_request_body_bytes: a request whose Content-Length is larger is answered 413 at the edge (default 10485760, 10 MiB; from 1024 to 1073741824). A body sent without a Content-Length streams through. rate_limit_per_token: the requests one bearer token (the Authorization header's value) may send to /v1 and /mcp per interval (default 600; from 1 to 1000000). A request without an Authorization header is held only to the per-client limit. rate_limit_per_client: the requests one client address may send per interval, whatever tokens it uses, so rotating tokens does not get round the per-token limit (default 1800; from 1 to 1000000). The client address is the caller's address as the Container Apps ingress reports it. rate_limit_interval_seconds: the interval both limits count over, in whole seconds (default 60; from 1 to 3600). A request over either limit is answered 429 with a Retry-After header of the interval in seconds. The limits are counted on each replica, with no shared state, and separately for /v1 (the ca-serve read routes under it counted with it, as they are /v1 requests) and for /mcp: with ca-edge at 1 to 3 replicas, the effective limit is the configured limit times the running replicas. jwt_authn: null (the default) leaves the edge without authentication of its own. Set it to { audiences = [...] } and ca-edge validates the bearer token in the Authorization header on /v1 (the ca-serve routes included) and /mcp before forwarding: signed by a key at oidc_jwks_uri, which ca-edge fetches itself from login.microsoftonline.com on 443 (through egress_firewall when that is set), unexpired, issued by oidc_allowed_issuers and carrying one of audiences in its aud claim. A request with no token, or a token that fails any of those checks, is refused by the edge and never reaches ca-api: 403 for a valid token whose aud is not in audiences, 401 for anything else; a valid token reaches ca-api, unchanged in Authorization or, with workload_token, in X-Masterly-Credential (below), and ca-api still checks it. It trusts exactly one issuer, the install's Entra tenant: with jwt_authn set, the plan is refused unless oidc_allowed_issuers is the single entry https://login.microsoftonline.com/<tenant GUID>/v2.0 and oidc_jwks_uri is https://login.microsoftonline.com/<that tenant>/discovery/v2.0/keys, as oidc_tenant_id sets them both. audiences: the aud values a token may carry, the API's and the MCP server's application (client) IDs, as Entra v2.0 access tokens carry the API's client ID GUID in aud and never its application ID URI (api://...); for the API that is oidc_audience, by default oidc_client_id. At least one, none empty. Changing jwt_authn rolls a new ca-edge revision. workload_token: false (the default) forwards the caller's Authorization header to ca-api unchanged. Set it to true when ca-api's built-in authentication is on (builtin_auth_api = true), which admits only ca-frontend's and ca-edge's workload-identity tokens: on /v1 (the ca-serve routes included) and /mcp, after jwt_authn has validated the caller, ca-edge moves the caller's Authorization value, scheme included, to X-Masterly-Credential and sends its own token in Authorization, requested from the app's managed identity endpoint as id-<prefix>-edge for builtin_auth.client_id and cached until 5 minutes before it expires. The caller's DPoP header is forwarded unchanged. A request that already carries X-Masterly-Credential is refused with 400, and one for which ca-edge can fetch no token and holds none that has not expired is answered 503 and never reaches ca-api. Paths the edge answers itself (413, 404) never fetch or carry the token. The plan is refused with workload_token set unless builtin_auth is set with builtin_auth_api = true and jwt_authn is set; with builtin_auth_api = true and workload_token false, a check warns that every SDK, REST and MCP call through ca-edge gets 401. Turn it on in the same apply as builtin_auth_api (docs/identity.md), and only with an api release that reads the caller's credential from X-Masterly-Credential: an api release that still reads it from Authorization refuses every call through ca-edge. With it set, ca-edge starts Envoy through /bin/sh, which reads the endpoint's address from the app's environment, so a mirrored edge.image must keep the upstream image's /bin/sh and sed. Changing workload_token rolls a new ca-edge revision. docs/networking.md has the network requirements."
+  description = "Run ca-edge for SDK and MCP clients: 429 with Retry-After over rate_limit_per_token (600) or rate_limit_per_client (1800) per rate_limit_interval_seconds (60) per replica, so limits multiply by 1 to 3 running replicas. It is the machine entry point, off by default: an Envoy proxy for the Python SDK and MCP clients, published on the same CIDR allowlist as the frontend (ingress_allowed_cidrs, which must not be empty), that forwards /v1 and /mcp to ca-api and answers every other path with 404. Unset, the install plans exactly as before this input existed. With jwt_authn unset (the default) it does no authentication: it forwards the caller's Authorization header to ca-api unchanged, and ca-api checks it. With jwt_authn set it also validates that token itself first (below). It removes the identity headers ca-api could otherwise be handed (x-jwt-payload and X-MS-CLIENT-PRINCIPAL*) and holds streamed responses open. It runs as its own identity, id-<prefix>-edge, with no role but its image pull, and that only when its image is on the install's registry: AcrPull in the identity modes (with registry_identity_id set it pulls as that identity instead, and its own holds no role), and in the token mode Key Vault Secrets User on the registry-password secret alone, with enable_key_vault. image: the Envoy image, pinned by digest (registry/repository[:tag]@sha256:<64 hex>); null uses the upstream envoyproxy/envoy image the module pins, as Masterly republishes it unchanged at the same digest: release/edge on the registry the apps pull from (registry_location, Masterly's registry by default), or docker.io/envoyproxy/envoy when the apps have no registry block. Set it to run another copy. max_request_body_bytes: a request whose Content-Length is larger is answered 413 at the edge (default 10485760, 10 MiB; from 1024 to 1073741824). A body sent without a Content-Length streams through. rate_limit_per_token: the requests one bearer token (the Authorization header's value) may send to /v1 and /mcp per interval (default 600; from 1 to 1000000). A request without an Authorization header is held only to the per-client limit. rate_limit_per_client: the requests one client address may send per interval, whatever tokens it uses, so rotating tokens does not get round the per-token limit (default 1800; from 1 to 1000000). The client address is the caller's address as the Container Apps ingress reports it. rate_limit_interval_seconds: the interval both limits count over, in whole seconds (default 60; from 1 to 3600). A request over either limit is answered 429 with a Retry-After header of the interval in seconds. The limits are counted on each replica, with no shared state, and separately for /v1 (the ca-serve read routes under it counted with it, as they are /v1 requests) and for /mcp: with ca-edge at 1 to 3 replicas, the effective limit is the configured limit times the running replicas. jwt_authn: null (the default) leaves the edge without authentication of its own. Set it to { audiences = [...] } and ca-edge validates the bearer token in the Authorization header on /v1 (the ca-serve routes included) and /mcp before forwarding: signed by a key at oidc_jwks_uri, which ca-edge fetches itself from login.microsoftonline.com on 443 (through egress_firewall when that is set), unexpired, issued by oidc_allowed_issuers and carrying one of audiences in its aud claim. A request with no token, or a token that fails any of those checks, is refused by the edge and never reaches ca-api: 403 for a valid token whose aud is not in audiences, 401 for anything else; a valid token reaches ca-api, unchanged in Authorization or, with workload_token, in X-Masterly-Credential (below), and ca-api still checks it. It trusts exactly one issuer, the install's Entra tenant: with jwt_authn set, the plan is refused unless oidc_allowed_issuers is the single entry https://login.microsoftonline.com/<tenant GUID>/v2.0 and oidc_jwks_uri is https://login.microsoftonline.com/<that tenant>/discovery/v2.0/keys, as oidc_tenant_id sets them both. audiences: the aud values a token may carry, the API's and the MCP server's application (client) IDs, as Entra v2.0 access tokens carry the API's client ID GUID in aud and never its application ID URI (api://...); for the API that is oidc_audience, by default oidc_client_id. At least one, none empty. Changing jwt_authn rolls a new ca-edge revision. workload_token: false (the default) forwards the caller's Authorization header to ca-api unchanged. Set it to true when ca-api's built-in authentication is on (builtin_auth_api = true), which admits only ca-frontend's and ca-edge's workload-identity tokens: on /v1 (the ca-serve routes included) and /mcp, after jwt_authn has validated the caller, ca-edge moves the caller's Authorization value, scheme included, to X-Masterly-Credential and sends its own token in Authorization, requested from the app's managed identity endpoint as id-<prefix>-edge for builtin_auth.client_id and cached until 5 minutes before it expires. The caller's DPoP header is forwarded unchanged. A request that already carries X-Masterly-Credential is refused with 400, and one for which ca-edge can fetch no token and holds none that has not expired is answered 503 and never reaches ca-api. Paths the edge answers itself (413, 404) never fetch or carry the token. The plan is refused with workload_token set unless builtin_auth is set with builtin_auth_api = true and jwt_authn is set; with builtin_auth_api = true and workload_token false, a check warns that every SDK, REST and MCP call through ca-edge gets 401. Turn it on in the same apply as builtin_auth_api (docs/identity.md), and only with an api release that reads the caller's credential from X-Masterly-Credential: an api release that still reads it from Authorization refuses every call through ca-edge. With it set, ca-edge starts Envoy through /bin/sh, which reads the endpoint's address from the app's environment, so a mirrored edge.image must keep the upstream image's /bin/sh and sed. Changing workload_token rolls a new ca-edge revision. docs/networking.md has the network requirements."
 
   # A conditional, not `||`: before Terraform 1.12 both sides of `||` are evaluated, and the
   # right side reads attributes of a null object when the input is unset (as builtin_auth).
@@ -120,17 +120,37 @@ locals {
 locals {
   edge_enabled = var.edge != null
 
-  # The upstream Envoy image, pinned by digest: v1.40.2 (released 2026-10-27), the multi-arch index
-  # digest read from Docker Hub on 2026-11-14. Bump tag and digest together, from the registry
-  # (docker buildx imagetools inspect docker.io/envoyproxy/envoy:<tag>), and keep within Envoy's
-  # 12-month support window. A change here, or to edge.image, rolls a new ca-edge revision on the
-  # next apply: the image is not in the app's ignore_changes.
-  edge_default_image = "docker.io/envoyproxy/envoy:v1.40.2@sha256:8de97e654644827d62afdbf7e1d3dc9fee01a8690d410dd1c63a30dc6b6cecbb"
-  edge_image         = local.edge_enabled ? coalesce(var.edge.image, local.edge_default_image) : local.edge_default_image
+  # The Envoy image, pinned by digest: upstream's envoyproxy/envoy v1.40.2 (released 2026-10-27),
+  # the multi-arch index digest read from Docker Hub on 2026-11-14, as Masterly republishes it
+  # unchanged under release/edge on its registry (ADR 0067). The copy is byte for byte upstream's:
+  # the same digest, so it can be checked against Docker Hub. Bump tag and digest together, from
+  # the registry (docker buildx imagetools inspect docker.io/envoyproxy/envoy:<tag>), keep within
+  # Envoy's 12-month support window, and copy the new digest to release/edge before the release
+  # that pins it (cut-release refuses a tag whose default edge image does not resolve). A change
+  # here, or to edge.image, rolls a new ca-edge revision on the next apply: the image is not in the
+  # app's ignore_changes.
+  edge_default_image = "masterly.azurecr.io/release/edge:v1.40.2@sha256:8de97e654644827d62afdbf7e1d3dc9fee01a8690d410dd1c63a30dc6b6cecbb"
 
-  # Logs in to the install's registry, as its own identity, only when the image is there. Any other
-  # registry (Docker Hub by default) is pulled anonymously, with no registry block and no grant.
+  # The same tag and digest at their upstream source, Docker Hub: what an install whose apps have no
+  # registry block (registry_server "", public images only) pulls, anonymously, as before the copy.
+  edge_upstream_image = replace(local.edge_default_image, "masterly.azurecr.io/release/edge:", "docker.io/envoyproxy/envoy:")
+
+  # The default follows the apps' registry, as the api and frontend defaults do (identity.tf): the
+  # copy on registry_location (Masterly's registry, or your mirror of release/edge), so ca-edge needs
+  # no egress beyond what the other apps already have. With no registry block, Docker Hub.
+  edge_install_default_image = local.registry_server == "" ? local.edge_upstream_image : replace(local.edge_default_image, "masterly.azurecr.io/", "${local.registry_server}/")
+  edge_image                 = local.edge_enabled ? coalesce(var.edge.image, local.edge_install_default_image) : local.edge_install_default_image
+
+  # Logs in to the install's registry only when the image is there: as its own identity (or the
+  # caller's pull identity, registry_identity_id) in the identity modes, and with the registry
+  # token in the token mode. Any other registry (Docker Hub with no registry block, or an edge.image
+  # elsewhere) is pulled anonymously, with no registry block and no grant.
   edge_image_on_registry = local.edge_enabled && local.registry_server != "" && lower(split("/", local.edge_image)[0]) == lower(local.registry_server)
+
+  # In the token mode ca-edge carries one secret, registry-password, used by its registry block
+  # alone: no env var and no volume names it, so Envoy never sees it (the owner's decision,
+  # 2026-12-04). With the vault, it is a reference ca-edge's identity resolves (kv_secrets_user_edge).
+  edge_registry_token = local.edge_image_on_registry && local.registry_token_mode
 
   # The port the listener binds and ingress targets. The admin interface is not configured at all,
   # so nothing else listens. Unprivileged (1024 or above): Envoy runs as the image's envoy user,
@@ -1005,8 +1025,23 @@ resource "azurerm_container_app" "edge" {
   dynamic "registry" {
     for_each = local.edge_image_on_registry ? [1] : []
     content {
-      server   = local.registry_server
-      identity = local.registry_identity_id != null ? local.registry_identity_id : module.edge_identity[0].id
+      server               = local.registry_server
+      identity             = local.edge_registry_token ? null : (local.registry_identity_id != null ? local.registry_identity_id : module.edge_identity[0].id)
+      username             = local.edge_registry_token ? local.registry_username : null
+      password_secret_name = local.edge_registry_token ? local.registry_password_secret_name : null
+    }
+  }
+
+  # The registry token's password, in the token mode only, and read by the registry block alone.
+  # With the vault, a reference ca-edge's own identity resolves, granted on that one secret
+  # (kv_secrets_user_edge); without it, the value, as on the other apps.
+  dynamic "secret" {
+    for_each = local.edge_registry_token ? [local.registry_password_secret_name] : []
+    content {
+      name                = secret.value
+      identity            = var.enable_key_vault ? module.edge_identity[0].id : null
+      key_vault_secret_id = var.enable_key_vault ? azurerm_key_vault_secret.install[secret.value].versionless_id : null
+      value               = var.enable_key_vault ? null : local.registry_password
     }
   }
 
@@ -1098,12 +1133,6 @@ resource "azurerm_container_app" "edge" {
       error_message = "edge with an empty ingress_allowed_cidrs (or edge_ingress_allowed_cidrs) would publish ca-edge, and /v1 and /mcp behind it, to the whole internet: an empty list means UNRESTRICTED in Azure, not deny-all. List the CIDRs that may reach it (the networks your SDK and MCP clients call from), or leave edge unset."
     }
 
-    # The token credential pulls with a password held as an app secret, and ca-edge holds none.
-    precondition {
-      condition     = !(local.edge_image_on_registry && local.registry_token_mode)
-      error_message = "edge.image is on the install's registry, which this install pulls from with a registry token; ca-edge pulls only as its own identity (AcrPull) or anonymously. Mirror the Envoy image to a registry ca-edge's identity can pull from, or leave edge.image unset for the upstream image."
-    }
-
     # Threat: a widened or mistyped issuer list. The edge trusts one issuer, the install's Entra
     # tenant; a second entry, another identity provider or a multitenant authority would let
     # tokens from outside the install through.
@@ -1136,6 +1165,11 @@ resource "azurerm_container_app" "edge" {
 
   depends_on = [
     azurerm_role_assignment.acr_pull_edge,
+    # In the token mode with the vault, its read of registry-password through the vault's private
+    # path, before the first revision resolves the reference.
+    azurerm_role_assignment.kv_secrets_user_edge,
+    azurerm_private_endpoint.key_vault,
+    azurerm_private_dns_zone_virtual_network_link.key_vault,
     azurerm_private_endpoint.registry,
     azurerm_private_dns_zone_virtual_network_link.registry,
     # With egress_firewall, the first pull takes the firewall's route, as on the api.
