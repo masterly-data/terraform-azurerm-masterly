@@ -52,6 +52,81 @@ exactly this. Do not bring a production install up with `identity_binding = "dev
 requires — Key Vault with purge protection, which cannot be turned off, the control-plane store,
 Redis — at once, on a running install.
 
+### The Entra registration checklist
+
+Everything the sign-in app registration needs, in one place. The checklist assumes one Microsoft
+Entra ID app registration serves both sign-ins: the application's (`oidc_client_id`, with
+`identity_binding = "oidc"`) and the platform gate's (`builtin_auth.client_id`), which is how
+[`examples/production/`](../examples/production/) is set up. With two registrations, items 1 and 2
+belong to `builtin_auth.client_id`'s, items 3 to 5 to `oidc_client_id`'s, and item 4 to
+`builtin_auth.client_id`'s as well with `builtin_auth_api`.
+
+`<frontend host>` is your `frontend_custom_domain` hostname, or without one the host of the
+`frontend_url` output after the first apply ([two applies](#identity-adr-0024)). Each item names
+what an install shows when the setting is missing, so you can search for the message you see.
+
+1. **Two Web redirect URIs.** Under **Authentication**, platform **Web**, register both:
+   - `https://<frontend host>/.auth/login/aad/callback`, for the platform gate (`builtin_auth`);
+   - `https://<frontend host>/api/auth/callback`, for the application's own sign-in.
+
+   *Missing:* Entra shows `AADSTS50011` ("The redirect URI ... specified in the request does not
+   match the redirect URIs configured for the application") instead of returning to the frontend.
+   The URI in that message tells you which of the two is missing.
+2. **ID tokens on.** Under **Authentication**, **Implicit grant and hybrid flows**, tick **ID
+   tokens (used for implicit and hybrid flows)**. The platform gate asks Entra for an ID token
+   directly.
+
+   *Missing:* the sign-in redirect back to `/.auth/login/aad/callback` fails, and the reason,
+   `AADSTS700054` ("response_type 'id_token' is not enabled for the application"), appears only
+   in the log of the `http-auth` sidecar that Container Apps runs beside `ca-frontend`
+   (`ContainerAppConsoleLogs`, container name `http-auth`), not in the application's own log.
+3. **The optional ID-token claims `auth_time` and `email`, with the Graph `email` permission.**
+   Under **Token configuration**, **Add optional claim**, token type **ID**, add `auth_time` and
+   `email`, and accept the prompt to add the Microsoft Graph `email` permission (delegated; it
+   appears under **API permissions**). Entra puts neither claim in an ID token by default.
+
+   *Missing `auth_time`:* every sign-in is refused with `401` `SESSION_EXPIRED_POLICY`, and
+   `ca-api`'s log has `oidc: token from <issuer> states no auth_time; an interactive sign-in is
+   required`. The api needs the time of the interactive sign-in to bound a session's lifetime,
+   so it never accepts a token without it.
+
+   *Missing `email`:* the api signs the user in by `preferred_username` (the user principal
+   name) instead, and logs `oidc: token from <issuer> carries no usable email; signing in by
+   preferred_username`. Where the UPN is not the address in `initial_owner_email`, the one-time
+   Owner bootstrap never matches, and the first user signs in with no Owner role and nobody to
+   grant one.
+4. **v2.0 access tokens.** In the registration's **Manifest**, set `requestedAccessTokenVersion`
+   to `2` (`api.requestedAccessTokenVersion` in the Microsoft Graph form of the manifest).
+
+   *Missing:* Entra issues v1 access tokens, whose issuer is `https://sts.windows.net/<tenant>/`,
+   not the `https://login.microsoftonline.com/<tenant>/v2.0` the install trusts. With
+   `builtin_auth_api` every workload token is refused and `ca-api` answers the frontend's calls
+   with `401` (the `alert-<name_prefix>-api-401` alert fires); see
+   [The api's gate](#the-apis-gate-builtin_auth_api).
+5. **The first Owner's Email attribute.** In **Users**, open the user who is to become the first
+   Owner and set **Contact information**, **Email**, to exactly the address in
+   `initial_owner_email` (compared without regard to case). The `email` claim of item 3 carries
+   this attribute, not the sign-in name.
+
+   *Missing or different:* as for a missing `email` claim above: the sign-in succeeds, the user
+   is not made Owner, and nothing in the product can make them one. Fix the attribute and sign
+   in again; the bootstrap stays armed until an active Owner exists.
+6. **Recommended: assignment required.** In **Enterprise applications**, open the registration's
+   enterprise application, **Properties**, and set **Assignment required?** to **Yes**; then
+   assign the users or groups who may use Masterly under **Users and groups**. Without it any
+   user of your tenant passes both the platform gate and Entra sign-in, and only the application's
+   membership check keeps them out.
+
+   *Set, user not assigned:* Entra refuses the sign-in with `AADSTS50105` ("Your administrator
+   has configured the application ... to block users unless they are specifically granted
+   ('assigned') access").
+
+Then, for `builtin_auth`: add a client secret and pass it as `builtin_auth_client_secret`, and set
+`builtin_auth = { tenant_id = "...", client_id = "..." }` with the tenant the module deploys to
+(the [steps below](#built-in-authentication-in-front-of-the-frontend-builtin_auth)). For
+`identity_binding = "oidc"`: pass the same client id and a secret as `oidc_client_id` and
+`oidc_client_secret`, and `oidc_tenant_id`.
+
 ### ca-frontend on your own domain (`frontend_custom_domain`)
 
 Null by default, which binds no hostname and creates nothing: `ca-frontend` answers on its
@@ -292,13 +367,22 @@ gives every request `ca-edge` forwards to `ca-api` two credentials: `Authorizati
   workload token first (above), with a `ca-api` release that also reads
   `X-Masterly-Credential` (next), then set both switches together. Turning it off again goes
   the same way: turn off `builtin_auth_api` with it, or the check warns.
-- **Release dependency.** Turn it on only with an api release that reads the caller's credential
-  from `X-Masterly-Credential` when `Authorization` carries `ca-edge`'s workload token
-  (MAS-4376). No published api release does yet. An api release that verifies the workload token
-  but still reads the caller's credential from `Authorization` refuses every SDK, REST and MCP
-  call through `ca-edge` once the switch is on. So on an install that runs `ca-edge`, leave
-  `builtin_auth_api` and this switch off until that api release is the one you run: with the gate
-  on and the switch off, the gate refuses the same calls with `401`.
+- **Release dependency: api `v0.141.0` or later.** The api reads the caller's credential from
+  `X-Masterly-Credential` when `Authorization` carries `ca-edge`'s workload token from `v0.138.0`
+  (MAS-4376). Before `v0.141.0`, though, it refuses to start unless all six
+  `MASTERLY_WORKLOAD_*` settings are non-empty, and the module always sets
+  `MASTERLY_WORKLOAD_RECOVERY_CLIENT_ID` empty, because no `ca-recovery` exists yet; `v0.141.0`
+  accepts an empty edge or recovery client id (MAS-5562). So `v0.141.0` is the first api release
+  that both starts with `builtin_auth_api` on and serves calls through `ca-edge` with this switch
+  on. Module 0.27.0 is the first module release whose default api image is that new: 0.25.0
+  and 0.26.0 default to `v0.138.0`, which does not start with `builtin_auth_api` on. The module
+  wires everything else this needs: the workload trust on `ca-api` above, and the header swap
+  here. An api release
+  older than `v0.138.0` that verifies the workload token reads the caller's credential from
+  `Authorization` and refuses every SDK, REST and MCP call through `ca-edge` once the switch is
+  on. So on an install that pins an older `api_image`, leave `builtin_auth_api` and this switch
+  off until it runs `v0.141.0` or later: with the gate on and the switch off, the gate refuses
+  the same calls with `401`.
 - **Only on the forwarded routes.** `/v1` (the `ca-serve` routes included) and `/mcp` carry the
   swap; the routes `ca-edge` answers itself (`413`, `404`) never fetch or carry the token.
 - **A caller's own `X-Masterly-Credential` is refused** with `400` at the edge, before any token
@@ -338,7 +422,9 @@ gives every request `ca-edge` forwards to `ca-api` two credentials: `Authorizati
   the other apps' configurations stay as they are.
 
 To set it up, use an app registration in your tenant (one you already use for built-in auth is
-fine; the module takes over its configuration):
+fine; the module takes over its configuration). [The Entra registration
+checklist](#the-entra-registration-checklist) has every setting the registration needs, with what
+fails without each; the steps here are the ones for `builtin_auth`:
 
 1. Add `https://<frontend host>/.auth/login/aad/callback` as a **Web** redirect URI and enable
    **ID tokens**.
