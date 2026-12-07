@@ -184,9 +184,17 @@ locals {
   oidc_audience        = var.oidc_audience != null ? var.oidc_audience : var.oidc_client_id
 
   # With a custom domain the BFF callback is known before any apply: the hostname the install is
-  # served on, which oidc_redirect_uri may not contradict (variables-auth.tf). Without one it is the
-  # input, set from frontend_url on the second apply.
-  oidc_redirect_uri = local.frontend_custom_hostname != null ? "https://${local.frontend_custom_hostname}/api/auth/callback" : var.oidc_redirect_uri
+  # served on, which oidc_redirect_uri may not contradict (variables-auth.tf). Without one an
+  # explicit oidc_redirect_uri wins (a host in front of ca-frontend, such as an Application
+  # Gateway), and unset it is ca-frontend's own address, built from the default domain of the
+  # environment it runs in. That domain is known once the environment exists, before ca-frontend
+  # is created, so it resolves in the same apply; the app's own fqdn cannot be used, since the
+  # app's env would then depend on the app. The form matches the fqdn Azure gives the app:
+  # ca-frontend.<domain>, or ca-frontend.internal.<domain> with frontend_ingress_external = false.
+  frontend_environment_default_domain = var.frontend_environment == "aca" ? one(module.aca_env[*].default_domain) : try(module.environments[var.frontend_environment].default_domain, one(module.aca_env[*].default_domain))
+  frontend_derived_redirect_uri       = "https://ca-frontend.${var.frontend_ingress_external ? "" : "internal."}${local.frontend_environment_default_domain}/api/auth/callback"
+
+  oidc_redirect_uri = local.frontend_custom_hostname != null ? "https://${local.frontend_custom_hostname}/api/auth/callback" : (var.oidc_redirect_uri != null ? var.oidc_redirect_uri : local.frontend_derived_redirect_uri)
 
   # Break-glass admits an address that already holds the Owner role, and the first Owner is
   # initial_owner_email, so that is the default once a hash arms it. The presence test is

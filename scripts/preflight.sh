@@ -43,6 +43,9 @@ LICENSE_FILE=""
 RING_RECORD=""
 RING_KEYS=""
 MODULE_COMMIT=""
+OIDC_CLIENT_ID=""
+FRONTEND_HOST=""
+BUILTIN_AUTH=true
 FAILURES=0
 WARNINGS=0
 MANUAL_NOTES=()
@@ -72,6 +75,13 @@ Usage: preflight.sh --subscription <id> --location <region> [options]
                           of the module root, when that is a git checkout
   --ring-only             Run only the Release ring check: no Azure, no az, no network;
                           --subscription and --location are not needed
+  --oidc-client-id <id>   The sign-in app registration's application (client) id: check it
+                          against the Entra registration checklist (docs/identity.md) by
+                          reading it with 'az ad app show'. Read-only; needs Graph read on it
+  --frontend-host <host>  The host users sign in on (frontend_custom_domain's hostname, or
+                          frontend_url's host once known): also check its redirect URIs
+  --no-builtin-auth       The install sets builtin_auth_opt_out: skip the platform gate's
+                          redirect URI and ID-token issuance
   --help
 EOF
 }
@@ -91,6 +101,9 @@ while [[ $# -gt 0 ]]; do
     --ring-keys)    RING_KEYS="${2:-}";    shift 2 ;;
     --module-commit) MODULE_COMMIT="${2:-}"; shift 2 ;;
     --ring-only)    RING_ONLY=true;        shift ;;
+    --oidc-client-id) OIDC_CLIENT_ID="${2:-}"; shift 2 ;;
+    --frontend-host)  FRONTEND_HOST="${2:-}";  shift 2 ;;
+    --no-builtin-auth) BUILTIN_AUTH=false;     shift ;;
     --help|-h)      usage; exit 0 ;;
     *) echo "Unknown argument: $1" >&2; usage >&2; exit 2 ;;
   esac
@@ -101,6 +114,12 @@ if ! $RING_ONLY; then
 fi
 [[ "$MODE" == "demo" || "$MODE" == "production" ]] || {
   echo "--mode must be demo or production" >&2; exit 2
+}
+[[ -z "$OIDC_CLIENT_ID" || "$OIDC_CLIENT_ID" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]] || {
+  echo "--oidc-client-id must be an application (client) id, a GUID" >&2; exit 2
+}
+[[ -z "$FRONTEND_HOST" || "$FRONTEND_HOST" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] || {
+  echo "--frontend-host must be a bare host name, such as masterly.example.com: no scheme, port or path" >&2; exit 2
 }
 [[ -z "$MODULE_COMMIT" || "$MODULE_COMMIT" =~ ^[0-9a-f]{40}$ ]] || {
   echo "--module-commit must be 40 lowercase hex characters" >&2; exit 2
@@ -715,7 +734,82 @@ if [[ "$MODE" == "production" ]]; then
           https://learn.microsoft.com/azure/redis/overview"
 fi
 
-# --- 6. Release ring (the function above), then the summary.
+# --- 6. The sign-in app registration. Read-only: one 'az ad app show', a Graph read.
+#
+# Checks the settings of the Entra registration checklist (docs/identity.md) that the
+# registration itself holds. A setting that is missing is a FAIL that prints its fix, because the
+# install comes up and then refuses every sign-in. A registration this identity cannot read is a
+# WARN: reading it needs Microsoft Graph read on the application (an owner of it, or a directory
+# role such as Directory Readers or Application Administrator), which the identity that applies
+# often does not have, and that says nothing about the registration.
 
+entra_section() {
+  head2 "Sign-in app registration (Microsoft Entra ID)"
+  if [[ -z "$OIDC_CLIENT_ID" ]]; then
+    manual "Check the sign-in app registration against the Entra registration checklist in
+          docs/identity.md, or re-run with --oidc-client-id <application id> (and
+          --frontend-host <host> once it is known) to have this script read it."
+    return 0
+  fi
+  if ! command -v jq >/dev/null 2>&1; then
+    warn "app registration $OIDC_CLIENT_ID: not checked, jq is not on PATH. Install jq and re-run, or check it against docs/identity.md by hand"
+    return 0
+  fi
+
+  local app=""
+  app=$(az ad app show --id "$OIDC_CLIENT_ID" -o json 2>/dev/null) || app=""
+  if [[ -z "$app" ]] || ! jq -e 'type == "object" and has("appId")' >/dev/null 2>&1 <<<"$app"; then
+    warn "cannot read app registration $OIDC_CLIENT_ID with 'az ad app show' (it needs Microsoft Graph read on the application: an owner of it, or a role such as Directory Readers). Not checked; ask whoever administers it to confirm the Entra registration checklist in docs/identity.md"
+    return 0
+  fi
+
+  local fix_portal="Microsoft Entra admin center > App registrations > $OIDC_CLIENT_ID"
+
+  if $BUILTIN_AUTH; then
+    if jq -e '.web.implicitGrantSettings.enableIdTokenIssuance == true' >/dev/null 2>&1 <<<"$app"; then
+      pass "ID token issuance is on"
+    else
+      fail "ID token issuance is off: the platform gate (builtin_auth) asks Entra for an ID token, and sign-in fails with AADSTS700054. Fix: $fix_portal > Authentication > tick 'ID tokens (used for implicit and hybrid flows)', or: az ad app update --id $OIDC_CLIENT_ID --enable-id-token-issuance true"
+    fi
+  fi
+
+  local claim
+  for claim in auth_time email; do
+    if jq -e --arg c "$claim" '[.optionalClaims.idToken[]?.name] | index($c) != null' >/dev/null 2>&1 <<<"$app"; then
+      pass "the ID token carries the optional claim $claim"
+    elif [[ "$claim" == "auth_time" ]]; then
+      fail "the ID token has no optional claim auth_time: every sign-in is refused with 401 SESSION_EXPIRED_POLICY. Fix: $fix_portal > Token configuration > Add optional claim > ID > auth_time"
+    else
+      fail "the ID token has no optional claim email: the api signs users in by preferred_username, and the first Owner (initial_owner_email) may never be matched. Fix: $fix_portal > Token configuration > Add optional claim > ID > email, and accept the Microsoft Graph email permission it offers"
+    fi
+  done
+
+  if jq -e '.api.requestedAccessTokenVersion == 2' >/dev/null 2>&1 <<<"$app"; then
+    pass "access tokens are v2.0 (requestedAccessTokenVersion = 2)"
+  else
+    fail "requestedAccessTokenVersion is not 2: Entra issues v1 access tokens, whose issuer the install does not trust, and with builtin_auth_api every call to ca-api is refused with 401. Fix: $fix_portal > Manifest > set requestedAccessTokenVersion to 2, or: az ad app update --id $OIDC_CLIENT_ID --set api.requestedAccessTokenVersion=2"
+  fi
+
+  if [[ -z "$FRONTEND_HOST" ]]; then
+    manual "Redirect URIs of app registration $OIDC_CLIENT_ID: not checked, no --frontend-host
+          was given. Once the frontend host is known (frontend_custom_domain's hostname, or
+          the host of the frontend_url output), re-run with --frontend-host <host>, or confirm
+          both Web redirect URIs in docs/identity.md by hand."
+    return 0
+  fi
+  local uri uris=("https://$FRONTEND_HOST/api/auth/callback")
+  $BUILTIN_AUTH && uris+=("https://$FRONTEND_HOST/.auth/login/aad/callback")
+  for uri in "${uris[@]}"; do
+    if jq -e --arg u "$uri" '(.web.redirectUris // []) | index($u) != null' >/dev/null 2>&1 <<<"$app"; then
+      pass "Web redirect URI $uri is registered"
+    else
+      fail "Web redirect URI $uri is not registered: Entra answers the sign-in with AADSTS50011. Fix: $fix_portal > Authentication > Web > Add URI > $uri"
+    fi
+  done
+}
+
+# --- 7. Release ring (the function above), then the summary.
+
+entra_section
 ring_section
 summary

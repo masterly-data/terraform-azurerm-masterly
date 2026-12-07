@@ -304,7 +304,7 @@ run "workers_identity_gains_only_what_the_apps_identity_held_on_managed_redis" {
           values(azurerm_role_assignment.kv_byo_database_reader_migrate), values(azurerm_role_assignment.kv_secrets_reader), azurerm_role_assignment.frontend_certificate_reader, azurerm_role_assignment.edge_certificate_reader,
         ) : ra.role_definition_name if ra.principal_id == "dddddddd-dddd-dddd-dddd-dddddddddddd"
       ]) == toset(["AcrPull", "Key Vault Secrets User"]) &&
-      toset(keys(azurerm_role_assignment.kv_secrets_user_migrate)) == toset(["migrate-database-url", "migrate-database-direct-url"]) &&
+      toset(keys(azurerm_role_assignment.kv_secrets_user_migrate)) == toset(["migrate-database-url", "migrate-database-direct-url", "license-token"]) &&
       length(azurerm_role_assignment.acr_pull_migrate) == 1 &&
       alltrue([
         for ra in concat(

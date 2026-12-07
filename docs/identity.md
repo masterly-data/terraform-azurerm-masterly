@@ -41,16 +41,22 @@ Before the apply, create the DNS records and, for the Key Vault form, grant the 
 the right to assign a role on the certificate's vault: see
 [ca-frontend on your own domain](#ca-frontend-on-your-own-domain-frontend_custom_domain).
 
-**Without a custom domain** the frontend FQDN is an output of the first apply, so a production
-install is two applies, **both with `identity_binding = "oidc"`** and the production posture:
-apply 1 carries a placeholder `oidc_redirect_uri` (the value is read only during sign-in, never
-at boot or by the readiness probe, so the install comes up healthy with it), then read
-`frontend_url`, register `https://<frontend host>/api/auth/callback` at your IdP, set
-`oidc_redirect_uri` to it and apply again. [`examples/production/`](../examples/production/) does
-exactly this. Do not bring a production install up with `identity_binding = "dev"` and switch to
-`oidc` afterwards: that second apply would change identity and everything else production
-requires — Key Vault with purge protection, which cannot be turned off, the control-plane store,
-Redis — at once, on a running install.
+**Without a custom domain** a production install is **one apply** as well. Leave
+`oidc_redirect_uri` unset and the module derives it from `ca-frontend`'s own address,
+`https://ca-frontend.<default domain>/api/auth/callback`, where the default domain is that of the
+environment `ca-frontend` runs in (`ca-frontend.internal.<default domain>` with
+`frontend_ingress_external = false`). Azure assigns the domain when it creates the environment,
+which happens earlier in the same apply, so the URI is not known before the apply but needs no
+second one: once it has finished, read `frontend_url` and register
+`https://<frontend host>/api/auth/callback` at your IdP. The value is read only during sign-in,
+never at boot or by the readiness probe, so the install comes up healthy before you register it.
+Set `oidc_redirect_uri` yourself when users reach the frontend through another host, such as an
+Application Gateway or a reverse proxy in front of `ca-frontend`: an explicit value wins over the
+derived one. [`examples/production/`](../examples/production/) leaves it unset. Do not bring a
+production install up with `identity_binding = "dev"` and switch to `oidc` afterwards: that second
+apply would change identity and everything else production requires — Key Vault with purge
+protection, which cannot be turned off, the control-plane store, Redis — at once, on a running
+install.
 
 ### The Entra registration checklist
 
@@ -62,7 +68,7 @@ belong to `builtin_auth.client_id`'s, items 3 to 5 to `oidc_client_id`'s, and it
 `builtin_auth.client_id`'s as well with `builtin_auth_api`.
 
 `<frontend host>` is your `frontend_custom_domain` hostname, or without one the host of the
-`frontend_url` output after the first apply ([two applies](#identity-adr-0024)). Each item names
+`frontend_url` output once the apply has finished ([one apply](#identity-adr-0024)). Each item names
 what an install shows when the setting is missing, so you can search for the message you see.
 
 1. **Two Web redirect URIs.** Under **Authentication**, platform **Web**, register both:

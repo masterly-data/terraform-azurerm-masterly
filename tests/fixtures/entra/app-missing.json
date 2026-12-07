@@ -1,0 +1,16 @@
+{
+  "appId": "22222222-2222-2222-2222-222222222222",
+  "displayName": "Masterly sign-in (fixture, as Entra creates a registration)",
+  "signInAudience": "AzureADMyOrg",
+  "api": {
+    "requestedAccessTokenVersion": null
+  },
+  "optionalClaims": null,
+  "web": {
+    "implicitGrantSettings": {
+      "enableAccessTokenIssuance": false,
+      "enableIdTokenIssuance": false
+    },
+    "redirectUris": []
+  }
+}

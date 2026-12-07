@@ -191,6 +191,14 @@ jobs:
       - name: A build below the licensed ring is refused before the apply
         run: bash tests/preflight_ring_test.sh
 
+      # The sign-in registration section reads `az ad app show` (a Graph read) and checks the
+      # Entra registration checklist against fixture JSON in tests/fixtures/entra/. MAS-6048.
+      - name: The registration check still checks (a broken script must fail the Entra suite)
+        run: bash tests/preflight_entra_test.sh --selftest
+
+      - name: A sign-in registration missing a checklist setting FAILs with its fix
+        run: bash tests/preflight_entra_test.sh
+
   # A release states its version and its tested image pair once, in MANIFEST.json, and what
   # changed once, in CHANGELOG.md. This job is what makes that unforgettable rather than
   # well-intentioned: on a pull request it fails when the manifest, the changelog and the README
@@ -339,6 +347,29 @@ jobs:
 
       - name: edge-serve-routes.json lists only reads under /v1/, in the source's order
         run: python3 scripts/check_edge_serve_routes.py
+
+  # modules/egress-hosts/control-plane-hosts.json is the one statement of Masterly's control-plane
+  # hosts per masterly_region: the egress-hosts submodule reads it, the root module checks the
+  # install's control-plane URLs against it, and docs/networking.md's table of hosts per region is
+  # generated from it. This job holds the file to its shape and the page to the file. The selftest
+  # runs FIRST, as the other checkers' do. Standard library only, no network. MAS-6048.
+  egress-hosts:
+    name: The control-plane hosts per region are stated once, and the docs show them
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: The check still rejects a malformed host table or a stale page
+        run: python3 scripts/check_egress_hosts.py --selftest
+
+      - name: docs/networking.md's host table is what control-plane-hosts.json says
+        run: python3 scripts/check_egress_hosts.py
 
   # The GitHub Release page for a tag, with that version's CHANGELOG.md section as its body. The
   # module version is the one customer-facing version (ADR 0062), and this page is where a reader

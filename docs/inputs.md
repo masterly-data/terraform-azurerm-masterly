@@ -9,7 +9,7 @@ group heading, and on the Terraform Registry. **Required** means the input has n
 Production (`mode = "production"`) refuses a plan until more inputs are set: the plan names
 each one that is missing.
 
-157 inputs in 30 groups.
+159 inputs in 30 groups.
 
 ## Groups
 
@@ -19,10 +19,10 @@ each one that is missing.
 - [Rotating the session secret](#rotating-the-session-secret) (1)
 - [Telemetry to the Masterly control plane (ADR 0034/0056)](#telemetry-to-the-masterly-control-plane-adr-00340056) (5)
 - [Licence refresh (ADR 0074)](#licence-refresh-adr-0074) (1)
-- [Outbound egress posture](#outbound-egress-posture) (2)
+- [Outbound egress posture](#outbound-egress-posture) (3)
 - [Forced-tunnel egress through your firewall](#forced-tunnel-egress-through-your-firewall) (1)
 - [Trusting a private CA (MAS-446)](#trusting-a-private-ca-mas-446) (1)
-- [Data plane seam (ADR 0065)](#data-plane-seam-adr-0065) (33)
+- [Data plane seam (ADR 0065)](#data-plane-seam-adr-0065) (34)
 - [Environment subnets (ADR 0120)](#environment-subnets-adr-0120) (6)
 - [Add-on environments (ADR 0120 §4)](#add-on-environments-adr-0120-4) (8)
 - [Async bus (ADR 0029)](#async-bus-adr-0029) (3)
@@ -105,7 +105,7 @@ In `variables-core.tf`.
 | `telemetry_url` | `string` | `null` | Base URL of the Masterly control plane that receives usage reports (from the install bundle). |
 | `telemetry_client_id` | `string` | `null` | The install credential's client id: the install service account from the install bundle. |
 | `telemetry_client_secret` | `string, sensitive` | `null` | The install credential's secret, from the install bundle: the other half of telemetry_client_id, and required whenever it is set. |
-| `license_token` | `string, sensitive` | `null` | The install's license JWT (ES256, from the install bundle). |
+| `license_token` | `string, sensitive` | `null` | The install's license JWT (ES256): the install bundle's initial_license_jwt field, verbatim. |
 | `license_public_jwk` | `string` | `null` | The license issuer's public JWK (JSON) used to verify license_token. |
 
 ## Licence refresh (ADR 0074)
@@ -122,6 +122,7 @@ In `variables-core.tf`.
 
 | Input | Type | Default | Description |
 |---|---|---|---|
+| `gitops_api_urls` | `list(string)` | `[]` | The API base URLs of the GitOps providers your Environments' GitOps bindings will name (ADR 0026), for the outbound_allowlist output: https://api.github.com for github.com (the binding's default), https://dev.azure.co... |
 | `allowed_private_egress_cidrs` | `list(string)` | `[]` | The PRIVATE address ranges the application may make outbound connections into, as CIDRs ("10.20.0.0/16", "fd00:1::/64"; a single host is "10.20.3.4/32"). |
 | `allow_private_egress` | `bool` | `false` | DEPRECATED — use allowed_private_egress_cidrs, which names the private ranges the application may connect into instead of admitting all of them. |
 
@@ -177,6 +178,7 @@ In `variables-core.tf`.
 | `front_door_id` | `string` | `null` | The id of the Azure Front Door profile in front of ca-frontend: its resource_guid, which Front Door stamps on every request it relays as X-Azure-FDID and overwrites whatever a client sent (`az afd profile show -g <gro... |
 | `frontend_ingress_external` | `bool` | `true` | Whether the frontend has ingress beyond the Container App Environment itself. |
 | `aca_internal_load_balancer` | `bool` | `false` | Give the Container App Environment an internal load balancer, so it has no public endpoint and its apps answer only inside the VNet — reached over VPN or ExpressRoute. |
+| `private_dns_zone_links` | `object(...)` | `null` | Link the private DNS zones the module creates to more virtual networks than the install's own, such as a hub VNet whose DNS resolver or firewall resolves names for the spoke. |
 | `vnet_address_space` | `list(string)` | `["10.20.0.0/16"]` | Address space of the install's VNet. |
 | `aca_subnet_prefix` | `string` | `null` | Explicit CIDR of the runtime subnet, snet-aca, that aca-<name_prefix> runs in: /23 or larger, the size that environment is created on, and inside vnet_address_space. |
 | `private_endpoints_subnet_prefix` | `string` | `null` | Explicit CIDR of the private-endpoints subnet, inside vnet_address_space and clear of every other subnet; a /28 holds every private endpoint the module creates. |

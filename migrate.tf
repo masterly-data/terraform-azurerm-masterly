@@ -107,6 +107,10 @@ locals {
     local.postgres_pgbouncer ? ["migrate-database-direct-url"] : [],
     local.registry_secret_names,
     var.ca_bundle_pem != null ? ["ca-bundle-pem"] : [],
+    # The licence, as ca-api gets it (backend_shared_secret_names): the job checks its sub claim
+    # against MASTERLY_ORG_ID before it writes the Organization row, and skips the check without
+    # one. Presence unmarked, never the value, as there.
+    nonsensitive(var.license_token != null) ? ["license-token"] : [],
   )
 
   migrate_secrets = { for name in local.migrate_secret_names : name => local.secret_values[name] }
@@ -133,6 +137,10 @@ locals {
     },
     var.org_name != null ? { MASTERLY_ORG_NAME = var.org_name } : {},
     var.mode == "production" ? { MASTERLY_CONTROLPLANE_STORE = "postgres" } : {},
+    # The licence verification key, as on ca-api (main.tf): public material, plain env. With the
+    # licence (migrate_env_secret_refs) the job refuses an org_id the licence was not minted for,
+    # before it writes cp_organizations (api v0.135.0 and later).
+    var.license_public_jwk != null ? { MASTERLY_LICENSE_PUBLIC_JWK = var.license_public_jwk } : {},
     local.postgres_pgbouncer ? { MASTERLY_DATABASE_POOLER = "transaction" } : {},
     local.ca_bundle_env,
     local.private_egress_env,
@@ -165,6 +173,7 @@ locals {
   migrate_env_secret_refs = merge(
     { MASTERLY_DATABASE_URL = "migrate-database-url" },
     local.postgres_pgbouncer ? { MASTERLY_DATABASE_DIRECT_URL = "migrate-database-direct-url" } : {},
+    nonsensitive(var.license_token != null) ? { MASTERLY_LICENSE_TOKEN = "license-token" } : {},
   )
 }
 

@@ -2596,3 +2596,156 @@ run "subnet_id_in_another_case_is_accepted" {
     error_message = "Names in another case must be accepted, the same-VNet check must compare them case-insensitively, and the VNet must be read from front_subnet_id as written."
   }
 }
+
+# --- The module's private DNS zones, for a hub (MAS-6048 item 3) ---------------------------
+# Every zone the module creates is in the private_dns_zones output by a key known at plan, and
+# private_dns_zone_links links them to VNets beyond the install's own, auto-registration off.
+
+run "private_dns_zones_output_names_every_zone_the_module_creates" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+  }
+
+  assert {
+    condition = toset(keys(output.private_dns_zones)) == setunion(
+      toset([for k in keys(azurerm_private_dns_zone.environment) : "environment-${k}"]),
+      toset([for z in azurerm_private_dns_zone.postgres : "postgres"]),
+      toset([for z in azurerm_private_dns_zone.key_vault : "key_vault"]),
+      toset([for z in azurerm_private_dns_zone.redis : "redis"]),
+      toset([for z in azurerm_private_dns_zone.registry : "registry"]),
+      toset([for z in azurerm_private_dns_zone.servicebus : "servicebus"]),
+    )
+    error_message = "private_dns_zones must have one key per zone the module creates, and no other."
+  }
+
+  assert {
+    condition = (
+      contains(keys(output.private_dns_zones), "postgres") &&
+      contains(keys(output.private_dns_zones), "environment-app") &&
+      contains(keys(output.private_dns_zones), "environment-workers") &&
+      output.private_dns_zones["postgres"].name == "privatelink.postgres.database.azure.com"
+    )
+    error_message = "The default install's zones (the starter server's and the internal app and workers environments') must be in the output."
+  }
+
+  assert {
+    condition     = length(azurerm_private_dns_zone_virtual_network_link.extra) == 0 && length(output.private_dns_zone_link_ids) == 0
+    error_message = "Without private_dns_zone_links the module must create no link beyond the install's own VNet."
+  }
+}
+
+run "private_dns_zone_links_link_every_zone_to_each_extra_vnet" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    private_dns_zone_links = {
+      virtual_network_ids = [
+        "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-hub-network/providers/Microsoft.Network/virtualNetworks/vnet-hub",
+        "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-dns/providers/Microsoft.Network/virtualNetworks/vnet-dns-resolver",
+      ]
+    }
+  }
+
+  assert {
+    condition     = length(azurerm_private_dns_zone_virtual_network_link.extra) == 2 * length(output.private_dns_zones)
+    error_message = "With zones unset, every zone must be linked to each listed VNet."
+  }
+
+  assert {
+    condition = alltrue([
+      for k, l in azurerm_private_dns_zone_virtual_network_link.extra :
+      l.registration_enabled == false &&
+      l.private_dns_zone_id == output.private_dns_zones[split("|", k)[0]].id &&
+      l.virtual_network_id == split("|", k)[1] &&
+      startswith(l.name, "pdzl-masterly-${replace(split("|", k)[0], "_", "-")}-") &&
+      length(l.name) <= 80
+    ])
+    error_message = "Each link must join its zone to its VNet with auto-registration off, under a pdzl-<prefix>-<zone key>-<hash> name within Azure's 80 characters."
+  }
+
+  assert {
+    condition     = length(distinct([for l in azurerm_private_dns_zone_virtual_network_link.extra : l.name])) == length(azurerm_private_dns_zone_virtual_network_link.extra)
+    error_message = "The links' names must be distinct."
+  }
+}
+
+run "private_dns_zone_links_follow_the_listed_zones" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    private_dns_zone_links = {
+      virtual_network_ids = ["/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-hub-network/providers/Microsoft.Network/virtualNetworks/vnet-hub"]
+      # environment-front: the default install's front environment is public, so it has no zone.
+      zones = ["environment-app", "environment-front"]
+    }
+  }
+
+  assert {
+    condition = toset(keys(azurerm_private_dns_zone_virtual_network_link.extra)) == toset([
+      "environment-app|/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-hub-network/providers/Microsoft.Network/virtualNetworks/vnet-hub",
+    ])
+    error_message = "Only the listed zones the install has are linked; a listed key without a zone links nothing."
+  }
+}
+
+run "private_dns_zone_links_refuse_the_installs_own_vnet" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs       = ["203.0.113.7/32"]
+    aca_subnet_id               = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-hub-spoke/providers/Microsoft.Network/virtualNetworks/vnet-spoke/subnets/snet-aca"
+    private_endpoints_subnet_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-hub-spoke/providers/Microsoft.Network/virtualNetworks/vnet-spoke/subnets/snet-pe"
+    private_dns_zone_links = {
+      virtual_network_ids = ["/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-hub-spoke/providers/Microsoft.Network/virtualNetworks/VNET-SPOKE"]
+    }
+  }
+
+  expect_failures = [azurerm_private_dns_zone_virtual_network_link.extra]
+}
+
+run "private_dns_zone_links_refuse_an_id_that_is_not_a_vnet" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    private_dns_zone_links = {
+      virtual_network_ids = ["/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-hub-network/providers/Microsoft.Network/virtualNetworks/vnet-hub/subnets/snet-dns"]
+    }
+  }
+
+  expect_failures = [var.private_dns_zone_links]
+}
+
+run "private_dns_zone_links_refuse_a_vnet_listed_twice" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    private_dns_zone_links = {
+      virtual_network_ids = [
+        "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-hub-network/providers/Microsoft.Network/virtualNetworks/vnet-hub",
+        "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/RG-HUB-NETWORK/providers/Microsoft.Network/virtualNetworks/vnet-hub",
+      ]
+    }
+  }
+
+  expect_failures = [var.private_dns_zone_links]
+}
+
+run "private_dns_zone_links_refuse_an_unknown_zone_key" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    private_dns_zone_links = {
+      virtual_network_ids = ["/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-hub-network/providers/Microsoft.Network/virtualNetworks/vnet-hub"]
+      zones               = ["vault"]
+    }
+  }
+
+  expect_failures = [var.private_dns_zone_links]
+}

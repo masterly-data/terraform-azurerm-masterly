@@ -74,8 +74,8 @@ variable "oidc_client_secret" {
 
 variable "oidc_redirect_uri" {
   type        = string
-  description = "The BFF callback, without a custom domain. Leave the placeholder for apply 1; set to https://<frontend_url host>/api/auth/callback for apply 2. Ignored with frontend_custom_domain set."
-  default     = "https://redirect-not-yet-known.invalid/api/auth/callback"
+  description = "The BFF callback, without a custom domain. Leave it null and the module derives https://<frontend_url host>/api/auth/callback in the same apply; set it only when users reach the frontend through another host, such as an Application Gateway. Ignored with frontend_custom_domain set."
+  default     = null
 }
 
 variable "builtin_auth_client_secret" {
@@ -92,7 +92,7 @@ variable "frontend_custom_domain" {
     managed_certificate             = optional(bool, false)
   })
   default     = null
-  description = "Your own hostname for the frontend. With the certificate in your Key Vault: the hostname, the certificate's versionless secret id and the vault's resource id, and the install is one apply. Or, on a public environment, the hostname and managed_certificate = true for a certificate Azure issues: two applies, with the CNAME created between them. Null serves the Container Apps FQDN, in two applies."
+  description = "Your own hostname for the frontend. With the certificate in your Key Vault: the hostname, the certificate's versionless secret id and the vault's resource id, and the install is one apply. Or, on a public environment, the hostname and managed_certificate = true for a certificate Azure issues: two applies, with the CNAME created between them. Null serves the Container Apps FQDN, in one apply: the module derives the redirect URI from it."
 }
 
 variable "builtin_auth" {

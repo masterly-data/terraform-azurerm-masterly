@@ -264,3 +264,115 @@ run "bff_shared_secret_is_a_vault_reference_on_both_apps" {
     error_message = "The frontend must resolve the BFF shared secret with its own identity, granted Key Vault Secrets User on that secret and nothing more."
   }
 }
+
+# --- The OIDC redirect URI without a custom domain (MAS-6048 item 2) -----------------------
+# Unset, it is ca-frontend's own address, built from the default domain of the environment
+# ca-frontend runs in, so a production install is one apply; an explicit value wins.
+
+run "oidc_redirect_uri_derives_from_the_frontend_environment" {
+  command = plan
+
+  variables {
+    identity_binding   = "oidc"
+    oidc_tenant_id     = "00000000-0000-0000-0000-000000000000"
+    oidc_client_id     = "bff-client-id"
+    oidc_client_secret = "test-only"
+  }
+
+  override_module {
+    target = module.aca_env[0]
+    outputs = {
+      id                             = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-aca/providers/Microsoft.App/managedEnvironments/aca-masterly"
+      default_domain                 = "example.swedencentral.azurecontainerapps.io"
+      internal_load_balancer_enabled = false
+      logs_destination               = "azure-monitor"
+      mutual_tls_enabled             = true
+      identity_ids                   = []
+      workload_profile_names         = null
+      custom_domain_verification_id  = "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"
+    }
+  }
+
+  assert {
+    condition     = local.oidc_redirect_uri == "https://ca-frontend.example.swedencentral.azurecontainerapps.io/api/auth/callback"
+    error_message = "With oidc_redirect_uri and frontend_custom_domain unset, the redirect URI must be https://ca-frontend.<default domain of aca-<prefix>>/api/auth/callback."
+  }
+
+  assert {
+    condition     = local.frontend_env["MASTERLY_OIDC_REDIRECT_URI"] == local.oidc_redirect_uri
+    error_message = "ca-frontend must get the derived redirect URI as MASTERLY_OIDC_REDIRECT_URI."
+  }
+}
+
+run "oidc_redirect_uri_derives_the_internal_form_without_external_ingress" {
+  command = plan
+
+  variables {
+    identity_binding          = "oidc"
+    oidc_tenant_id            = "00000000-0000-0000-0000-000000000000"
+    oidc_client_id            = "bff-client-id"
+    oidc_client_secret        = "test-only"
+    frontend_ingress_external = false
+  }
+
+  override_module {
+    target = module.aca_env[0]
+    outputs = {
+      id                             = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-aca/providers/Microsoft.App/managedEnvironments/aca-masterly"
+      default_domain                 = "example.swedencentral.azurecontainerapps.io"
+      internal_load_balancer_enabled = false
+      logs_destination               = "azure-monitor"
+      mutual_tls_enabled             = true
+      identity_ids                   = []
+      workload_profile_names         = null
+      custom_domain_verification_id  = "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"
+    }
+  }
+
+  assert {
+    condition     = local.oidc_redirect_uri == "https://ca-frontend.internal.example.swedencentral.azurecontainerapps.io/api/auth/callback"
+    error_message = "With frontend_ingress_external = false the derived redirect URI must use the internal form Azure gives the app's fqdn."
+  }
+}
+
+run "oidc_redirect_uri_derives_from_the_front_environment_when_ca_frontend_moves" {
+  command = plan
+
+  variables {
+    identity_binding      = "oidc"
+    oidc_tenant_id        = "00000000-0000-0000-0000-000000000000"
+    oidc_client_id        = "bff-client-id"
+    oidc_client_secret    = "test-only"
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    frontend_environment  = "front"
+    edge_environment      = "front"
+    api_environment       = "app"
+  }
+
+  override_module {
+    target  = module.environments["front"]
+    outputs = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-aca/providers/Microsoft.App/managedEnvironments/aca-masterly-front", default_domain = "front-1a2b.swedencentral.azurecontainerapps.io", static_ip_address = "203.0.113.50", custom_domain_verification_id = "FEDCBA9876543210FEDCBA9876543210FEDCBA9876543210FEDCBA9876543210" }
+  }
+
+  assert {
+    condition     = local.oidc_redirect_uri == "https://ca-frontend.front-1a2b.swedencentral.azurecontainerapps.io/api/auth/callback"
+    error_message = "With frontend_environment = \"front\" the derived redirect URI must be on the front environment's default domain."
+  }
+}
+
+run "an_explicit_oidc_redirect_uri_wins_over_the_derived_one" {
+  command = plan
+
+  variables {
+    identity_binding   = "oidc"
+    oidc_tenant_id     = "00000000-0000-0000-0000-000000000000"
+    oidc_client_id     = "bff-client-id"
+    oidc_client_secret = "test-only"
+    oidc_redirect_uri  = "https://masterly-gateway.example.com/api/auth/callback"
+  }
+
+  assert {
+    condition     = local.oidc_redirect_uri == "https://masterly-gateway.example.com/api/auth/callback" && local.frontend_env["MASTERLY_OIDC_REDIRECT_URI"] == var.oidc_redirect_uri
+    error_message = "An explicit oidc_redirect_uri (a host in front of ca-frontend) must reach ca-frontend unchanged."
+  }
+}

@@ -1193,3 +1193,132 @@ run "outbound_allowlist_no_signing_keys_on_ca_edge_without_jwt_authn" {
     error_message = "Without edge.jwt_authn, ca-edge must not list the signing keys."
   }
 }
+
+# --- The platform set and the control-plane hosts come from modules/egress-hosts (MAS-6048) ----
+# A network root applied before the install calls the same submodule, so the install's platform
+# set must be exactly the submodule's, on every subnet.
+
+run "outbound_allowlist_platform_set_is_the_egress_hosts_submodule" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+  }
+
+  assert {
+    condition = alltrue([
+      for s, entries in output.outbound_allowlist : alltrue([
+        for k, e in module.egress_hosts.platform_entries : contains(entries, e)
+      ])
+    ]) && length(module.egress_hosts.platform_entries) == length(local.outbound_platform_entries)
+    error_message = "Every subnet's list must carry each entry of module.egress_hosts.platform_entries unchanged, and the platform set must be nothing else."
+  }
+
+  assert {
+    condition     = contains(module.egress_hosts.platform_service_tags, "Storage.swedencentral")
+    error_message = "The install passes its location to the submodule, so Storage.<region> names the install's region."
+  }
+}
+
+# The bundle's URL names one of the geo's hosts: no warning.
+run "control_plane_url_on_a_region_host_passes_the_check" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs   = ["203.0.113.7/32"]
+    license_token           = "eyJ.fake.jwt"
+    license_public_jwk      = "{\"kty\":\"EC\"}"
+    license_issuer_url      = "https://eu.cp.masterlydata.com/v1/licenses/refresh"
+    telemetry_url           = "https://eu.telemetry.masterlydata.com"
+    telemetry_client_id     = "sa_01TEST"
+    telemetry_client_secret = "s3cret"
+  }
+
+  assert {
+    condition = alltrue([
+      for e in values(local.outbound_control_plane_entries) : contains(module.egress_hosts.control_plane_license_issuer_hosts, e.destination) || contains(module.egress_hosts.control_plane_telemetry_hosts, e.destination)
+    ]) && length(local.outbound_control_plane_entries) == 2
+    error_message = "Both URLs name the eu hosts the submodule returns."
+  }
+}
+
+# A host outside the table for the install's geo is listed, as before, and the plan warns.
+run "control_plane_url_off_the_region_table_warns" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs   = ["203.0.113.7/32"]
+    license_token           = "eyJ.fake.jwt"
+    license_public_jwk      = "{\"kty\":\"EC\"}"
+    license_issuer_url      = "https://cp-proxy.example.com/v1/licenses/refresh"
+    telemetry_client_id     = "sa_01TEST"
+    telemetry_client_secret = "s3cret"
+  }
+
+  assert {
+    condition     = contains([for e in output.outbound_allowlist["aca"] : e.destination], "cp-proxy.example.com")
+    error_message = "A control-plane URL off the table must still be listed where the refresh runs: the install calls it."
+  }
+
+  expect_failures = [check.control_plane_hosts_match_region]
+}
+
+# --- GitOps providers (gitops_api_urls, MAS-6048 item 5) -----------------------------------
+
+run "outbound_allowlist_no_gitops_host_by_default" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+  }
+
+  assert {
+    condition     = length(local.outbound_gitops_entries) == 0 && !anytrue([for s, entries in output.outbound_allowlist : anytrue([for e in entries : e.source == "gitops_api_urls"])])
+    error_message = "With gitops_api_urls empty no subnet may list a GitOps provider."
+  }
+}
+
+run "outbound_allowlist_gitops_hosts_on_ca_api_and_ca_workers" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    enable_workers        = true
+    workers_environment   = "workers"
+    gitops_api_urls       = ["https://api.github.com", "https://github.example.com:8443/api/v3"]
+  }
+
+  assert {
+    condition = (
+      contains([for e in output.outbound_allowlist["aca"] : e.destination], "api.github.com") &&
+      contains([for e in output.outbound_allowlist["workers"] : e.destination], "api.github.com") &&
+      !contains([for e in output.outbound_allowlist["front"] : e.destination], "api.github.com") &&
+      one([for e in output.outbound_allowlist["workers"] : join(",", e.ports) if e.destination == "github.example.com"]) == "8443" &&
+      one([for e in output.outbound_allowlist["aca"] : join(",", e.ports) if e.destination == "api.github.com"]) == "443" &&
+      alltrue([for e in output.outbound_allowlist["aca"] : startswith(e.why, "GitOps provider (Environment configuration, ADR 0026)") if e.source == "gitops_api_urls"])
+    )
+    error_message = "Each gitops_api_urls host and port (443 by default) must be listed where ca-api and ca-workers run, never on front, with the GitOps reason."
+  }
+}
+
+run "gitops_api_urls_refuses_a_url_with_credentials" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    gitops_api_urls       = ["https://token@api.github.com"]
+  }
+
+  expect_failures = [var.gitops_api_urls]
+}
+
+run "gitops_api_urls_refuses_plain_http" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    gitops_api_urls       = ["http://github.example.com/api/v3"]
+  }
+
+  expect_failures = [var.gitops_api_urls]
+}

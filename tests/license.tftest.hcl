@@ -263,3 +263,54 @@ run "a_licence_floor_on_an_unrecorded_api_image_is_not_checked" {
     error_message = "An api image whose tag the manifest does not record must pass unchecked."
   }
 }
+
+# --- The licence's shape, checked at plan (MAS-6048 item 1) ---------------------------------
+# A value that is not a compact JWT used to pass plan and crash-loop ca-api with "LicenseInvalid:
+# Not enough segments". Only the shape is checked; the payload is never decoded here.
+
+run "a_two_segment_license_token_is_refused_at_plan" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    license_token         = "eyJhbGciOiJFUzI1NiJ9.e30"
+  }
+
+  expect_failures = [var.license_token]
+}
+
+run "a_license_token_with_an_empty_segment_is_refused_at_plan" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    license_token         = "eyJhbGciOiJFUzI1NiJ9..c2lnbmF0dXJl"
+  }
+
+  expect_failures = [var.license_token]
+}
+
+run "a_license_token_with_a_trailing_newline_is_refused_at_plan" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    license_token         = "eyJhbGciOiJFUzI1NiJ9.e30.c2lnbmF0dXJl\n"
+  }
+
+  expect_failures = [var.license_token]
+}
+
+run "a_three_segment_license_token_passes_plan" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    license_token         = "eyJhbGciOiJFUzI1NiJ9.e30.c2lnbmF0dXJl"
+  }
+
+  assert {
+    condition     = local.api_env_secret_refs["MASTERLY_LICENSE_TOKEN"] == "license-token"
+    error_message = "A compact JWT must pass plan and reach ca-api as MASTERLY_LICENSE_TOKEN."
+  }
+}
