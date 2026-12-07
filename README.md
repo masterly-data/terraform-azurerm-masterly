@@ -58,7 +58,14 @@ The module serves three from one artifact, and the default needs nothing set:
 | Hub-and-spoke | whatever the spoke allows | `private_endpoints_subnet_id` + `front_subnet_id`, `app_subnet_id`, `workers_subnet_id` (+ `aca_subnet_id` while `aca-<name_prefix>` runs) |
 
 The last two compose. Subnet requirements, centralised private DNS, egress, and what upgrading
-an existing install does are in [docs/networking.md](docs/networking.md).
+an existing install does are in [docs/networking.md](docs/networking.md), with
+[a worked hub-and-spoke example](docs/networking.md#a-worked-example-a-private-spoke-behind-a-hub-with-a-firewall-vpn-and-dns-resolver)
+(the DNS zone link to the hub, the routes, the VPN client's DNS) and
+[the control-plane hosts per `masterly_region`](docs/networking.md#masterlys-control-plane-hosts-per-masterly_region)
+for a firewall built before the install exists.
+
+How long the first apply takes, how to recover when it times out part-way, and when a changed
+secret such as the licence reaches the running apps are in [docs/operations.md](docs/operations.md).
 
 ## Usage
 
@@ -457,7 +464,10 @@ Before you turn it on:
 ## Identity (ADR 0024)
 
 Who signs in, `ca-frontend` on your own domain and the built-in authentication are documented in
-[docs/identity.md](docs/identity.md).
+[docs/identity.md](docs/identity.md). Before the first apply, set up the sign-in app registration
+with [the Entra registration checklist](docs/identity.md#the-entra-registration-checklist): its
+redirect URIs, ID tokens, the `auth_time` and `email` claims, v2.0 access tokens and the first
+Owner's email, each with the error you see when it is missing.
 
 - **`mode = "production"` is the security profile, and requires the platform sign-in gate.** A
   production plan is refused unless `builtin_auth` (built-in authentication with Entra ID on
@@ -491,8 +501,9 @@ Who signs in, `ca-frontend` on your own domain and the built-in authentication a
   with `edge.jwt_authn`, makes `ca-edge` move the caller's `Authorization` to
   `X-Masterly-Credential` and send its own token in `Authorization`; it is refused without
   `builtin_auth_api = true` or without `edge.jwt_authn`. Turn it on in the same apply as
-  `builtin_auth_api`, and only with an api release that reads the caller's credential from
-  `X-Masterly-Credential`: none is published yet. See
+  `builtin_auth_api`, and only with api `v0.141.0` or later, the first release that reads the
+  caller's credential from `X-Masterly-Credential` and starts with the empty recovery client id
+  the module sets. See
   [docs/identity.md](docs/identity.md#ca-edges-workload-token-edgeworkload_token).
 
 ## Data plane (ADR 0065)
@@ -1136,7 +1147,10 @@ the apps carry values exactly as before.
 
 The references are **versionless**, so the vault is genuinely the one place to rotate: change
 a secret there and Container Apps picks it up within 30 minutes, restarting the active
-revisions. No `terraform apply` in the loop.
+revisions. No `terraform apply` in the loop. A running replica reads the value only when it
+starts, so to make a change land now, restart the active revisions yourself
+([When a secret change takes effect](docs/operations.md#when-a-secret-change-takes-effect) has
+the command).
 
 Container Apps resolves those references against a vault with **`publicNetworkAccess` disabled**
 — verified on Azure with the vault in exactly this module's production shape (RBAC, default-deny
