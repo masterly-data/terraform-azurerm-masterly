@@ -724,8 +724,13 @@ variable "postgres_storage_tier" {
 
 variable "postgres_version" {
   type        = string
-  default     = "16"
-  description = "PostgreSQL major version."
+  default     = null
+  description = "PostgreSQL major version of the starter server, as a string (\"18\"). Unset (the default): a new server is created on 18, and an existing server keeps the major version it runs now, so a module upgrade never upgrades a running server. Set a higher version than the server runs to upgrade it in place: the upgrade cannot be undone and the server is stopped while it runs, so follow \"Upgrading the PostgreSQL major version\" in the module's docs/data-plane.md first. A lower version than the server runs is refused at plan, because the provider would replace the server and destroy every Environment database on it; the way back from an upgrade is a point-in-time restore to a new server. Has no effect with external_database_url (BYO-DB)."
+
+  validation {
+    condition     = var.postgres_version == null || contains(["11", "12", "13", "14", "15", "16", "17", "18"], coalesce(var.postgres_version, "none"))
+    error_message = "postgres_version must be a PostgreSQL major version the azurerm provider accepts for a flexible server, \"11\" to \"18\", as a string, or null (18 for a new server; an existing server keeps the version it runs)."
+  }
 }
 
 variable "postgres_backup_retention_days" {

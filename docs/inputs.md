@@ -157,7 +157,7 @@ In `variables-core.tf`.
 | `postgres_storage_mb` | `number` | `32768` | Postgres storage in MB. |
 | `postgres_auto_grow` | `bool` | `null` | Storage autogrow for the provisioned Postgres server: Azure grows the disk before it fills, so a full disk does not make the server read-only. |
 | `postgres_storage_tier` | `string` | `null` | Storage performance tier of the provisioned Postgres server (P4 to P80), which sets its IOPS and throughput. |
-| `postgres_version` | `string` | `"16"` | PostgreSQL major version. |
+| `postgres_version` | `string` | `null` | PostgreSQL major version of the starter server, as a string ("18"). |
 | `postgres_backup_retention_days` | `number` | `7` | Backup retention of the provisioned Postgres server (7-35 days). |
 | `postgres_geo_redundant_backup` | `bool` | `null` | Geo-redundant backups for the provisioned Postgres server, which copy its backups to the Azure region paired with var.location. |
 | `postgres_zone_redundant_ha` | `bool` | `false` | Zone-redundant high availability for the provisioned Postgres server: a synchronous standby in another availability zone of the same region, which Azure fails over to with no data loss. |

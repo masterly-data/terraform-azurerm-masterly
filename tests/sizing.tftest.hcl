@@ -613,6 +613,7 @@ run "postgres_storage_never_planned_below_grown_size" {
     target = data.azurerm_postgresql_flexible_server.existing
     values = {
       storage_mb = 131072
+      version    = "16"
     }
   }
 
@@ -649,6 +650,7 @@ run "postgres_storage_mb_above_grown_size_still_grows" {
     target = data.azurerm_postgresql_flexible_server.existing
     values = {
       storage_mb = 131072
+      version    = "16"
     }
   }
 

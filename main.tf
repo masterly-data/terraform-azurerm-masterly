@@ -334,6 +334,24 @@ locals {
     try(data.azurerm_postgresql_flexible_server.existing[0].storage_mb, 0),
   )
 
+  # The major version the existing server runs now, null on a new install. Read from the same
+  # server lookup as the storage size.
+  postgres_existing_version = try(data.azurerm_postgresql_flexible_server.existing[0].version, null)
+
+  # The major version the server is planned at (ADR 0161). The customer's explicit choice wins.
+  # Unset, an existing server keeps the version it runs now, so a module release never upgrades a
+  # running server, and a new server is created on 18. coalesce also skips an empty string, which
+  # is what an unreadable version would be.
+  postgres_version = coalesce(var.postgres_version, local.postgres_existing_version, "18")
+
+  # True when postgres_version asks for a lower major version than the existing server runs: the
+  # server's downgrade precondition refuses that plan.
+  postgres_version_downgrade = (
+    var.postgres_version != null && local.postgres_existing_version != null
+    ? try(tonumber(var.postgres_version) < tonumber(local.postgres_existing_version), false)
+    : false
+  )
+
   # One install is one data plane in one location, so the only geo whose data it can hold is
   # its own. Defaulting to that makes the safe configuration the automatic one.
   allowed_regions = var.allowed_regions != null ? var.allowed_regions : [var.masterly_region]
@@ -672,7 +690,8 @@ resource "random_password" "postgres_admin" {
   special = false # keeps the DSN URL-safe
 }
 
-# The install's existing server, if any, read for its real storage size (local.postgres_storage_mb).
+# The install's existing server, if any, read for its real storage size (local.postgres_storage_mb)
+# and the major version it runs (local.postgres_version).
 # The listing runs first because reading a server that does not exist is an error.
 data "azurerm_resources" "postgres_storage" {
   count = local.provision_postgres ? 1 : 0
@@ -694,7 +713,13 @@ resource "azurerm_postgresql_flexible_server" "this" {
   resource_group_name = azurerm_resource_group.data.name
   location            = var.location
 
-  version  = var.postgres_version
+  # Unset postgres_version keeps an existing server's major version and creates a new one on 18
+  # (local.postgres_version). Raising it upgrades the server in place: the provider sends the new
+  # version in an update, which Azure runs as an in-place major version upgrade with the server
+  # stopped. Lowering it would make the provider REPLACE the server, so the precondition below
+  # refuses that plan. create_mode is left unset (Default), which needs a version at creation;
+  # local.postgres_version is never null.
+  version  = local.postgres_version
   sku_name = local.postgres_sku_name
 
   # Never below the real size (local.postgres_storage_mb). Grown storage cannot be shrunk.
@@ -747,7 +772,23 @@ resource "azurerm_postgresql_flexible_server" "this" {
     (local.admin_password_tag) = local.postgres_admin_password_held ? "generated" : "none"
   })
 
+  # An in-place major version upgrade runs inside an update, and the provider's default update
+  # timeout is one hour. This is a provisional allowance for the upgrade, to be resized from the
+  # time a rehearsed upgrade of a production-shaped install takes. A timeout change plans no
+  # change to the server.
+  timeouts {
+    update = "3h"
+  }
+
   lifecycle {
+    # A lower major version than the server runs is never applied (ADR 0161). Azure has no
+    # in-place downgrade, so the provider would plan to destroy the server and create a new,
+    # empty one.
+    precondition {
+      condition     = !local.postgres_version_downgrade
+      error_message = "postgres_version = \"${coalesce(var.postgres_version, "unset")}\" is lower than the PostgreSQL major version this install's server runs (${coalesce(local.postgres_existing_version, "unknown")}). Azure cannot downgrade a server in place, so the provider would REPLACE it: it would destroy the server and every Environment database on it, and create a new, empty server. The module refuses that plan. Remove postgres_version, or set it to the version the server runs, to keep the server as it is. To return to the state before an upgrade, restore the server to a new server from a point in time before the upgrade (Azure point-in-time restore), as docs/data-plane.md describes."
+    }
+
     # A production departure is an explicit input (ADR 0066, amended 2026-09-24): an existing
     # server still on its password is never flipped by a default, and never kept on it silently.
     precondition {

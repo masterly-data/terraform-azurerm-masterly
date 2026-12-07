@@ -19,7 +19,9 @@ Omit `external_database_url` and the module provisions the **starter server** in
 private-endpoint-only Postgres Flexible, right for evaluations and the demo. `capacity_profile`
 sizes its SKU and pooler together (see [docs/scaling.md](scaling.md#capacity-profiles));
 each input below set explicitly wins over the profile. Its knobs:
-`postgres_sku_name`, `postgres_storage_mb`, `postgres_version`,
+`postgres_sku_name`, `postgres_storage_mb`, `postgres_version` (unset: 18 for a new server, and
+the version it runs for an existing one; see
+[Upgrading the PostgreSQL major version](#upgrading-the-postgresql-major-version)),
 `postgres_backup_retention_days`, `postgres_geo_redundant_backup` (on by default in
 production where the module knows the region supports it; mind data residency — backups go to
 the paired region; see [the departures section](../README.md#geo-redundant-backup-is-on-only-in-the-regions-the-module-lists)),
@@ -605,6 +607,79 @@ The error message of the failed apply names the setting and its id; copy both fr
   yourself, and those are not the module's to remove.
 - Delete only settings the apply reported or that the table above lists for your configuration.
   Once they are gone, run the apply again.
+
+### Upgrading the PostgreSQL major version
+
+A new starter server is created on PostgreSQL 18. An existing server keeps the major version it
+runs: with `postgres_version` unset the module reads the server's version and plans that, so a
+module upgrade never upgrades a running server. The `postgres_version` output reports the version
+the server runs.
+
+An upgrade is a deliberate input. Setting `postgres_version` higher than the server runs (`"18"` on
+a server created on 16) plans an **in-place** update of the server: same name, same address, same
+databases, no change to the apps' connection settings, and no application migration. Azure runs
+it as an in-place major version upgrade (`pg_upgrade`), and:
+
+- **it cannot be undone.** There is no in-place downgrade. The way back is a point-in-time restore,
+  to a new server, from a time before the upgrade;
+- **the server is stopped throughout**, and every app that reads or writes the database fails
+  until it is back. How long that takes depends on the number of objects in the databases (tables,
+  indexes, schemas), more than on their size. The module allows the server's update three hours
+  before Terraform stops waiting; Azure carries on either way, and a later plan reads the version
+  the server reached.
+
+A **lower** version than the server runs is refused at plan:
+
+```text
+postgres_version = "16" is lower than the PostgreSQL major version this install's server runs (18).
+```
+
+The azurerm provider cannot apply a downgrade in place, so it would replace the server: destroy it
+and every Environment database on it, and create a new, empty one. The module never offers that
+plan.
+
+#### The procedure
+
+1. **Run Azure's upgrade validation checks.** They are read-only: they do not stop or restart the
+   server and cause no downtime. They report what would block the upgrade (an unsupported
+   extension, a logical replication slot, a prepared transaction, a pending restart). Fix what
+   they report and run them again until they pass.
+
+   ```bash
+   az postgres flexible-server upgrade --resource-group <data resource group> \
+     --name <server> --version 18 --validate-only
+   ```
+
+   (Azure CLI 2.89.0 or later; the portal's **Upgrade** pane offers the same as **Validate only**.)
+   The server's name is the `psql-<name_prefix>-…` server in the install's data resource group.
+2. **Confirm 10 to 20% free storage.** The upgrade writes temporary files and metadata, and a full
+   disk fails it. Raise `postgres_storage_mb` first if the server is near its size.
+3. **Note the point-in-time restore mark.** Write down the UTC time of the last state you would
+   return to: just before the maintenance window opens. It must be inside the server's backup
+   retention (`postgres_backup_retention_days`).
+4. **Optionally, scale a Burstable SKU up for the upgrade.** `pg_upgrade` runs faster on more
+   compute, and a `B_` SKU's CPU credits can run out partway. Set a General Purpose
+   `postgres_sku_name` in one apply, upgrade, and set it back in a later apply. Each SKU change
+   restarts the server.
+5. **Apply in a maintenance window.** Set `postgres_version = "18"` and plan. The plan must show
+   the server updated in place with `version` changing and nothing else about the server; if it
+   shows the server replaced, stop. Apply. Keep `postgres_version` set from then on (or remove it
+   once the server runs 18: unset, it keeps the version the server runs).
+6. **On a zone-redundant server (`postgres_zone_redundant_ha = true`), check that HA came back.**
+   Azure turns high availability off for the upgrade, upgrades the primary, and turns it back on
+   with a new standby, which needs capacity in the standby zone. In the portal's **High
+   availability** pane, or with `az postgres flexible-server show`, the HA state must read
+   **Healthy** again.
+7. **Check the install.** The `postgres_version` output reads `"18"`, `postgres-unavailable` has
+   cleared, and the apps answer their health probes.
+
+#### Going back
+
+A point-in-time restore of the server to the mark from step 3 creates a **new** server, on the
+version the server ran before the upgrade, with the data as it was at that time. Azure restores to
+a new server only; it never overwrites the existing one. Moving the install onto that server is a
+recovery outside this module's inputs, so decide before the window how you would do it, and
+rehearse the upgrade and the restore on a non-production install first.
 
 ### Moving an existing install to Microsoft Entra authentication
 
