@@ -1009,6 +1009,229 @@ run "evaluation_geo_backup_explicit_true_wins" {
   }
 }
 
+# --- PostgreSQL major version (ADR 0161) ---------------------------------------------------------
+#
+# postgres_version unset: a new server is created on 18, and an existing server keeps the version it
+# runs (read from data.azurerm_postgresql_flexible_server.existing, the lookup the storage size
+# uses). A higher version upgrades in place; a lower one is refused at plan.
+#
+# Whether a version change updates the server or replaces it is decided by the azurerm provider,
+# not by the module: its CustomizeDiff forces a new server only when the new major version is lower
+# than the old one, and sends a higher one as an in-place update (azurerm v5.16.0,
+# internal/services/postgres/resources/postgresql_flexible_server/resource.go). A mock provider
+# never plans a forced replacement (tests/README.md), so these runs assert the version the module
+# plans and that its guard lets an upgrade through and stops a downgrade; the update-not-replace
+# itself is left to a live plan.
+
+run "postgres_version_new_server_is_18" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+  }
+
+  assert {
+    condition     = azurerm_postgresql_flexible_server.this[0].version == "18"
+    error_message = "With postgres_version unset and no existing server, the new server must be created on PostgreSQL 18."
+  }
+
+  assert {
+    condition     = output.postgres_version == "18"
+    error_message = "The postgres_version output must report the server's major version."
+  }
+}
+
+# The upgrade path every existing install is on: a server created on 16 by an earlier release.
+# A module release must not change its version.
+run "postgres_version_unset_keeps_existing_16" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+  }
+
+  override_data {
+    target = data.azurerm_resources.postgres_storage
+    values = {
+      resources = [{
+        id                  = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-data/providers/Microsoft.DBforPostgreSQL/flexibleServers/psql-masterly-abc123"
+        name                = "psql-masterly-abc123"
+        resource_group_name = "rg-masterly-data"
+        type                = "Microsoft.DBforPostgreSQL/flexibleServers"
+        location            = "swedencentral"
+        tags                = {}
+      }]
+    }
+  }
+
+  override_data {
+    target = data.azurerm_postgresql_flexible_server.existing
+    values = {
+      storage_mb = 32768
+      version    = "16"
+    }
+  }
+
+  assert {
+    condition     = azurerm_postgresql_flexible_server.this[0].version == "16"
+    error_message = "With postgres_version unset, an existing server on 16 must be planned at 16, not upgraded to the new-server default."
+  }
+}
+
+# An explicit upgrade: 18 on a server running 16 is planned, and the downgrade guard lets it
+# through. The provider sends it as an in-place update (see the note above).
+run "postgres_version_18_upgrades_existing_16" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    postgres_version      = "18"
+  }
+
+  override_data {
+    target = data.azurerm_resources.postgres_storage
+    values = {
+      resources = [{
+        id                  = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-data/providers/Microsoft.DBforPostgreSQL/flexibleServers/psql-masterly-abc123"
+        name                = "psql-masterly-abc123"
+        resource_group_name = "rg-masterly-data"
+        type                = "Microsoft.DBforPostgreSQL/flexibleServers"
+        location            = "swedencentral"
+        tags                = {}
+      }]
+    }
+  }
+
+  override_data {
+    target = data.azurerm_postgresql_flexible_server.existing
+    values = {
+      storage_mb = 32768
+      version    = "16"
+    }
+  }
+
+  assert {
+    condition     = azurerm_postgresql_flexible_server.this[0].version == "18" && !local.postgres_version_downgrade
+    error_message = "postgres_version = \"18\" on a server running 16 must plan version 18 without tripping the downgrade guard."
+  }
+}
+
+# The same version the server runs is no change and no downgrade.
+run "postgres_version_equal_to_existing_is_allowed" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    postgres_version      = "18"
+  }
+
+  override_data {
+    target = data.azurerm_resources.postgres_storage
+    values = {
+      resources = [{
+        id                  = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-data/providers/Microsoft.DBforPostgreSQL/flexibleServers/psql-masterly-abc123"
+        name                = "psql-masterly-abc123"
+        resource_group_name = "rg-masterly-data"
+        type                = "Microsoft.DBforPostgreSQL/flexibleServers"
+        location            = "swedencentral"
+        tags                = {}
+      }]
+    }
+  }
+
+  override_data {
+    target = data.azurerm_postgresql_flexible_server.existing
+    values = {
+      storage_mb = 32768
+      version    = "18"
+    }
+  }
+
+  assert {
+    condition     = azurerm_postgresql_flexible_server.this[0].version == "18"
+    error_message = "postgres_version equal to the server's running version must plan that version."
+  }
+}
+
+# A downgrade would replace the server and destroy every Environment database on it: refused.
+run "postgres_version_16_on_existing_18_is_refused" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    postgres_version      = "16"
+  }
+
+  override_data {
+    target = data.azurerm_resources.postgres_storage
+    values = {
+      resources = [{
+        id                  = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-data/providers/Microsoft.DBforPostgreSQL/flexibleServers/psql-masterly-abc123"
+        name                = "psql-masterly-abc123"
+        resource_group_name = "rg-masterly-data"
+        type                = "Microsoft.DBforPostgreSQL/flexibleServers"
+        location            = "swedencentral"
+        tags                = {}
+      }]
+    }
+  }
+
+  override_data {
+    target = data.azurerm_postgresql_flexible_server.existing
+    values = {
+      storage_mb = 32768
+      version    = "18"
+    }
+  }
+
+  expect_failures = [azurerm_postgresql_flexible_server.this]
+}
+
+# One major version down is a downgrade too.
+run "postgres_version_17_on_existing_18_is_refused" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    postgres_version      = "17"
+  }
+
+  override_data {
+    target = data.azurerm_resources.postgres_storage
+    values = {
+      resources = [{
+        id                  = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-data/providers/Microsoft.DBforPostgreSQL/flexibleServers/psql-masterly-abc123"
+        name                = "psql-masterly-abc123"
+        resource_group_name = "rg-masterly-data"
+        type                = "Microsoft.DBforPostgreSQL/flexibleServers"
+        location            = "swedencentral"
+        tags                = {}
+      }]
+    }
+  }
+
+  override_data {
+    target = data.azurerm_postgresql_flexible_server.existing
+    values = {
+      storage_mb = 32768
+      version    = "18"
+    }
+  }
+
+  expect_failures = [azurerm_postgresql_flexible_server.this]
+}
+
+run "postgres_version_unknown_major_is_refused" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    postgres_version      = "18.1"
+  }
+
+  expect_failures = [var.postgres_version]
+}
+
 # An existing server is never replaced to change geo-redundant backup. Azure accepts the
 # setting only at creation, so the provider replaces the server to change it, and that
 # destroys every Environment database on it. The first run creates a server the way an

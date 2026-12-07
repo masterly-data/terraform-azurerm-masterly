@@ -1460,11 +1460,13 @@ run "before_migrate_job_uses_previous_defaults" {
   # migrations = "start" in production plans, with the check's warning (migrate.tf).
   expect_failures = [check.production_migrations_at_start, check.builtin_auth_opted_out_in_production]
 
+  # An earlier release created every server on 16 (postgres_version's default until ADR 0161).
   variables {
     migrations         = "start"
     database_auth      = "entra"
     enable_service_bus = true
     servicebus_sku     = "Standard"
+    postgres_version   = "16"
   }
 
   assert {
@@ -1484,11 +1486,35 @@ run "migrate_job_preserves_the_existing_install" {
   command   = plan
   providers = { azurerm = azurerm.upgrade, random = random, azapi = azapi, time = time }
 
+  # postgres_version unset, as on an install upgrading the module: the server lookup finds the
+  # baseline's server, and the plan keeps the version it runs.
   variables {
     migrations         = "job"
     database_auth      = "entra"
     enable_service_bus = true
     servicebus_sku     = "Standard"
+  }
+
+  override_data {
+    target = data.azurerm_resources.postgres_storage
+    values = {
+      resources = [{
+        id                  = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-data/providers/Microsoft.DBforPostgreSQL/flexibleServers/psql-masterly-before"
+        name                = "psql-masterly-before"
+        resource_group_name = "rg-masterly-data"
+        type                = "Microsoft.DBforPostgreSQL/flexibleServers"
+        location            = "swedencentral"
+        tags                = {}
+      }]
+    }
+  }
+
+  override_data {
+    target = data.azurerm_postgresql_flexible_server.existing
+    values = {
+      storage_mb = 32768
+      version    = "16"
+    }
   }
 
   assert {

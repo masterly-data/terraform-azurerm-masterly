@@ -26,6 +26,11 @@ output "postgres_fqdn" {
   description = "FQDN of the provisioned starter Postgres server (null on BYO-DB installs, ADR 0065)."
 }
 
+output "postgres_version" {
+  value       = one(azurerm_postgresql_flexible_server.this[*].version)
+  description = "The PostgreSQL major version of the starter server, as a string (\"18\"): after an apply, the version it runs. Null on BYO-DB installs (external_database_url)."
+}
+
 output "resource_group_aca" {
   value       = azurerm_resource_group.aca.name
   description = "The apps resource group — the app repos' release workflows roll images here (DEMO_RG)."

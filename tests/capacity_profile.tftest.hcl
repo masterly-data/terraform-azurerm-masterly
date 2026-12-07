@@ -180,7 +180,7 @@ run "profile_small_sizes" {
   assert {
     condition = (
       azurerm_postgresql_flexible_server.this[0].name == "psql-masterly-abc123" &&
-      azurerm_postgresql_flexible_server.this[0].version == "16" &&
+      azurerm_postgresql_flexible_server.this[0].version == "18" &&
       azurerm_postgresql_flexible_server.this[0].administrator_login == "masterly_admin" &&
       azurerm_postgresql_flexible_server.this[0].zone == null &&
       azurerm_postgresql_flexible_server.this[0].geo_redundant_backup_enabled == false
@@ -228,7 +228,7 @@ run "profile_standard_sizes" {
   assert {
     condition = (
       azurerm_postgresql_flexible_server.this[0].name == "psql-masterly-abc123" &&
-      azurerm_postgresql_flexible_server.this[0].version == "16" &&
+      azurerm_postgresql_flexible_server.this[0].version == "18" &&
       azurerm_postgresql_flexible_server.this[0].administrator_login == "masterly_admin" &&
       azurerm_postgresql_flexible_server.this[0].zone == null &&
       azurerm_postgresql_flexible_server.this[0].geo_redundant_backup_enabled == false
@@ -272,7 +272,7 @@ run "profile_enterprise_sizes" {
   assert {
     condition = (
       azurerm_postgresql_flexible_server.this[0].name == "psql-masterly-abc123" &&
-      azurerm_postgresql_flexible_server.this[0].version == "16" &&
+      azurerm_postgresql_flexible_server.this[0].version == "18" &&
       azurerm_postgresql_flexible_server.this[0].administrator_login == "masterly_admin" &&
       azurerm_postgresql_flexible_server.this[0].zone == null &&
       azurerm_postgresql_flexible_server.this[0].geo_redundant_backup_enabled == false
@@ -319,7 +319,7 @@ run "unset_profile_plans_the_earlier_defaults" {
   assert {
     condition = (
       azurerm_postgresql_flexible_server.this[0].name == "psql-masterly-abc123" &&
-      azurerm_postgresql_flexible_server.this[0].version == "16" &&
+      azurerm_postgresql_flexible_server.this[0].version == "18" &&
       azurerm_postgresql_flexible_server.this[0].administrator_login == "masterly_admin" &&
       azurerm_postgresql_flexible_server.this[0].zone == null &&
       azurerm_postgresql_flexible_server.this[0].geo_redundant_backup_enabled == false

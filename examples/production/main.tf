@@ -188,6 +188,9 @@ module "masterly" {
   postgres_sku_name                 = "GP_Standard_D2ds_v5"
   postgres_zone_redundant_ha        = true # optional, off by default: a synchronous standby in another zone (docs/scaling.md)
   postgres_backup_retention_days    = 14
+  # postgres_version is left unset: the server is created on PostgreSQL 18, and later module
+  # releases keep the version it runs. Set it only to upgrade, following "Upgrading the
+  # PostgreSQL major version" in the module's docs/data-plane.md; a lower version is refused.
 
   # --- Egress ---------------------------------------------------------------------
   # Outbound traffic takes Azure's default path. To force all of it through your firewall,
