@@ -1,0 +1,26 @@
+{
+  "appId": "22222222-2222-2222-2222-222222222222",
+  "displayName": "Masterly sign-in (fixture)",
+  "signInAudience": "AzureADMyOrg",
+  "api": {
+    "requestedAccessTokenVersion": 2
+  },
+  "optionalClaims": {
+    "accessToken": [],
+    "idToken": [
+      { "name": "auth_time", "essential": false, "additionalProperties": [], "source": null },
+      { "name": "email", "essential": false, "additionalProperties": [], "source": null }
+    ],
+    "saml2Token": []
+  },
+  "web": {
+    "implicitGrantSettings": {
+      "enableAccessTokenIssuance": false,
+      "enableIdTokenIssuance": true
+    },
+    "redirectUris": [
+      "https://masterly.example.com/api/auth/callback",
+      "https://masterly.example.com/.auth/login/aad/callback"
+    ]
+  }
+}

@@ -94,12 +94,12 @@ module "masterly" {
   # first apply, and a second apply binds the certificate; nothing is edited between them.
   frontend_custom_domain = var.frontend_custom_domain
 
-  # Without a custom domain the frontend hostname is an OUTPUT of the first apply, so it
-  # cannot be registered at your IdP beforehand. Leave the placeholder for apply 1, read
-  # `frontend_url`, register https://<host>/api/auth/callback, then set this and apply
-  # again. This value is read only during sign-in — never at boot, never by the readiness
-  # probe — so apply 1 comes up healthy in full production posture with it unset. With a
-  # custom domain it is left null: the placeholder names another host, which the module refuses.
+  # Without a custom domain the module derives the redirect URI from ca-frontend's own address,
+  # in the same apply: leave oidc_redirect_uri null, then register
+  # https://<frontend_url host>/api/auth/callback at your IdP once the apply has finished. It is
+  # read only during sign-in, never at boot or by the readiness probe, so nothing waits on it and
+  # no second apply is needed. Set it only when users reach the frontend through another host
+  # (an Application Gateway, a reverse proxy); with a custom domain it stays null.
   oidc_redirect_uri = var.frontend_custom_domain == null ? var.oidc_redirect_uri : null
 
   # --- Platform sign-in gate ------------------------------------------------------
@@ -227,7 +227,7 @@ module "masterly" {
 
 output "frontend_url" {
   value       = module.masterly.frontend_url
-  description = "With a custom domain, https://<hostname>. Without one, register https://<this host>/api/auth/callback at your IdP, then set oidc_redirect_uri and apply again."
+  description = "With a custom domain, https://<hostname>. Without one, ca-frontend's own address: register https://<this host>/api/auth/callback at your IdP. No second apply is needed."
 }
 
 output "edge_url" {

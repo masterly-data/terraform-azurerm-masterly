@@ -1769,7 +1769,7 @@ run "the_frontend_holds_secrets_user_on_its_own_secrets_only" {
   # password it pulls with, each scoped to that secret, never to the vault.
   assert {
     condition = (
-      toset(keys(azurerm_role_assignment.kv_secrets_user_migrate)) == toset(["migrate-database-url", "registry-password"]) &&
+      toset(keys(azurerm_role_assignment.kv_secrets_user_migrate)) == toset(["migrate-database-url", "registry-password", "license-token"]) &&
       alltrue([
         for k, ra in azurerm_role_assignment.kv_secrets_user_migrate :
         ra.scope == azurerm_key_vault_secret.install[k].resource_versionless_id &&
@@ -1990,11 +1990,11 @@ run "migrate_job_runs_the_migrate_role_as_its_own_identity" {
   # Without the pooler, the one URL; production carries the job's own vault secret.
   assert {
     condition = (
-      sort(keys(local.migrate_env_secret_refs)) == tolist(["MASTERLY_DATABASE_URL"]) &&
+      toset(keys(local.migrate_env_secret_refs)) == toset(["MASTERLY_DATABASE_URL", "MASTERLY_LICENSE_TOKEN"]) &&
       local.migrate_env_secret_refs["MASTERLY_DATABASE_URL"] == "migrate-database-url" &&
-      tolist(local.migrate_secret_names) == tolist(["migrate-database-url"]) &&
+      toset(local.migrate_secret_names) == toset(["migrate-database-url", "license-token"]) &&
       one([for e in azurerm_container_app_job.migrate[0].template[0].container[0].env : e.secret_name if e.name == "MASTERLY_DATABASE_URL"]) == "migrate-database-url" &&
-      sort(keys(local.migrate_vault_secret_refs)) == tolist(["migrate-database-url"]) &&
+      toset(keys(local.migrate_vault_secret_refs)) == toset(["migrate-database-url", "license-token"]) &&
       length(local.migrate_value_secrets) == 0
     )
     error_message = "The migrate job must carry MASTERLY_DATABASE_URL from its own secret, and no direct URL without the pooler."

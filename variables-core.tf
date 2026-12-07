@@ -280,10 +280,9 @@ variable "identity_binding" {
       (var.oidc_jwks_uri != null || var.oidc_tenant_id != null) &&
       (var.oidc_authority != null || var.oidc_tenant_id != null) &&
       var.oidc_client_id != null &&
-      var.oidc_client_secret != null &&
-      (var.oidc_redirect_uri != null || var.frontend_custom_domain != null)
+      var.oidc_client_secret != null
     )
-    error_message = "identity_binding=oidc requires oidc_client_id, oidc_client_secret, and oidc_redirect_uri unless frontend_custom_domain is set (the redirect URI then derives from its hostname), and either oidc_tenant_id (Entra, single tenant) or all three of oidc_allowed_issuers, oidc_jwks_uri and oidc_authority. oidc_audience defaults to oidc_client_id."
+    error_message = "identity_binding=oidc requires oidc_client_id and oidc_client_secret (oidc_redirect_uri is optional: unset, it derives from frontend_custom_domain's hostname or from ca-frontend's own address), and either oidc_tenant_id (Entra, single tenant) or all three of oidc_allowed_issuers, oidc_jwks_uri and oidc_authority. oidc_audience defaults to oidc_client_id."
   }
 }
 
@@ -384,7 +383,16 @@ variable "license_token" {
   type        = string
   default     = null
   sensitive   = true
-  description = "The install's license JWT (ES256, from the install bundle). Stored as a Container App secret."
+  description = "The install's license JWT (ES256): the install bundle's initial_license_jwt field, verbatim. Stored as a Container App secret, and given to ca-api, ca-workers and, with migrations = \"job\", caj-migrate, which checks it against org_id before it writes anything. The plan refuses a value that is not a compact JWT: three non-empty base64url segments separated by dots, with no whitespace. Only that shape is checked here; the application verifies the signature and the claims at startup."
+
+  # A wrong value used to pass plan and crash-loop ca-api with "LicenseInvalid: Not enough
+  # segments". The shape only: the payload is never decoded here (modules/license-claims-floor
+  # reads the JOSE header alone). The result is unmarked so the plan can report it; the message
+  # never includes the value.
+  validation {
+    condition     = var.license_token == null || nonsensitive(can(regex("^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$", var.license_token)))
+    error_message = "license_token is not a compact JWT. It must be the install bundle's initial_license_jwt field, verbatim: three non-empty base64url segments (A-Z, a-z, 0-9, - and _) separated by two dots, with no quotes, spaces or line breaks (read from a file, wrap it in trimspace(file(...))). The value is not shown here because it is a secret."
+  }
 }
 
 variable "license_public_jwk" {
@@ -416,6 +424,20 @@ variable "license_issuer_url" {
 }
 
 # --- Outbound egress posture ---------------------------------------------------------
+
+variable "gitops_api_urls" {
+  type        = list(string)
+  default     = []
+  description = "The API base URLs of the GitOps providers your Environments' GitOps bindings will name (ADR 0026), for the outbound_allowlist output: https://api.github.com for github.com (the binding's default), https://dev.azure.com for Azure DevOps Services, or https://<host>/api/v3 for GitHub Enterprise Server. Each URL's host and port (443 unless it names one) is listed on the subnets of ca-api and ca-workers, the two apps that call the provider, with the reason \"GitOps provider (Environment configuration, ADR 0026)\". It changes no app and opens nothing: the binding is configured per Environment in the product, and this only tells your firewall team what to admit. Empty (the default) lists none, which is right for an install whose Environments all use Managed (Click-Ops) configuration. https:// URLs only, each with a host and no user information."
+
+  validation {
+    condition = alltrue([
+      for url in var.gitops_api_urls :
+      can(regex("^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[^@?#]*)?$", url))
+    ])
+    error_message = "Each gitops_api_urls entry must be an https:// URL with a host name and an optional port and path, such as https://api.github.com or https://github.example.com/api/v3, and no user information, query or fragment."
+  }
+}
 
 variable "allowed_private_egress_cidrs" {
   type        = list(string)
@@ -1010,6 +1032,41 @@ variable "aca_internal_load_balancer" {
   type        = bool
   default     = false
   description = "Give the Container App Environment an internal load balancer, so it has no public endpoint and its apps answer only inside the VNet — reached over VPN or ExpressRoute. THIS is the switch that makes an install private; frontend_ingress_external stays true. The environment's default domain must be resolvable privately (a private DNS zone for it, linked to the VNet); Azure does not do that for you. The same switch decides the front environment (aca-<name_prefix>-front, ADR 0120): internal when true, public when false. The app and workers environments are internal whatever it says, and environment_private_dns_enabled creates the private DNS of each new environment that is internal."
+}
+
+variable "private_dns_zone_links" {
+  type = object({
+    virtual_network_ids = list(string)
+    zones               = optional(list(string))
+  })
+  default     = null
+  description = "Link the private DNS zones the module creates to more virtual networks than the install's own, such as a hub VNet whose DNS resolver or firewall resolves names for the spoke. virtual_network_ids: the resource ids of those VNets. zones: which of the module's zones to link, by their key in the private_dns_zones output (environment-front, environment-app, environment-workers, environment-core, environment-outbound, environment-extension, postgres, key_vault, redis, registry, servicebus); null links every zone the install has. A key the install has no zone for links nothing. Each link has auto-registration off and is named pdzl-<name_prefix>-<zone key>-<8 hex characters of the VNet id>, in the zone's resource group. The principal that applies needs Microsoft.Network/virtualNetworks/join/action on each VNet (Network Contributor there, for instance). Azure refuses to link one VNet to two zones of the same name, so leave out of zones any privatelink zone your hub already links under that name (privatelink.vaultcore.azure.net, for one); the environment zones are named after each environment's own default domain and never collide. Null (the default) creates no link beyond the install's own VNet, as before."
+
+  validation {
+    condition = var.private_dns_zone_links == null ? true : alltrue([
+      for id in var.private_dns_zone_links.virtual_network_ids :
+      can(regex("(?i)^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft\\.Network/virtualNetworks/[^/]+$", id))
+    ])
+    error_message = "Each private_dns_zone_links.virtual_network_ids entry must be a virtual network resource id: /subscriptions/<id>/resourceGroups/<group>/providers/Microsoft.Network/virtualNetworks/<name>."
+  }
+
+  validation {
+    condition = var.private_dns_zone_links == null ? true : (
+      length(distinct([for id in var.private_dns_zone_links.virtual_network_ids : lower(id)])) == length(var.private_dns_zone_links.virtual_network_ids)
+    )
+    error_message = "private_dns_zone_links.virtual_network_ids names the same virtual network twice; Azure allows one link per zone and VNet."
+  }
+
+  validation {
+    condition = var.private_dns_zone_links == null ? true : alltrue([
+      for z in coalesce(var.private_dns_zone_links.zones, []) : contains([
+        "environment-front", "environment-app", "environment-workers", "environment-core",
+        "environment-outbound", "environment-extension", "postgres", "key_vault", "redis",
+        "registry", "servicebus",
+      ], z)
+    ])
+    error_message = "private_dns_zone_links.zones may name only environment-front, environment-app, environment-workers, environment-core, environment-outbound, environment-extension, postgres, key_vault, redis, registry and servicebus (the keys of the private_dns_zones output)."
+  }
 }
 
 variable "vnet_address_space" {

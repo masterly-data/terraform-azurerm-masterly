@@ -122,8 +122,11 @@ module "masterly" {
   oidc_tenant_id     = "<tenant id>"
   oidc_client_id     = "<bff client id>"
   oidc_client_secret = var.oidc_client_secret # from your secret store
-  oidc_redirect_uri  = "https://<frontend host>/api/auth/callback"
-  # Or serve the frontend on your own hostname and drop oidc_redirect_uri: the module derives
+  # oidc_redirect_uri is derived: https://<frontend_url host>/api/auth/callback, in the same
+  # apply. Register it at your IdP once the apply has finished. Set it yourself only when users
+  # reach the frontend through another host, such as an Application Gateway:
+  # oidc_redirect_uri = "https://<that host>/api/auth/callback"
+  # Or serve the frontend on your own hostname: the module derives
   # https://<hostname>/api/auth/callback from it. See "ca-frontend on your own domain".
   # frontend_custom_domain = { hostname = "...", certificate_key_vault_secret_id = "...", key_vault_id = "..." }
   # Or, on a public environment, with a certificate Azure issues and renews (no Key Vault):
@@ -248,6 +251,23 @@ Three things it cannot check and prints as MANUAL: PostgreSQL vCore quota, zone-
 HA availability, and Container Apps environment cores (that quota is scoped to an
 environment that does not exist until the first apply). All three are support tickets when
 they bite, so confirm them before you plan.
+
+### Sign-in app registration
+
+With `--oidc-client-id <application id>`, the preflight reads the sign-in app registration once
+with `az ad app show` (a Microsoft Graph read; it writes nothing) and checks the settings of the
+[Entra registration checklist](docs/identity.md#the-entra-registration-checklist) that the
+registration holds: ID-token issuance on, the optional ID-token claims `auth_time` and `email`,
+and `requestedAccessTokenVersion = 2`. With `--frontend-host <host>` (your `frontend_custom_domain`
+hostname, or the host of `frontend_url` once the apply has finished) it also checks both Web
+redirect URIs. Each missing setting FAILs and prints its fix. `--no-builtin-auth` skips the platform
+gate's redirect URI and ID-token issuance, for an install with `builtin_auth_opt_out`. An identity
+that cannot read the registration gets a WARN, not a FAIL: reading it needs Graph read on the
+application, which the identity that applies often lacks.
+
+```bash
+./scripts/preflight.sh --subscription <id> --location swedencentral --mode production   --oidc-client-id <application id> --frontend-host masterly.example.com
+```
 
 ### Release ring
 

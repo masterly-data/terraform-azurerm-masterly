@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "source": "ADR 0147 §6 and its 2026-11-15 amendment: the per-geo control-plane hosts",
+  "port": 443,
+  "regions": {
+    "eu": {
+      "served": true,
+      "hosts": [
+        {
+          "license_issuer": "eu.cp.masterlydata.com",
+          "telemetry": "eu.telemetry.masterlydata.com",
+          "bundles": "current"
+        },
+        {
+          "license_issuer": "cp.masterlydata.com",
+          "telemetry": "telemetry.masterlydata.com",
+          "bundles": "minted before 2026-11-16"
+        }
+      ]
+    },
+    "us": {
+      "served": false,
+      "reserved": {
+        "license_issuer": "us.cp.masterlydata.com",
+        "telemetry": "us.telemetry.masterlydata.com"
+      },
+      "hosts": []
+    }
+  }
+}

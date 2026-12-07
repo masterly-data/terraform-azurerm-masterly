@@ -103,18 +103,21 @@ first. `edge.workload_token` needs api `v0.141.0` or later, the first release th
 caller's credential from `X-Masterly-Credential` and starts with the module's empty recovery
 client id. Module 0.27.0 is the first module release whose default api image is that new.
 
-## Two applies without one
+## One apply without one, too
 
-Without a custom domain the frontend hostname is an **output** of the first apply, so it
-cannot be registered at your IdP beforehand.
+Without a custom domain the frontend hostname is an **output** of the apply, so it cannot be
+registered at your IdP beforehand. It does not need to be: leave `oidc_redirect_uri` unset and
+the module derives `https://<frontend_url host>/api/auth/callback` from ca-frontend's own address
+in the same apply.
 
-1. Apply with `oidc_redirect_uri` left at its placeholder default.
-2. Read `frontend_url`, register `https://<host>/api/auth/callback` at your IdP.
-3. Set `oidc_redirect_uri` and apply again.
+1. Apply once.
+2. Read `frontend_url` and register `https://<host>/api/auth/callback` at your IdP, beside
+   `https://<host>/.auth/login/aad/callback` for the platform gate.
 
-Apply 1 comes up healthy in full production posture — that value is read only during
-sign-in, never at boot and never by the readiness probe — so the second apply changes
-one environment variable rather than flipping the install's whole posture.
+The install comes up healthy in full production posture before step 2: the redirect URI is read
+only during sign-in, never at boot and never by the readiness probe. Set `oidc_redirect_uri`
+yourself only when users reach the frontend through another host, such as an Application
+Gateway; an explicit value wins over the derived one.
 
 ## Secrets
 

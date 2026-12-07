@@ -219,8 +219,10 @@ run "custom_domain_refuses_a_redirect_uri_hiding_another_host_behind_user_inform
   expect_failures = [var.oidc_redirect_uri]
 }
 
-# Without the hostname, oidc still needs the redirect.
-run "oidc_without_redirect_uri_or_custom_domain_is_rejected" {
+# Without the hostname, an unset oidc_redirect_uri is derived from ca-frontend's own address in the
+# same apply, so the plan succeeds; tests/auth.tftest.hcl asserts on the derived value, which is
+# known only once the environment's default domain is.
+run "oidc_without_redirect_uri_or_custom_domain_plans" {
   command = plan
 
   variables {
@@ -229,8 +231,6 @@ run "oidc_without_redirect_uri_or_custom_domain_is_rejected" {
     oidc_client_id     = "bff-client-id"
     oidc_client_secret = "s3cret"
   }
-
-  expect_failures = [var.identity_binding]
 }
 
 # Threat: a malformed hostname binds broader than intended, or fails only at apply. Each shape is

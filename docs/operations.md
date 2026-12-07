@@ -1,7 +1,8 @@
 # Operating an install
 
-Two things an operator meets in the first days of an install: how long the first apply takes and
-what to do when it stops part-way, and when a changed secret reaches the running apps.
+Three things an operator meets in the first days of an install: how long the first apply takes and
+what to do when it stops part-way, when a changed secret reaches the running apps, and which
+start-up warnings need no action.
 
 The examples use `name_prefix = "masterly"`, so the resource groups are `rg-masterly-aca` and
 `rg-masterly-data`, and the module is called as `module "masterly"`. Substitute your own.
@@ -137,3 +138,22 @@ rotation procedures of their own in the README
 [The BFF shared secret](../README.md#the-bff-shared-secret)), and a certificate behind
 `frontend_custom_domain` or `edge_custom_domain` is read by the environment, not by an app, so it
 needs no restart.
+
+## Start-up warnings that need no action
+
+### `MASTERLY_ACTIVITY_KEY_CERTIFICATES is unset`
+
+`ca-api` and `ca-workers` log one warning at start (event `extensions.key_certificates_not_loaded`):
+
+```
+MASTERLY_ACTIVITY_KEY_CERTIFICATES is unset — every activity.run claim is refused until it holds the install bundle's Masterly key certificates
+```
+
+Leaving it unset is a supported state, and the module has no input for it. The setting holds the
+certificates of the Masterly keys that sign native activities (ADR 0122): code shipped in the api
+image and run as an `activity.run` job. In the api releases this module version names in
+`MANIFEST.json`, no Masterly native activity is registered and nothing in the product starts such
+a run, and install bundles do not carry the certificates. Without them the api starts and serves
+normally; what is missing is only that an `activity.run` job, if one were started, would be
+refused with an error naming this setting. A module release will add the input when a released api
+ships a native activity and the bundle carries the certificates.

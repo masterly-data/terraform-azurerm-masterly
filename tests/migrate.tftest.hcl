@@ -208,7 +208,7 @@ run "migrate_identity_holds_acr_pull_and_its_own_secrets_only" {
   # Read on each of its own secrets, never the vault, never Officer.
   assert {
     condition = (
-      toset(keys(azurerm_role_assignment.kv_secrets_user_migrate)) == toset(["migrate-database-url"]) &&
+      toset(keys(azurerm_role_assignment.kv_secrets_user_migrate)) == toset(["migrate-database-url", "license-token"]) &&
       alltrue([
         for k, ra in azurerm_role_assignment.kv_secrets_user_migrate :
         ra.role_definition_name == "Key Vault Secrets User" && ra.principal_id == module.migrate_identity[0].principal_id
@@ -287,7 +287,7 @@ run "migrate_identity_holds_no_redis_access" {
   }
 
   assert {
-    condition     = !contains(keys(local.migrate_env), "MASTERLY_REDIS_AUTH") && tolist(local.migrate_secret_names) == tolist(["migrate-database-url"])
+    condition     = !contains(keys(local.migrate_env), "MASTERLY_REDIS_AUTH") && tolist(local.migrate_secret_names) == tolist(["migrate-database-url", "license-token"])
     error_message = "The migrate job carries no Redis setting or URL."
   }
 
@@ -374,10 +374,10 @@ run "migrate_job_gets_the_direct_url_with_pgbouncer" {
 
   assert {
     condition = (
-      sort(keys(local.migrate_env_secret_refs)) == tolist(["MASTERLY_DATABASE_DIRECT_URL", "MASTERLY_DATABASE_URL"]) &&
+      sort(keys(local.migrate_env_secret_refs)) == tolist(["MASTERLY_DATABASE_DIRECT_URL", "MASTERLY_DATABASE_URL", "MASTERLY_LICENSE_TOKEN"]) &&
       local.migrate_env_secret_refs["MASTERLY_DATABASE_URL"] == "migrate-database-url" &&
       local.migrate_env_secret_refs["MASTERLY_DATABASE_DIRECT_URL"] == "migrate-database-direct-url" &&
-      tolist(local.migrate_secret_names) == tolist(["migrate-database-url", "migrate-database-direct-url"]) &&
+      tolist(local.migrate_secret_names) == tolist(["migrate-database-url", "migrate-database-direct-url", "license-token"]) &&
       local.migrate_env["MASTERLY_DATABASE_POOLER"] == "transaction" &&
       one([for e in azurerm_container_app_job.migrate[0].template[0].container[0].env : e.secret_name if e.name == "MASTERLY_DATABASE_DIRECT_URL"]) == "migrate-database-direct-url" &&
       local.database_pooler_port == "6432" &&
@@ -403,8 +403,8 @@ run "external_database_url_alone_reaches_the_migrate_job_too" {
       nonsensitive(local.database_url) == "postgresql+asyncpg://masterly:pw@pg.example.com:5432/postgres?ssl=require" &&
       azurerm_key_vault_secret.install["migrate-database-url"].value == var.external_database_url &&
       length(local.migrate_value_secrets) == 0 &&
-      toset(keys(local.migrate_vault_secret_refs)) == toset(["migrate-database-url"]) &&
-      toset(keys(azurerm_role_assignment.kv_secrets_user_migrate)) == toset(["migrate-database-url"]) &&
+      toset(keys(local.migrate_vault_secret_refs)) == toset(["migrate-database-url", "license-token"]) &&
+      toset(keys(azurerm_role_assignment.kv_secrets_user_migrate)) == toset(["migrate-database-url", "license-token"]) &&
       length(azurerm_postgresql_flexible_server_active_directory_administrator.migrate) == 0
     )
     error_message = "With external_database_url alone the migrate job must use the same DSN as the apps."
@@ -486,7 +486,7 @@ run "migrate_job_pulls_with_the_token_and_trusts_the_ca_bundle" {
       azurerm_container_app_job.migrate[0].registry[0].username == "00000000-0000-0000-0000-000000000000" &&
       azurerm_container_app_job.migrate[0].registry[0].password_secret_name == "registry-password" &&
       azurerm_container_app_job.migrate[0].registry[0].identity == null &&
-      sort(keys(local.migrate_vault_secret_refs)) == tolist(["ca-bundle-pem", "migrate-database-url", "registry-password"]) &&
+      sort(keys(local.migrate_vault_secret_refs)) == tolist(["ca-bundle-pem", "license-token", "migrate-database-url", "registry-password"]) &&
       length(local.migrate_value_secrets) == 0
     )
     error_message = "In the token mode the migrate job must pull with the credential, from its own registry-password secret, and get no AcrPull grant."
@@ -720,7 +720,7 @@ run "migrate_app_roles_on_entra_name_their_identities" {
       [for ra in azurerm_role_assignment.kv_secrets_user_frontend : ra.principal_id == module.frontend_identity.principal_id && ra.role_definition_name == "Key Vault Secrets User"],
       [toset(keys(azurerm_role_assignment.kv_secrets_user_frontend)) == toset(local.frontend_secret_names)],
       [azurerm_role_assignment.acr_pull_migrate[0].principal_id == module.migrate_identity[0].principal_id],
-      [toset(keys(azurerm_role_assignment.kv_secrets_user_migrate)) == toset(["migrate-database-url"])],
+      [toset(keys(azurerm_role_assignment.kv_secrets_user_migrate)) == toset(["migrate-database-url", "license-token"])],
       [for ra in azurerm_role_assignment.kv_secrets_user_migrate : ra.principal_id == module.migrate_identity[0].principal_id && ra.role_definition_name == "Key Vault Secrets User"],
     ))
     error_message = "The shared grants must stay on the apps identity, without its Receiver, scaler grant or Entra administrator; no workers grant may name the frontend, migrate or apps identity; the frontend and migrate grants must be as on main."
@@ -960,7 +960,7 @@ run "migrate_app_roles_on_password_read_their_vault_secrets" {
         for ra in [azurerm_role_assignment.kv_secrets_user_migrate_api_role_password[0], azurerm_role_assignment.kv_secrets_user_migrate_workers_role_password[0]] :
         ra.role_definition_name == "Key Vault Secrets User" && ra.principal_id == module.migrate_identity[0].principal_id
       ]) &&
-      toset(keys(azurerm_role_assignment.kv_secrets_user_migrate)) == toset(["migrate-database-url"]) &&
+      toset(keys(azurerm_role_assignment.kv_secrets_user_migrate)) == toset(["migrate-database-url", "license-token"]) &&
       length(azurerm_role_assignment.kv_byo_database_reader_migrate) == 0 &&
       length(azurerm_role_assignment.acr_pull_migrate) == 0
     )
@@ -980,9 +980,9 @@ run "migrate_app_roles_on_password_read_their_vault_secrets" {
   # Threat: password exposure. The secrets are no ACA secret on the job or any app.
   assert {
     condition = (
-      tolist(local.migrate_secret_names) == tolist(["migrate-database-url"]) &&
-      tolist(local.migrate_vault_secret_names) == tolist(["migrate-database-url"]) &&
-      sort([for s in azurerm_container_app_job.migrate[0].secret : s.name]) == tolist(["migrate-database-url"]) &&
+      tolist(local.migrate_secret_names) == tolist(["migrate-database-url", "license-token"]) &&
+      tolist(local.migrate_vault_secret_names) == tolist(["migrate-database-url", "license-token"]) &&
+      sort([for s in azurerm_container_app_job.migrate[0].secret : s.name]) == tolist(["license-token", "migrate-database-url"]) &&
       length(local.migrate_value_secrets) == 0 &&
       !anytrue([
         for name in concat(
@@ -1404,7 +1404,7 @@ run "migrate_app_roles_absent_on_byo_database" {
       length(azurerm_role_assignment.kv_secrets_user_migrate_api_role_password) + length(azurerm_role_assignment.kv_secrets_user_migrate_workers_role_password) == 0 &&
       !anytrue([for k in keys(local.migrate_env) : startswith(k, "MASTERLY_MIGRATE_")]) &&
       !anytrue([for e in azurerm_container_app_job.migrate[0].template[0].container[0].env : startswith(e.name, "MASTERLY_MIGRATE_")]) &&
-      toset(keys(azurerm_role_assignment.kv_secrets_user_migrate)) == toset(["migrate-database-url"])
+      toset(keys(azurerm_role_assignment.kv_secrets_user_migrate)) == toset(["migrate-database-url", "license-token"])
     )
     error_message = "On BYO-DB there must be no app-role password, vault secret, grant or MASTERLY_MIGRATE_* env on the job."
   }
@@ -1630,7 +1630,7 @@ run "migrate_job_preserves_the_existing_install" {
       length(azurerm_postgresql_flexible_server_active_directory_administrator.migrate) == 1 &&
       length(terraform_data.migrate_image) == 1 && length(azapi_resource_action.migrate_start) == 1 &&
       length(azurerm_role_assignment.acr_pull_migrate) == 0 && length(azurerm_role_assignment.kv_byo_database_reader_migrate) == 0 &&
-      toset(keys(azurerm_role_assignment.kv_secrets_user_migrate)) == toset(["migrate-database-url"]) &&
+      toset(keys(azurerm_role_assignment.kv_secrets_user_migrate)) == toset(["migrate-database-url", "license-token"]) &&
       toset(keys(azurerm_key_vault_secret.install)) == setunion(toset(run.before_migrate_job_uses_previous_defaults.vault_backed_secret_names), toset(["migrate-database-url", "api-database-url", "workers-database-url"])) &&
       azurerm_container_app_job.migrate[0].container_app_environment_id == run.before_migrate_job_uses_previous_defaults.aca_environment_id &&
       local.api_env["MASTERLY_MIGRATIONS"] == "job" && contains(module.workers[0].env_names, "MASTERLY_MIGRATIONS")
@@ -1702,8 +1702,9 @@ run "external_database_admin_url_reaches_only_the_migrate_job" {
   }
   assert {
     condition = (
-      tolist(local.migrate_secret_names) == tolist(["migrate-database-url"]) &&
-      length(local.migrate_vault_secret_refs) == 0 && length(azurerm_role_assignment.kv_secrets_user_migrate) == 0 &&
+      tolist(local.migrate_secret_names) == tolist(["migrate-database-url", "license-token"]) &&
+      # Only the licence is a vault reference on the job: the admin DSN never is.
+      toset(keys(local.migrate_vault_secret_refs)) == toset(["license-token"]) && toset(keys(azurerm_role_assignment.kv_secrets_user_migrate)) == toset(["license-token"]) &&
       !contains(keys(azurerm_key_vault_secret.install), "migrate-database-url") &&
       issensitive(var.external_database_admin_url) && issensitive(local.migrate_value_secrets["migrate-database-url"])
     )
@@ -1790,15 +1791,61 @@ run "migrate_app_role_secrets_are_read_one_by_one" {
 
   assert {
     condition = (
-      tolist(local.migrate_secret_names) == tolist(["migrate-database-url"]) &&
-      tolist(local.migrate_vault_secret_names) == tolist(["migrate-database-url"]) &&
-      sort([for s in azurerm_container_app_job.migrate[0].secret : s.name]) == tolist(["migrate-database-url"]) &&
+      tolist(local.migrate_secret_names) == tolist(["migrate-database-url", "license-token"]) &&
+      tolist(local.migrate_vault_secret_names) == tolist(["migrate-database-url", "license-token"]) &&
+      sort([for s in azurerm_container_app_job.migrate[0].secret : s.name]) == tolist(["license-token", "migrate-database-url"]) &&
       local.migrate_env["MASTERLY_MIGRATE_API_ROLE_PASSWORD_REF"] == "install-migrate-api-role-password" &&
       local.migrate_env["MASTERLY_MIGRATE_WORKERS_ROLE_PASSWORD_REF"] == "install-migrate-workers-role-password" &&
       !contains(output.vault_backed_secret_names, "migrate-api-role-password") &&
       !contains(output.vault_backed_secret_names, "migrate-workers-role-password")
     )
     error_message = "The job must get the app-role passwords only as vault secret names, with its ACA secrets as on main."
+  }
+
+  expect_failures = [check.builtin_auth_opted_out_in_production]
+}
+
+# The licence-to-org_id cross-check (MAS-6048 item 9). The api's migrate role refuses an org_id the
+# licence was not minted for before it writes the Organization row, and skips the check when it has
+# no licence (api v0.135.0 and later), so the job gets the licence and its verification key as
+# ca-api does: the token from the same vault secret, read as the migrate identity, and the public
+# JWK as plain env. The job exists only in production, which requires a licence, so there is no
+# run without one.
+run "migrate_job_gets_the_licence_as_ca_api_does" {
+  command = plan
+
+  override_module {
+    target  = module.migrate_identity
+    outputs = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-aca/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-masterly-migrate", principal_id = "dddddddd-dddd-dddd-dddd-dddddddddddd", client_id = "dddddddd-dddd-dddd-dddd-cccccccccccc", tenant_id = "00000000-0000-0000-0000-000000000000", name = "id-masterly-migrate" }
+  }
+
+  assert {
+    condition = (
+      local.migrate_env_secret_refs["MASTERLY_LICENSE_TOKEN"] == "license-token" &&
+      local.api_env_secret_refs["MASTERLY_LICENSE_TOKEN"] == local.migrate_env_secret_refs["MASTERLY_LICENSE_TOKEN"] &&
+      one([for e in azurerm_container_app_job.migrate[0].template[0].container[0].env : e.secret_name if e.name == "MASTERLY_LICENSE_TOKEN"]) == "license-token"
+    )
+    error_message = "caj-migrate must read MASTERLY_LICENSE_TOKEN from the license-token secret, as ca-api does."
+  }
+
+  assert {
+    condition = (
+      local.migrate_env["MASTERLY_LICENSE_PUBLIC_JWK"] == var.license_public_jwk &&
+      local.migrate_env["MASTERLY_LICENSE_PUBLIC_JWK"] == local.api_env["MASTERLY_LICENSE_PUBLIC_JWK"] &&
+      one([for e in azurerm_container_app_job.migrate[0].template[0].container[0].env : e.value if e.name == "MASTERLY_LICENSE_PUBLIC_JWK"]) == var.license_public_jwk &&
+      local.migrate_env["MASTERLY_ORG_ID"] == var.org_id
+    )
+    error_message = "caj-migrate must get MASTERLY_LICENSE_PUBLIC_JWK as plain env, the value ca-api gets, beside MASTERLY_ORG_ID."
+  }
+
+  assert {
+    condition = (
+      contains(keys(local.migrate_vault_secret_refs), "license-token") &&
+      local.migrate_vault_secret_refs["license-token"].identity_id == module.migrate_identity[0].id &&
+      !contains(keys(local.migrate_value_secrets), "license-token") &&
+      contains(keys(azurerm_role_assignment.kv_secrets_user_migrate), "license-token")
+    )
+    error_message = "With the vault the job's licence must be a Key Vault reference resolved as the migrate identity, granted on that one secret, never a value on the job."
   }
 
   expect_failures = [check.builtin_auth_opted_out_in_production]
