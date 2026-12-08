@@ -28,11 +28,14 @@ full commit SHA, and creates the tag only when all of these hold:
 | The commit's `MANIFEST.json`, `CHANGELOG.md` and README publish exactly this version | `scripts/check_release_manifest.py --tag`, `scripts/release_notes.py`, run against the commit's own tree |
 | Every other version the commit's `MANIFEST.json` lists already has its tag, so the file at the new tag names only published versions | `scripts/check_release_manifest.py --tag --published-tags` |
 | Every default image of the stable and previous channels of the commit's `MANIFEST.json` resolves in `masterly.azurecr.io` at the digest it records (or by tag, for an entry with no digests) | `scripts/check_release_images.py`, main's copy, in the `images` job with the `release` Environment's pull-only token |
+| The stable entry's `edge_image`, when it names `masterly.azurecr.io/release/edge`, carries a keyless cosign signature and CycloneDX SBOM attestation at the identity customers verify it with: `masterly-application-backend`'s `.github/workflows/release.yml` at the tag of the entry's `images.api`, from GitHub's OIDC issuer. Upstream's Docker Hub reference, or no `edge_image`, names nothing Masterly signed and passes | `scripts/check_edge_signature.py`, main's copy, in the `images` job, with cosign pinned by sha256 and the same token |
 
 `python3 scripts/release_gate.py --selftest` shows the gate refusing each of those faults, and
 `python3 scripts/check_release_images.py --selftest` shows the image check refusing a missing
-image, a moved tag and a missing or refused credential against a fake registry. CI runs both on
-every pull request.
+image, a moved tag and a missing or refused credential against a fake registry.
+`python3 scripts/check_edge_signature.py --selftest` shows the edge signature check refusing a
+signature at another identity, a missing attestation and a missing credential against a stand-in
+cosign. CI runs all three on every pull request.
 
 ## Who dispatches it, and what it announces
 

@@ -249,6 +249,11 @@ jobs:
       - name: The release-image check still refuses a missing image or a moved tag
         run: python3 scripts/check_release_images.py --selftest
 
+      # The same for the `images` job's edge signature check, against a stand-in cosign: a change
+      # that stops it refusing an edge digest the paired api release did not sign goes red here.
+      - name: The edge signature check still refuses an unsigned edge digest
+        run: python3 scripts/check_edge_signature.py --selftest
+
       # Standard library only — release metadata should not depend on anything resolving, and
       # this repo ships no Python dependencies to resolve.
       - name: Check the release manifest, changelog, README and script headers
