@@ -813,7 +813,9 @@ resource "azurerm_role_assignment" "kv_secrets_user_serve" {
 }
 
 # ca-edge pulls Masterly's copy of Envoy (release/edge) with registry-password in the token mode, as
-# ca-serve does above: the owner's decision, 2026-12-04. One Secrets User grant scoped to that
+# ca-serve does above: the owner's decision, 2026-12-04, recorded by ADR 0120's amendment of that
+# date (proposed), which names this one secret as the only exception to its rule that ca-edge holds
+# no secret role. One Secrets User grant scoped to that
 # secret alone, never to the vault and never Officer; ca-edge is published, and nothing else in the
 # vault is its to read. Only in the token mode with the edge's image on the install's registry; the
 # identity modes pull through acr_pull_edge (edge.tf) and read nothing here.

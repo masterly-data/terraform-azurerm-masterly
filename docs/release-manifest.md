@@ -308,7 +308,9 @@ It pairs the release's edge with its `api` and `frontend`. When an entry carries
 may assume:
 
 - it is the `ca-edge` image the module pins by default at that release, `edge_default_image` in
-  `edge.tf`; the release check refuses a tag whose newest entry records any other value;
+  `edge.tf`; the release check refuses a tag whose newest entry records any other value, and,
+  once `edge.tf` pins Masterly's copy under `release/edge`, a tag whose newest entry records none,
+  because the entry is what the registry check before the tag reads to prove the copy exists;
 - an install that sets `edge.image` runs that image instead: the field is the module's default,
   not what a given install pulls;
 - it is upstream's Envoy image, not a Masterly build: Masterly republishes it unchanged, at
