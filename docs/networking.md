@@ -1508,9 +1508,10 @@ in the same way:
   "token"`), `ca-edge` logs in with the token like the other apps, so it carries the token's
   password as the app secret `registry-password`, used only by its registry block; with
   `enable_key_vault` it is a Key Vault reference that `ca-edge`'s identity reads, granted Key
-  Vault Secrets User on that one secret. In the identity modes it pulls as its own identity
-  (`acr_id` grants AcrPull) or as `registry_identity_id`.
-- **Your own registry** (`registry_location`): `<registry_location>/release/edge`. Mirror
+  Vault Secrets User on that one secret. The token is the only way to pull from Masterly's
+  registry: a managed identity cannot authenticate to a registry in another tenant.
+- **Your own registry** (`registry_location`): `<registry_location>/release/edge`, pulled as
+  `ca-edge`'s own identity (`acr_id` grants AcrPull) or as `registry_identity_id`. Mirror
   `release/edge` with the other `release/` repositories, at the digest `MANIFEST.json` records as
   the release's `edge_image`, before you upgrade to a module version that pins a new one: a
   missing image leaves `ca-edge`'s new revision with no ready replica.
