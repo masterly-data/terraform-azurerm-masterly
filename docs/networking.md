@@ -133,6 +133,117 @@ zone of a name, so if your hub already links `privatelink.azurecr.io` to this sp
 `registry_private_endpoint` off and have your platform team add the registry's private endpoint
 (subresource `registry`) on their side, in the hub zone.
 
+### A worked example: a private spoke behind a hub with a firewall, VPN and DNS resolver
+
+The common enterprise shape, topologies 2 and 3 together: a hub VNet holds an Azure Firewall, a
+VPN gateway for point-to-site users, and an Azure DNS Private Resolver; the install is a spoke,
+peered to the hub, with no public endpoint. Users reach `ca-frontend` over the VPN. The addresses
+below are examples: the hub is `10.0.0.0/22` with the firewall at `10.0.0.4` and the resolver's
+inbound endpoint at `10.0.1.4`, the VPN client pool is `172.16.0.0/24`, and the spoke is
+`10.10.0.0/24` with a `/28` for private endpoints.
+
+**1. The spoke, its subnets and the module's inputs.** Your platform team creates the spoke, the
+subnets ([what the subnets must be](#3-hub-and-spoke--join-a-network-you-already-own)) and the
+peering: hub to spoke with **Allow gateway transit**, spoke to hub with **Use remote gateways**, so
+the spoke learns the VPN client pool from the hub's gateway. They attach the hub's route table to
+the environment subnets before the first apply (step 3). The module's side:
+
+```hcl
+aca_internal_load_balancer = true # topology 2: no public endpoint
+
+private_endpoints_subnet_id = "/subscriptions/.../virtualNetworks/vnet-spoke/subnets/snet-pe"
+front_subnet_id             = "/subscriptions/.../virtualNetworks/vnet-spoke/subnets/snet-front"
+app_subnet_id               = "/subscriptions/.../virtualNetworks/vnet-spoke/subnets/snet-app"
+workers_subnet_id           = "/subscriptions/.../virtualNetworks/vnet-spoke/subnets/snet-workers"
+
+retire_runtime_environment = true
+frontend_environment       = "front"
+edge_environment           = "front"
+api_environment            = "app"
+workers_environment        = "workers"
+migrate_job_environment    = "workers"
+
+# The hub owns the privatelink zones and already links them to its resolver's VNet.
+postgres_private_dns_zone_id  = "/subscriptions/.../privateDnsZones/privatelink.postgres.database.azure.com"
+key_vault_private_dns_zone_id = "/subscriptions/.../privateDnsZones/privatelink.vaultcore.azure.net"
+redis_private_dns_zone_id     = "/subscriptions/.../privateDnsZones/privatelink.redis.azure.net"
+```
+
+**2. DNS: link the front environment's zone to the hub.** A point-to-site client resolves names
+through the hub's resolver, and the resolver answers from the private DNS zones linked to **its**
+VNet. With `environment_private_dns_enabled` at its default, the module creates, for each internal
+environment, a zone named the environment's default domain, in `rg-<name_prefix>-aca`, and links
+it to the spoke only. So `ca-frontend`'s name resolves inside the spoke and nowhere else until the
+`front` environment's zone is linked to the hub VNet too. Azure assigns the default domain when it
+creates the environment, so let the module create the link in the same apply, with
+auto-registration off:
+
+```hcl
+private_dns_zone_links = {
+  virtual_network_ids = ["/subscriptions/.../resourceGroups/rg-hub-network/providers/Microsoft.Network/virtualNetworks/vnet-hub"]
+  zones               = ["environment-front"]
+}
+```
+
+The `private_dns_zones` output gives every zone the module creates, by the same keys, with its id
+and name, for a link your network root creates itself. The identity that applies needs the right
+to join the hub VNet (`Microsoft.Network/virtualNetworks/join/action`, part of **Network
+Contributor**) as well as to write in `rg-<name_prefix>-aca`. A VNet links to one zone of a name,
+which is never a conflict for an environment zone: the default domain is unique to the
+environment. It is for a privatelink zone the module creates while the hub links its own zone of
+that name, so leave such a zone out of `zones`. Add `environment-app` and `environment-workers`
+only if something outside the spoke must reach `ca-api` or `ca-workers` by name; users reach only
+the front. Where your platform team owns DNS (`environment_private_dns_enabled = false`), they
+create the zone and its `*` record from the `container_app_environments` output in the hub
+instead, and this link is theirs.
+
+The resolver needs nothing of its own: it answers from every zone linked to its VNet. With
+`frontend_custom_domain`, the hub's DNS also needs your hostname, as an A record to the front
+environment's `static_ip_address` or a CNAME to `ca-frontend`'s FQDN
+([The record that routes the hostname](#the-record-that-routes-the-hostname)).
+
+**3. Routes.** On the hub's route table for the spoke's environment subnets, `0.0.0.0/0` goes to
+the firewall (`10.0.0.4`) as a virtual appliance, with gateway route propagation **on**, so the
+VPN client pool's route from the hub's gateway stays more specific than the default route and
+replies to VPN users go back the way they came ([Egress](#egress) says why a stateful firewall
+needs this). Leave `snet-pe` without a route table. The firewall admits the destinations in
+[What your firewall must admit](#what-your-firewall-must-admit), the control-plane hosts of
+[your region](#masterlys-control-plane-hosts-per-masterly_region) among them. If your design
+inspects VPN traffic at the firewall too, route the VPN client pool through the firewall in both
+directions (the spoke's prefix on the GatewaySubnet's route table, and `172.16.0.0/24` on the
+spoke's), never in one only.
+
+**4. The VPN client's DNS server and suffix.** A point-to-site client learns its DNS server from
+the VNet it connects to. Set the hub VNet's DNS servers to the resolver's inbound endpoint
+(`10.0.1.4`), and download the client profile again after the change. Where the hub keeps Azure's
+default DNS, set the server in the Azure VPN Client profile instead (`azurevpnconfig.xml`), with
+the front environment's default domain as a DNS suffix, so only that name goes to the resolver:
+
+```xml
+<azvpnprofile>
+  <clientconfig>
+    <dnsservers>
+      <dnsserver>10.0.1.4</dnsserver>
+    </dnsservers>
+    <dnssuffixes>
+      <dnssuffix>.<front environment's default_domain></dnssuffix>
+    </dnssuffixes>
+  </clientconfig>
+</azvpnprofile>
+```
+
+Add your `frontend_custom_domain` hostname's zone as a second suffix when you use one. Microsoft
+documents both settings in
+[Azure VPN Client: optional DNS and routing settings](https://learn.microsoft.com/azure/vpn-gateway/azure-vpn-client-optional-configurations#dns);
+the profile's suffixes are not applied on macOS, where the VNet's DNS servers are the setting that
+works. Users on premises over site-to-site VPN or ExpressRoute need a conditional forwarder on your
+DNS servers for the same names, to the resolver's inbound endpoint.
+
+**5. Check from a VPN client.** `nslookup <ca-frontend's FQDN>` (the host of `frontend_url`)
+answers with the front environment's `static_ip_address`, and `https://<frontend host>/`
+answers (with `builtin_auth`, a redirect to Entra sign-in). A name that does not resolve is step 2 or 4; a name that resolves but times out is
+step 3, or an NSG ([Network security baseline](#network-security-baseline)).
+
 ## Egress
 
 By default the install's outbound traffic takes Azure's default path: the module's NSGs carry
@@ -271,6 +382,59 @@ The platform claims above come from Microsoft Learn:
 (the required outbound set's service tags, in its NSG allow rules), and
 [Azure Container Apps environment integration with Azure Firewall](https://learn.microsoft.com/azure/container-apps/use-azure-firewall#application-rules)
 (the set's FQDNs, in its application rules).
+
+### Masterly's control-plane hosts, per `masterly_region`
+
+A hub firewall is usually in place before the install exists, so the two control-plane hosts
+have to be known before the install's `outbound_allowlist` output can list them. The module states
+them once per geo, in [`modules/egress-hosts`](../modules/egress-hosts/), a submodule with no
+provider and no resources that a network root applied before the install can call:
+
+```hcl
+module "masterly_egress" {
+  source          = "masterly-data/masterly/azurerm//modules/egress-hosts"
+  version         = "<the version your install pins>"
+  masterly_region = "eu"
+  location        = "swedencentral"
+}
+```
+
+Its outputs are the geo's control-plane hosts (`control_plane_license_issuer_hosts`,
+`control_plane_telemetry_hosts`, and both as allowlist entries in `control_plane_entries`) and the
+Container Apps platform set every subnet needs (`platform_entries`, with `platform_fqdns` and
+`platform_service_tags` for rules that take a plain list). The install builds the platform set of
+its own `outbound_allowlist` from the same submodule, so the two cannot drift. This table is
+generated from the same file the submodule reads:
+
+<!-- egress-hosts:begin (generated by scripts/check_egress_hosts.py --write; do not edit) -->
+| `masterly_region` | `license_issuer_url` host | `telemetry_url` host | Port |
+|---|---|---|---|
+| `"eu"` | `eu.cp.masterlydata.com` | `eu.telemetry.masterlydata.com` | TCP 443 |
+| `"eu"`, a bundle minted before 2026-11-16 | `cp.masterlydata.com` | `telemetry.masterlydata.com` | TCP 443 |
+| `"us"` | No control plane serves a US install yet; `us.cp.masterlydata.com` and `us.telemetry.masterlydata.com` are reserved for it | | |
+<!-- egress-hosts:end -->
+
+The hosts of a bundle minted before 2026-11-16 are still served, as aliases of the `eu.` hosts.
+The install calls only the host its bundle's URL names: the `outbound_allowlist` output takes the
+host and port of `license_issuer_url` and of `telemetry_url` (port 443 when the URL names none),
+and the plan warns (`control_plane_hosts_match_region`) when either names a host that is not in
+this table for the install's `masterly_region`. Admit the hosts from the subnet where the licence
+refresh runs: the `workers` environment's subnet with `enable_workers` (always in production), the
+subnet `ca-api` runs on without it ([The outbound_allowlist output](#the-outbound_allowlist-output)
+says why). Leave `license_issuer_url` and `telemetry_url` unset and the install calls neither
+host, and the output lists neither. After the first apply, compare your rules with the output:
+its entries with `source = "license_issuer_url"` and `source = "telemetry_url"` are these two.
+
+### GitOps providers (`gitops_api_urls`)
+
+An Environment that uses GitOps configuration (ADR 0026) is bound in the product to a repository,
+and `ca-api` and `ca-workers` push and pull its configuration through the provider's API:
+`https://api.github.com` by default, `https://dev.azure.com` for Azure DevOps Services, or
+`https://<host>/api/v3` for GitHub Enterprise Server. The module cannot see those bindings, so list
+the API base URLs your Environments will use in `gitops_api_urls`, and the `outbound_allowlist`
+output lists each host on the subnets of `ca-api` and `ca-workers`, with the reason "GitOps
+provider (Environment configuration, ADR 0026)". It changes nothing on the apps. Empty, the default,
+is right while every Environment uses Managed (Click-Ops) configuration.
 
 ### The outbound_allowlist output
 
@@ -1019,9 +1183,10 @@ a test install first, and read every plan before you apply it.
      users' bookmarks, an Application Gateway's backend pool, and an allowlist.
    - **The OIDC redirect URI.** Without `frontend_custom_domain`, the BFF's redirect URI is on
      `frontend_url`'s host. Register `https://<new frontend_url host>/api/auth/callback` with your
-     identity provider, and set `oidc_redirect_uri` to it, in the same apply. The front
-     environment's default domain is known after step 1, so the new host,
-     `ca-frontend.<front default_domain>`, can be registered beforehand. With
+     identity provider. With `oidc_redirect_uri` unset the module derives the new URI in the same
+     apply; if you set it, set it to the new one in that apply. The front environment's default
+     domain is known after step 1, so the new host, `ca-frontend.<front default_domain>`, can be
+     registered beforehand. With
      `frontend_custom_domain`, the redirect URI stays on your hostname and nothing changes.
    - **The custom-domain records, set before the apply.** With `frontend_custom_domain` or
      `edge_custom_domain`, the certificates and the custom domains are created again on the front

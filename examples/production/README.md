@@ -12,7 +12,9 @@ This example is the Terraform half.
 
 From your Masterly install bundle: `org_id`, the registry pull credential, the licence
 JWT, and `license-issuer.jwk.json` (place it beside this example, or point `file()`
-somewhere else). From your own directory: an app registration for Masterly's sign-in.
+somewhere else). From your own directory: an app registration for Masterly's sign-in, set up
+with [the Entra registration checklist](../../docs/identity.md#the-entra-registration-checklist)
+before the first apply. Each item there names the error an install shows without it.
 
 The registry credential arrives as `registry_token`, with the module's
 `registry_credential_mode = "token"`: a direct pull of `masterly.azurecr.io/release/api` and
@@ -39,6 +41,11 @@ install runs without it; every plan with the opt-out warns and quotes the reason
 Production also refuses a plan with no alert notification target. Set `alert_email` (required
 by this example), or pass `alert_action_group_id` to the module instead; `alerts_routed_externally`
 is the escape hatch for alerts routed outside Terraform.
+
+A first apply takes 15 to 30 minutes when the install's egress and DNS are in place. If it times
+out part-way, see [The first apply](../../docs/operations.md#the-first-apply) before you apply
+again. Behind a hub firewall, admit [the control-plane hosts for your
+region](../../docs/networking.md#masterlys-control-plane-hosts-per-masterly_region) first.
 
 ## One apply with your own domain
 
@@ -92,21 +99,25 @@ edge = {
 
 Both switches depend on the application releases you run; read
 [docs/identity.md](../../docs/identity.md#built-in-authentication-in-front-of-the-frontend-builtin_auth)
-first. `edge.workload_token` needs an api release that reads the caller's credential from
-`X-Masterly-Credential`, and none is published yet.
+first. `edge.workload_token` needs api `v0.141.0` or later, the first release that reads the
+caller's credential from `X-Masterly-Credential` and starts with the module's empty recovery
+client id. Module 0.27.0 is the first module release whose default api image is that new.
 
-## Two applies without one
+## One apply without one, too
 
-Without a custom domain the frontend hostname is an **output** of the first apply, so it
-cannot be registered at your IdP beforehand.
+Without a custom domain the frontend hostname is an **output** of the apply, so it cannot be
+registered at your IdP beforehand. It does not need to be: leave `oidc_redirect_uri` unset and
+the module derives `https://<frontend_url host>/api/auth/callback` from ca-frontend's own address
+in the same apply.
 
-1. Apply with `oidc_redirect_uri` left at its placeholder default.
-2. Read `frontend_url`, register `https://<host>/api/auth/callback` at your IdP.
-3. Set `oidc_redirect_uri` and apply again.
+1. Apply once.
+2. Read `frontend_url` and register `https://<host>/api/auth/callback` at your IdP, beside
+   `https://<host>/.auth/login/aad/callback` for the platform gate.
 
-Apply 1 comes up healthy in full production posture — that value is read only during
-sign-in, never at boot and never by the readiness probe — so the second apply changes
-one environment variable rather than flipping the install's whole posture.
+The install comes up healthy in full production posture before step 2: the redirect URI is read
+only during sign-in, never at boot and never by the readiness probe. Set `oidc_redirect_uri`
+yourself only when users reach the frontend through another host, such as an Application
+Gateway; an explicit value wins over the derived one.
 
 ## Secrets
 

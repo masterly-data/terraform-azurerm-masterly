@@ -667,6 +667,32 @@ moved {
 }
 
 # --- The outbound allowlist (ADR 0120 §5) -----------------------------------------
+# The egress hosts that depend on no other input (the platform set, and Masterly's control-plane
+# hosts per geo), as data: the same submodule a network root applied before the install can call.
+module "egress_hosts" {
+  source = "./modules/egress-hosts"
+
+  masterly_region = var.masterly_region
+  location        = var.location
+}
+
+# The install calls the host its bundle's URL names, which the allowlist lists. A host that is not
+# one of the geo's control-plane hosts is allowed (a URL from Masterly that this module version
+# predates, or a proxy of yours in front of the control plane), but a hub firewall built from
+# modules/egress-hosts would then not admit it, so the plan says so.
+# Either URL may name either kind of host: the check is that the host is the geo's control plane.
+locals {
+  control_plane_hosts = concat(module.egress_hosts.control_plane_license_issuer_hosts, module.egress_hosts.control_plane_telemetry_hosts)
+}
+
+check "control_plane_hosts_match_region" {
+  assert {
+    condition = alltrue([
+      for e in values(local.outbound_control_plane_entries) : contains(local.control_plane_hosts, e.destination)
+    ])
+    error_message = "license_issuer_url or telemetry_url names a host that is not one of Masterly's control-plane hosts for masterly_region = \"${var.masterly_region}\" (${join(", ", local.control_plane_hosts)}${module.egress_hosts.control_plane_served ? "" : "none: no control plane serves this geo yet"}). The install calls the URL's host and the outbound_allowlist output lists it, but a firewall built from modules/egress-hosts does not admit it. Check the URLs against your install bundle, or admit the host yourself."
+  }
+}
 # What each subnet's workloads reach outside the VNet, published as the outbound_allowlist output
 # so your firewall can narrow egress per subnet. Nothing here writes a rule: the NSGs stay
 # inbound-only (above). Keyed by the environments that exist (local.install_environment_keys,
@@ -684,50 +710,11 @@ moved {
 # entry unknown and not the whole list. The same destination from two workloads on one subnet is
 # one entry.
 locals {
-  outbound_adr_source      = "ADR 0120 §5, the Container Apps platform set the module publishes for every subnet"
   outbound_registry_source = "Microsoft Learn, Configure rules to access an Azure container registry behind a firewall (https://learn.microsoft.com/azure/container-registry/container-registry-firewall-access-rules), read 2026-11-23"
 
-  # The platform set's two lists on Learn, by the kind of entry each gives.
-  outbound_learn_source = {
-    service_tag = "Microsoft Learn, Securing a virtual network in Azure Container Apps, NSG allow rules (https://learn.microsoft.com/azure/container-apps/firewall-integration#nsg-allow-rules), read 2026-11-23"
-    fqdn        = "Microsoft Learn, Azure Container Apps environment integration with Azure Firewall, application rules (https://learn.microsoft.com/azure/container-apps/use-azure-firewall#application-rules), read 2026-11-23"
-  }
-
-  # Every subnet, whatever runs there: what the environment itself needs to start a replica.
-  # The two registry service tags and login.microsoft.com are Learn's rows for images in an Azure
-  # container registry and for Key Vault. They stay with registry_private_endpoint: ca-edge can
-  # still pull edge.image from another Azure container registry, and a tag too many does not stop
-  # a replica where a tag too few does.
-  outbound_platform_entries = {
-    for e in [
-      { destination = "MicrosoftContainerRegistry", kind = "service_tag", why = "Microsoft Container Registry: Azure pulls the environment's own platform containers from it. Blocked, the environment provisions but no replica starts" },
-      { destination = "AzureFrontDoor.FirstParty", kind = "service_tag", why = "Microsoft Container Registry's content delivery, which the MicrosoftContainerRegistry service tag depends on" },
-      { destination = "mcr.microsoft.com", kind = "fqdn", why = "Microsoft Container Registry, for a firewall that admits by name" },
-      { destination = "*.data.mcr.microsoft.com", kind = "fqdn", why = "Microsoft Container Registry's data endpoints, which serve the image layers" },
-      { destination = "packages.aks.azure.com", kind = "fqdn", why = "Where the nodes under the environment download their own components. Learn lists it for every environment, whatever the apps use" },
-      { destination = "acs-mirror.azureedge.net", kind = "fqdn", why = "Where the nodes under the environment download their own components, beside packages.aks.azure.com. Learn lists it for every environment, whatever the apps use" },
-      { destination = "AzureActiveDirectory", kind = "service_tag", why = "Microsoft Entra ID: the managed identities get their tokens from it, for the registry pull, Key Vault references, and Postgres and Redis with database_auth = \"entra\"" },
-      { destination = "login.microsoftonline.com", kind = "fqdn", why = "Microsoft Entra ID, for a firewall that admits by name" },
-      { destination = "*.login.microsoftonline.com", kind = "fqdn", why = "Microsoft Entra ID's regional sign-in endpoints for managed identities" },
-      { destination = "login.microsoft.com", kind = "fqdn", why = "Microsoft Entra ID's sign-in endpoint by its bare name, which Learn lists for pulls from an Azure container registry and for Key Vault. A rule for *.login.microsoft.com does not match it" },
-      { destination = "*.login.microsoft.com", kind = "fqdn", why = "Microsoft Entra ID's sign-in endpoints for managed identities" },
-      { destination = "*.identity.azure.net", kind = "fqdn", why = "The managed identity endpoints the environment's identities use" },
-      { destination = "AzureMonitor", kind = "service_tag", why = "Azure Monitor: the environment sends the apps' console and system logs through it. Blocked, new rows stop arriving in ContainerAppConsoleLogs and ContainerAppSystemLogs while the apps keep serving" },
-      { destination = "AzureContainerRegistry", kind = "service_tag", why = "Azure Container Registry, for a firewall or NSG that admits by service tag: the apps' images are pulled from an Azure container registry. Blocked, a new revision has no ready replica. Not needed while every image is pulled over a private endpoint (registry_private_endpoint = true) or from a registry of another kind" },
-      { destination = "Storage.${local.location_key}", kind = "service_tag", why = "Azure Storage in the install's region (Learn's Storage.<Region>, with the region as the location input names it, where Microsoft's list of service tags capitalises it): an Azure container registry serves its image layers from storage. Not needed where AzureContainerRegistry is not. A registry in another region serves its layers from that region's storage, which *.blob.core.windows.net in the registry's own entries covers by name" },
-      # Learn's pages do not list Azure management for the environment itself: ADR 0120 §5 adds it
-      # to the platform set, so these two name the ADR as their source and not a page.
-      { destination = "AzureResourceManager", kind = "service_tag", why = "Azure management (Azure Resource Manager), part of the Container Apps platform set ADR 0120 §5 publishes for every subnet", source = local.outbound_adr_source },
-      { destination = "management.azure.com", kind = "fqdn", why = "Azure management (Azure Resource Manager), for a firewall that admits by name", source = local.outbound_adr_source },
-      ] : "${e.kind}:${e.destination}:443" => {
-      destination = e.destination
-      kind        = e.kind
-      protocol    = "TCP"
-      ports       = ["443"]
-      why         = e.why
-      source      = lookup(e, "source", local.outbound_learn_source[e.kind])
-    }
-  }
+  # Every subnet, whatever runs there: the Container Apps platform set, from modules/egress-hosts,
+  # which a network root applied before the install can call for the same entries.
+  outbound_platform_entries = module.egress_hosts.platform_entries
 
   # The registry the apps pull from: the login server and the hosts the image references name.
   # None with registry_private_endpoint, which keeps the pull on the registry's private endpoint.
@@ -927,6 +914,20 @@ locals {
     try(endswith(split(":", local.outbound_edge_image_host)[0], ".azurecr.io"), false) ? local.outbound_acr_data_entries : {},
   )
 
+  # The GitOps providers' APIs (gitops_api_urls): each Environment's GitOps binding names its
+  # provider's API, and the api and the workers call it to push and pull configuration.
+  outbound_gitops_entries = {
+    for url in var.gitops_api_urls :
+    "fqdn:${trim(lower(regex(local.outbound_url_pattern, url)[0]), "[]")}:${coalesce(regex(local.outbound_url_pattern, url)[1], "443")}" => {
+      destination = trim(lower(regex(local.outbound_url_pattern, url)[0]), "[]")
+      kind        = "fqdn"
+      protocol    = "TCP"
+      ports       = [coalesce(regex(local.outbound_url_pattern, url)[1], "443")]
+      why         = "GitOps provider (Environment configuration, ADR 0026): ca-api and ca-workers push an Environment's configuration to its bound repository and pull it from there through the provider's API. Blocked, only GitOps fails; Managed (Click-Ops) configuration is unaffected"
+      source      = "gitops_api_urls"
+    }
+  }
+
   outbound_control_plane_entries = merge(
     try(local.outbound_url_entries["license_issuer_url"], {}),
     try(local.outbound_url_entries["telemetry_url"], {}),
@@ -962,6 +963,7 @@ locals {
       local.outbound_acs_entries,
       try(local.outbound_database_entries["external_database_url"], {}),
       var.enable_workers ? {} : local.outbound_control_plane_entries,
+      local.outbound_gitops_entries,
     )
     "ca-workers" = merge(
       local.outbound_key_vault_entries,
@@ -971,6 +973,7 @@ locals {
       local.outbound_acs_entries,
       try(local.outbound_database_entries["external_database_url"], {}),
       local.outbound_control_plane_entries,
+      local.outbound_gitops_entries,
     )
     "caj-migrate" = merge(
       local.outbound_key_vault_entries,
@@ -992,5 +995,48 @@ locals {
       local.outbound_registry_entries,
       local.outbound_platform_entries,
     ))
+  }
+}
+
+# --- The module's private DNS zones, for a hub (private_dns_zone_links) --------------------
+# Every private DNS zone the module creates, by a key known at plan, for the private_dns_zones
+# output and for links to VNets beyond the install's own. A hub that resolves names for the spoke
+# links these instead of rebuilding a zone's id from the resource group and a default domain.
+locals {
+  private_dns_zones = merge(
+    { for k, z in azurerm_private_dns_zone.environment : "environment-${k}" => { id = z.id, name = z.name } },
+    { for z in azurerm_private_dns_zone.postgres : "postgres" => { id = z.id, name = z.name } },
+    { for z in azurerm_private_dns_zone.key_vault : "key_vault" => { id = z.id, name = z.name } },
+    { for z in azurerm_private_dns_zone.redis : "redis" => { id = z.id, name = z.name } },
+    { for z in azurerm_private_dns_zone.registry : "registry" => { id = z.id, name = z.name } },
+    { for z in azurerm_private_dns_zone.servicebus : "servicebus" => { id = z.id, name = z.name } },
+  )
+
+  # One link per chosen zone and VNet. Keyed by the zone key and the VNet id as given, both known
+  # at plan; a zone key the install has no zone for is dropped.
+  private_dns_zone_extra_links = var.private_dns_zone_links == null ? {} : {
+    for pair in setproduct(
+      [for k in keys(local.private_dns_zones) : k if var.private_dns_zone_links.zones == null || contains(coalesce(var.private_dns_zone_links.zones, []), k)],
+      var.private_dns_zone_links.virtual_network_ids,
+    ) : "${pair[0]}|${pair[1]}" => { zone = pair[0], virtual_network_id = pair[1] }
+  }
+}
+
+resource "azurerm_private_dns_zone_virtual_network_link" "extra" {
+  for_each = local.private_dns_zone_extra_links
+
+  name                 = "pdzl-${var.name_prefix}-${replace(each.value.zone, "_", "-")}-${substr(sha1(lower(each.value.virtual_network_id)), 0, 8)}"
+  private_dns_zone_id  = local.private_dns_zones[each.value.zone].id
+  virtual_network_id   = each.value.virtual_network_id
+  registration_enabled = false
+  tags                 = local.tags
+
+  lifecycle {
+    # The module already links every zone to the install's own VNet; a second link to it fails at
+    # apply with a conflict that names neither input.
+    precondition {
+      condition     = lower(each.value.virtual_network_id) != lower(local.virtual_network_id)
+      error_message = "private_dns_zone_links.virtual_network_ids names the install's own VNet, which the module already links to every zone it creates. List only the other VNets."
+    }
   }
 }
