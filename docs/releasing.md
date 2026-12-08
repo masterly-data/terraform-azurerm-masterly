@@ -280,8 +280,9 @@ The workflow's `images` and `tag` jobs run in an Environment named `release`. Co
   the release App sends it.
 - **Environment variable** `RELEASE_ACR_TOKEN_NAME` and **Environment secret**
   `RELEASE_ACR_TOKEN_PASSWORD`: the repository-scoped ACR token `pull-ci-cut-release` on the
-  `pull-product-images` scope map, and its password. That scope map pulls `release/api` and
-  `release/frontend` only, so the token cannot push, delete, or read `license-issuer`,
+  `pull-product-images` scope map, and its password. That scope map pulls the `release/` product
+  repositories only, `release/edge` among them, which the edge signature check needs: cosign reads
+  the signature and attestation attached to the digest there. The token cannot push, delete, or read `license-issuer`,
   `telemetry-receiver` or `web-chat`. Never a repository or organization secret. Until both are
   set the `images` job fails, naming the one missing, and no tag is created. The job's first step
   also refuses a run dispatched from any ref other than `main`, before anything reads the token.

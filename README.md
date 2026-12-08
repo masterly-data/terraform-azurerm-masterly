@@ -1691,9 +1691,10 @@ verify-attestation --type cyclonedx` with exactly that identity, and refuses the
 paired api release did not sign the edge digest: an api release cut before it signed `release/edge`,
 or an Envoy upgrade the paired api release was not cut against.
 
-It reads the registry with the repository-scoped ACR token `pull-ci-cut-release` on the
-`pull-product-images` scope map, which can pull `release/api` and `release/frontend` and nothing
-else: it cannot push or delete, and cannot read `license-issuer`, `telemetry-receiver` or
+Both checks read the registry with the repository-scoped ACR token `pull-ci-cut-release` on the
+`pull-product-images` scope map, which can pull the `release/` product repositories, `release/edge`
+among them, and nothing else. Pulling `release/edge` is also what lets cosign read the signature
+and attestation attached to its digest. The token cannot push or delete, and cannot read `license-issuer`, `telemetry-receiver` or
 `web-chat`. The token is held by the `release` Environment only, never as a repository or
 organization secret: its name in the Environment variable `RELEASE_ACR_TOKEN_NAME`, its password
 in the Environment secret `RELEASE_ACR_TOKEN_PASSWORD`. When either is unset the job fails naming

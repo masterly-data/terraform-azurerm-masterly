@@ -26,7 +26,8 @@ So, for the stable entry (`latest`):
 
 An entry with no `edge_image`, or one recording the upstream Docker Hub reference, was cut before
 the copy existed: nothing Masterly signed is named, so there is nothing to verify, and this says
-so. The release check (`release_gate.py`) refuses such an entry once edge.tf pins release/edge.
+so. The release manifest check (`check_release_manifest.py --tag`, run by cut-release's `verify`
+job) refuses such an entry once edge.tf pins release/edge.
 An `edge_image` under `/release/edge` on any other host is refused.
 
 The credential is the one `check_release_images.py` reads, `RELEASE_ACR_TOKEN_NAME` and
@@ -34,7 +35,13 @@ The credential is the one `check_release_images.py` reads, `RELEASE_ACR_TOKEN_NA
 credential helper this script writes to a temporary directory: the helper's code and the
 `config.json` naming it hold no secret, and the helper answers with the password from its own
 environment, for the named registry only. So the password is never on a command line and never in
-a file. When either variable is unset the check fails naming it: it is never skipped.
+a file. When either variable is unset the check fails naming it: it is never skipped. The token's
+scope map must let it pull `release/edge`, which also lets cosign read the signature and
+attestation attached to the digest as referrers in that repository.
+
+A cosign failure is reported by what cosign says: no signature or attestation at the identity
+(the api release did not sign this digest), a refused credential (the token or its scope map), or
+anything else (the network, the trust root or the registry), which proves neither.
 
 The selftest replaces cosign with a stand-in that records its arguments and asks the credential
 helper for the registry's credential as cosign does, so the commands, the identity, the helper and
@@ -74,6 +81,7 @@ IDENTITY_PREFIX = (
 )
 ISSUER = "https://token.actions.githubusercontent.com"
 HELPER = "masterly-release-env"
+SCOPE_MAP = "pull-product-images"
 API_TAG_RE = re.compile(r":(v\d+\.\d+\.\d+)$")
 UPSTREAM_RE = re.compile(r"^(?:docker\.io|index\.docker\.io|registry-1\.docker\.io)/envoyproxy/envoy[:@]")
 # Generous enough to fetch the trust root and the bundle; a hung call must not hold the release.
@@ -128,12 +136,32 @@ def target(manifest: dict, registry: str) -> tuple[str, str, str] | None:
     return latest, api_tag.group(1), f"{registry}/release/edge@{match.group(2)}"
 
 
+UNSIGNED_RE = re.compile(r"no matching (?:signatures|attestations)|no signatures found|none of the expected identities", re.I)
+DENIED_RE = re.compile(r"UNAUTHORIZED|DENIED|\b40[13]\b|authentication required", re.I)
+
+
+def diagnose(what: str, ref: str, identity: str, api_tag: str, stderr: str) -> str:
+    """What a cosign failure means, read from its output: unsigned, refused, or unknown."""
+    if UNSIGNED_RE.search(stderr):
+        return (f"the {what} of {ref} is not at {identity}: the api release {api_tag} did not sign "
+                f"this edge digest. Pair the release with an api release whose release workflow "
+                f"imported it, or move the edge pin back.")
+    if DENIED_RE.search(stderr):
+        return (f"the registry refused the credential while cosign read the {what} of {ref}. Check "
+                f"the token and that its {SCOPE_MAP} scope map lets it pull release/edge; this says "
+                f"nothing about whether the digest is signed.")
+    return (f"cosign could not verify the {what} of {ref} at {identity}, for a reason that shows "
+            f"neither a signature nor its absence (the network, the Sigstore trust root or the "
+            f"registry). Re-run, and read cosign's output.")
+
+
 def _tail(text: str, secret: str) -> str:
     lines = [line for line in text.replace(secret, "***").splitlines() if line.strip()][-6:]
     return " | ".join(lines) or "no output"
 
 
-def run(manifest_path: str, registry: str, cosign: str, environ: dict, out: TextIO) -> int:
+def run(manifest_path: str, registry: str, cosign: str, environ: dict, out: TextIO,
+        timeout: float = TIMEOUT_SECONDS) -> int:
     def say(line: str) -> None:
         print(line, file=out, flush=True)
 
@@ -191,20 +219,19 @@ def run(manifest_path: str, registry: str, cosign: str, environ: dict, out: Text
             ):
                 try:
                     done = subprocess.run(argv, env=env, capture_output=True, text=True,
-                                          timeout=TIMEOUT_SECONDS, check=False)
+                                          timeout=timeout, check=False)
                 except FileNotFoundError:
                     raise Refused(f"cosign is not installed at {cosign!r}.") from None
                 except subprocess.TimeoutExpired:
-                    failures.append(f"cosign took over {TIMEOUT_SECONDS}s to verify the {what} of {ref}.")
+                    failures.append(f"cosign took over {timeout:g}s to verify the {what} of {ref}; this proves "
+                                    f"neither a signature nor its absence. Re-run.")
                     continue
                 if done.returncode == 0:
                     say(f"  verified  the {what}")
                 else:
                     failures.append(
-                        f"the {what} of {ref} does not verify at {identity} (cosign exit "
-                        f"{done.returncode}: {_tail(done.stderr, password)}). The api release "
-                        f"{api_tag} did not sign this edge digest: pair the release with an api "
-                        f"release whose release workflow imported it, or move the edge pin back."
+                        diagnose(what, ref, identity, api_tag, done.stderr)
+                        + f" (cosign exit {done.returncode}: {_tail(done.stderr, password)})"
                     )
     except Refused as reason:
         say(f"::error::{reason}")
@@ -224,9 +251,13 @@ def run(manifest_path: str, registry: str, cosign: str, environ: dict, out: Text
 #
 # The stand-in records each call and, as cosign does, asks the credential helper on PATH (through
 # DOCKER_CONFIG's credHelpers) for the registry's credential, and for another host's, which the
-# helper must refuse. Its verdict per subcommand comes from STANDIN_FAIL. Each scenario asserts the
-# exit code, a message that names the fault, the calls made, and that the password is printed
-# nowhere and passed in no argument.
+# helper must refuse. It finds a signature only at the identity of the api tag in STANDIN_SIGNED_BY,
+# as a registry holding one release's signature would, and STANDIN_FAIL makes one subcommand fail
+# as cosign does (`<subcommand>:unsigned`, `:denied` or `:network`) or hang (`:hang`). The expected
+# calls are written out as literal strings, not built from this file's constants, so a change to
+# the identity, the issuer or the attestation type customers rely on fails here. Each scenario
+# asserts the exit code, a message that names the fault, the calls made, and that the password is
+# printed nowhere and passed in no argument.
 #
 REG = DEFAULT_REGISTRY
 NAME = "pull-ci-cut-release"
@@ -253,9 +284,24 @@ with open(log, "a") as f:
 if creds is None:
     print("UNAUTHORIZED: authentication required", file=sys.stderr)
     sys.exit(1)
-if sys.argv[1] in os.environ.get("STANDIN_FAIL", "").split(","):
+identity = sys.argv[sys.argv.index("--certificate-identity") + 1]
+signer = "https://github.com/masterly-data/masterly-application-backend/.github/workflows/release.yml@refs/tags/"
+if identity != signer + os.environ.get("STANDIN_SIGNED_BY", "v0.144.0"):
     print("Error: no matching signatures: none of the expected identities matched", file=sys.stderr)
     sys.exit(10)
+mode = dict(item.split(":") for item in os.environ.get("STANDIN_FAIL", "").split(",") if item).get(sys.argv[1])
+if mode == "unsigned":
+    print("Error: no matching attestations: none of the expected identities matched", file=sys.stderr)
+    sys.exit(10)
+if mode == "denied":
+    print("Error: GET https://masterly.azurecr.io/v2/release/edge/referrers/x: DENIED: requested access to the resource is denied", file=sys.stderr)
+    sys.exit(1)
+if mode == "network":
+    print("Error: getting trusted root: dial tcp: lookup tuf-repo-cdn.sigstore.dev: no such host", file=sys.stderr)
+    sys.exit(1)
+if mode == "hang":
+    import time
+    time.sleep(30)
 '''
 
 
@@ -268,33 +314,49 @@ def _manifest(edge: object = EDGE, api: object = f"{REG}/release/api:v0.144.0") 
 
 def _selftest_scenarios() -> list[tuple]:
     creds = {NAME_ENV: NAME, PASSWORD_ENV: PASSWORD}
-    identity = IDENTITY_PREFIX + "v0.144.0"
-    flags = ["--certificate-identity", identity, "--certificate-oidc-issuer", ISSUER]
-    both = [["verify", *flags, EDGE_REF], ["verify-attestation", "--type", "cyclonedx", *flags, EDGE_REF]]
-    # (name, manifest, env, cosign fails at, expected exit, calls expected (None: any), must print)
+    # Literal on purpose: the strings customers pin, not this file's constants.
+    flags = ["--certificate-identity",
+             "https://github.com/masterly-data/masterly-application-backend/.github/workflows/release.yml@refs/tags/v0.144.0",
+             "--certificate-oidc-issuer", "https://token.actions.githubusercontent.com"]
+    ref = "masterly.azurecr.io/release/edge@" + DIGEST
+    verify = [["verify", *flags, ref]]
+    both = verify + [["verify-attestation", "--type", "cyclonedx", *flags, ref]]
+    # (name, manifest, env, expected exit, calls expected, must print)
     return [
-        ("signed and attested at the paired api tag passes", _manifest(), creds, "", 0, both,
-         ["verified  the signature", "verified  the CycloneDX SBOM attestation", identity]),
-        ("a signature at another identity is refused", _manifest(), creds, "verify", 1, both,
-         ["the signature of " + EDGE_REF, "did not sign this edge digest"]),
-        ("a missing SBOM attestation is refused", _manifest(), creds, "verify-attestation", 1, both,
-         ["the CycloneDX SBOM attestation of " + EDGE_REF]),
-        ("an unset password is refused before cosign runs", _manifest(), {NAME_ENV: NAME}, "", 1, [],
+        ("signed and attested at the paired api tag passes", _manifest(), creds, 0, both,
+         ["verified  the signature", "verified  the CycloneDX SBOM attestation", flags[1]]),
+        ("an edge digest signed only by another api release is refused", _manifest(),
+         {**creds, "STANDIN_SIGNED_BY": "v0.143.0"}, 1, both,
+         ["the signature of " + ref, "the api release v0.144.0 did not sign this edge digest"]),
+        ("a missing SBOM attestation is refused", _manifest(),
+         {**creds, "STANDIN_FAIL": "verify-attestation:unsigned"}, 1, both,
+         ["the CycloneDX SBOM attestation of " + ref, "did not sign this edge digest"]),
+        ("a refused credential is refused as one, not as unsigned", _manifest(),
+         {**creds, "STANDIN_FAIL": "verify:denied"}, 1, both,
+         ["the registry refused the credential", "pull-product-images"]),
+        ("a network failure is refused as proving nothing", _manifest(),
+         {**creds, "STANDIN_FAIL": "verify:network"}, 1, both,
+         ["shows neither a signature nor its absence"]),
+        ("a hung cosign is refused", _manifest(), {**creds, "STANDIN_FAIL": "verify:hang"}, 1, None,
+         ["to verify the signature of " + ref]),
+        ("an unset password is refused before cosign runs", _manifest(), {NAME_ENV: NAME}, 1, [],
          [f"secret {PASSWORD_ENV}", "never skipped"]),
-        ("an unset token name is refused before cosign runs", _manifest(), {PASSWORD_ENV: PASSWORD}, "", 1, [],
+        ("an unset token name is refused before cosign runs", _manifest(), {PASSWORD_ENV: PASSWORD}, 1, [],
          [f"variable {NAME_ENV}"]),
-        ("an entry with no edge_image has nothing to verify", _manifest(edge=None), creds, "", 0, [],
+        ("an entry with no edge_image has nothing to verify", _manifest(edge=None), creds, 0, [],
          ["nothing Masterly signed to verify"]),
         ("upstream's Docker Hub reference has nothing to verify",
-         _manifest(edge=f"docker.io/envoyproxy/envoy:v1.40.2@{DIGEST}"), creds, "", 0, [],
+         _manifest(edge=f"docker.io/envoyproxy/envoy:v1.40.2@{DIGEST}"), creds, 0, [],
          ["nothing Masterly signed to verify"]),
         ("release/edge on another host is refused",
-         _manifest(edge=f"evil.example/release/edge:v1.40.2@{DIGEST}"), creds, "", 1, [],
+         _manifest(edge=f"evil.example/release/edge:v1.40.2@{DIGEST}"), creds, 1, [],
          ["neither upstream's Docker Hub reference nor"]),
-        ("a tag-only release/edge is refused", _manifest(edge=f"{REG}/release/edge:v1.40.2"), creds, "", 1, [],
+        ("a tag-only release/edge is refused", _manifest(edge=f"{REG}/release/edge:v1.40.2"), creds, 1, [],
          ["neither upstream's Docker Hub reference nor"]),
-        ("an api image with no vX.Y.Z tag is refused", _manifest(api=f"{REG}/release/api:latest"), creds, "", 1, [],
+        ("an api image with no vX.Y.Z tag is refused", _manifest(api=f"{REG}/release/api:latest"), creds, 1, [],
          ["no vX.Y.Z tag"]),
+        ("a latest that is not one of the releases is refused",
+         {**_manifest(), "latest": "9.9.9"}, creds, 1, [], ["is not one of its releases"]),
     ]
 
 
@@ -308,12 +370,12 @@ def selftest() -> int:
         manifest_file = Path(tmp) / "MANIFEST.json"
         log = Path(tmp) / "calls.jsonl"
         base = {"PATH": os.environ.get("PATH", "")}
-        for name, manifest, env, fail_at, expected_exit, calls, present in scenarios:
+        for name, manifest, env, expected_exit, calls, present in scenarios:
             manifest_file.write_text(json.dumps(manifest), encoding="utf-8")
             log.write_text("", encoding="utf-8")
             out = io.StringIO()
             code = run(str(manifest_file), REG, str(standin),
-                       {**base, **env, "STANDIN_LOG": str(log), "STANDIN_FAIL": fail_at}, out)
+                       {**base, **env, "STANDIN_LOG": str(log)}, out, timeout=2)
             output = out.getvalue()
             made = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
             verdict = "ok"
@@ -321,7 +383,7 @@ def selftest() -> int:
                 verdict = f"expected exit {expected_exit}, got {code}:\n{output}"
             elif missing := [p for p in present if p not in output]:
                 verdict = f"exited {code} but never printed {missing[0]!r}:\n{output}"
-            elif [m["argv"] for m in made] != calls:
+            elif calls is not None and [m["argv"] for m in made] != calls:
                 verdict = f"ran cosign as {[m['argv'] for m in made]}, wanted {calls}"
             elif any(m["creds"] != {"ServerURL": REG, "Username": NAME, "Secret": PASSWORD} for m in made):
                 verdict = f"the credential helper did not give cosign the registry's credential: {made}"
@@ -354,8 +416,9 @@ def selftest() -> int:
             print(f"  - {failure}", file=sys.stderr)
         return 1
     print(f"\nedge-signature selftest — {len(scenarios) + 1} scenarios: a signature and attestation "
-          f"at the paired api tag pass; another identity, a missing attestation, an unset "
-          f"credential, a foreign host, a tag-only edge, an untagged api and no cosign are refused.")
+          f"at the paired api tag pass; a digest another api release signed, a missing attestation, "
+          f"a refused credential, a network failure, a hang, an unset credential, a foreign host, a "
+          f"tag-only edge, an untagged api, an unknown latest and no cosign are each refused by name.")
     return 0
 
 
