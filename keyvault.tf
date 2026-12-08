@@ -812,6 +812,21 @@ resource "azurerm_role_assignment" "kv_secrets_user_serve" {
   principal_id         = module.serve_identity[0].principal_id
 }
 
+# ca-edge pulls Masterly's copy of Envoy (release/edge) with registry-password in the token mode, as
+# ca-serve does above: the owner's decision, 2026-12-04, recorded by ADR 0120's amendment of that
+# date (proposed), which names this one secret as the only exception to its rule that ca-edge holds
+# no secret role. One Secrets User grant scoped to that
+# secret alone, never to the vault and never Officer; ca-edge is published, and nothing else in the
+# vault is its to read. Only in the token mode with the edge's image on the install's registry; the
+# identity modes pull through acr_pull_edge (edge.tf) and read nothing here.
+resource "azurerm_role_assignment" "kv_secrets_user_edge" {
+  count = local.edge_registry_token && var.enable_key_vault ? 1 : 0
+
+  scope                = azurerm_key_vault_secret.install["registry-password"].resource_versionless_id
+  role_definition_name = "Key Vault Secrets User"
+  principal_id         = module.edge_identity[0].principal_id
+}
+
 # The job reads its vault-backed secrets individually, never as Officer or at vault scope.
 # external_database_admin_url stays in the ACA job secret and gets no Key Vault grant.
 resource "azurerm_role_assignment" "kv_secrets_user_migrate" {

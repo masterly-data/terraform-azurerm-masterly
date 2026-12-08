@@ -69,7 +69,10 @@ full reference, `registry/repository:tag@sha256:<64 lowercase hex>`, outside `im
 `digests` because it is upstream's Envoy image and not published under `release/`. A tag with no
 digest, or any other shape, is refused. With `--tag`, the newest release's `edge_image`, when it
 records one, must equal `edge_default_image` in the tree's `edge.tf`; an `edge.tf` whose default
-cannot be read is refused rather than passed. Only on a tag: between releases `edge.tf` may move on.
+cannot be read is refused rather than passed. And when `edge.tf` pins Masterly's copy under
+`release/edge`, the newest release must record it: `edge_image` is what cut-release's registry
+check (check_release_images.py) reads, so a tag that leaves it out would pin an image nobody
+checked exists. Only on a tag: between releases `edge.tf` may move on.
 
 A release entry may record `serve_gate_passed`, which says the release's serve image passed its
 gate (ADR 0124 D7: the authorization-equivalence and /v1 compatibility tests). Only the JSON literal
@@ -1019,6 +1022,18 @@ def check_edge_image(manifest: dict) -> None:
     """
     entry = manifest["releases"][manifest["latest"]]
     if "edge_image" not in entry:
+        # Optional while the default is upstream's image. Once edge.tf pins Masterly's copy under
+        # release/edge, the entry is what check_release_images.py reads to prove the copy exists,
+        # so leaving it out would let a tag pin an image no check has seen.
+        if (MODULE_ROOT / "edge.tf").exists():
+            default = read_edge_default_image()
+            if "/release/edge:" in default:
+                raise CheckFailed(
+                    f"{MANIFEST_PATH.name}: release {manifest['latest']} records no edge_image, "
+                    f"but edge.tf's edge_default_image is {default}, Masterly's copy under "
+                    f"release/edge. Record it as the release's edge_image in the release-"
+                    f"preparation commit, so cut-release checks that it exists in the registry."
+                )
         return
     recorded = entry["edge_image"]
     default = read_edge_default_image()
@@ -1902,6 +1917,7 @@ def _edge_image_scenarios() -> list[tuple]:
     name = "registry.example.invalid/mirror/envoy:v9.9.9"
     edge = f"{name}@sha256:" + "9" * 64
     other = f"{name}@sha256:" + "8" * 64
+    copy_ref = "registry.example.invalid/release/edge:v9.9.9@sha256:" + "7" * 64
     tag = ["--tag", f"v{newest}"]
     form = f"not a full image reference of the form {EDGE_IMAGE_FORM}"
     return [
@@ -1972,6 +1988,17 @@ def _edge_image_scenarios() -> list[tuple]:
             "a release recording no edge_image is not compared with edge.tf on a tag",
             FIXTURE_MANIFEST, log, ok, tag, 0, newest,
             {"scripts": {"edge.tf": _edge_tf(other)}},
+        ),
+        (
+            "a release recording no edge_image is refused on a tag when edge.tf pins release/edge",
+            FIXTURE_MANIFEST, log, ok, tag, 1,
+            f"records no edge_image, but edge.tf's edge_default_image is {copy_ref}",
+            {"scripts": {"edge.tf": _edge_tf(copy_ref)}},
+        ),
+        (
+            "a recorded edge_image equal to edge.tf's release/edge default passes on its own tag",
+            _with_edge_image(copy_ref), log, ok, tag, 0, newest,
+            {"scripts": {"edge.tf": _edge_tf(copy_ref)}},
         ),
         # edge_image never loosens the image rules: the edge is not an `images` or `digests` key.
         (

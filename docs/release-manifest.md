@@ -105,7 +105,7 @@ your own source is the defect this manifest exists to kill.
 | `releases["X.Y.Z"].digests.<role>` | string | with the per-role image | Same form, for `migrate`, `worker_core`, `worker_integration` or `serve`, copied from the backend release record. |
 | `releases["X.Y.Z"].api_claims_version` | integer | see "The api claims version" | The licence claims version the release's `api` image verifies, `0` or more. May be absent from releases cut before the field existed; read an absent value as `0`. |
 | `releases["X.Y.Z"].known_issue` | string | no | Present when the release was later found faulty, as plain text for people: what is wrong and which release to move to. Do not parse it. See "The known issue". |
-| `releases["X.Y.Z"].edge_image` | string | no | The module's default `ca-edge` (Envoy) image for the release, as one full reference pinned by digest: `registry/repository:tag@sha256:<64 lowercase hex>`, for example `docker.io/envoyproxy/envoy:vA.B.C@sha256:<64 hex characters>`. Not under `release/`, and not a key of `images` or `digests`. Absent from releases cut before the field existed, and optional after it. See "The edge image". |
+| `releases["X.Y.Z"].edge_image` | string | no | The module's default `ca-edge` (Envoy) image for the release, as one full reference pinned by digest: `registry/repository:tag@sha256:<64 lowercase hex>`, for example `masterly.azurecr.io/release/edge:vA.B.C@sha256:<64 hex characters>`. Releases cut before Masterly republished the image record the upstream `docker.io/envoyproxy/envoy` reference instead. Not a key of `images` or `digests`. Absent from releases cut before the field existed, and optional after it. See "The edge image". |
 | `releases["X.Y.Z"].serve_gate_passed` | boolean | no | `true` when the release's `images.serve` passed its gate (ADR 0124 D7: the authorization-equivalence and `/v1` compatibility tests). Only ever `true`, and only on an entry that names `images.serve`; a release whose serve image has not passed leaves it out. Read an absent value as "not recorded". See "The serve gate". |
 | `image_floors` | object | no | The oldest image of each app an install can run, and the image tags with no published image, keyed by image name (`api`, `frontend`). Added within `schema_version` 1; absent from the file at tags cut before it existed. See "The image floors". |
 | `image_floors.<image>.minimum` | string | with the image | The floor: the oldest image tag, `vX.Y.Z`, an install can run for that app. |
@@ -308,11 +308,19 @@ It pairs the release's edge with its `api` and `frontend`. When an entry carries
 may assume:
 
 - it is the `ca-edge` image the module pins by default at that release, `edge_default_image` in
-  `edge.tf`; the release check refuses a tag whose newest entry records any other value;
+  `edge.tf`; the release check refuses a tag whose newest entry records any other value, and,
+  once `edge.tf` pins Masterly's copy under `release/edge`, a tag whose newest entry records none,
+  because the entry is what the registry check before the tag reads to prove the copy exists;
 - an install that sets `edge.image` runs that image instead: the field is the module's default,
   not what a given install pulls;
-- it is upstream's Envoy image, not a Masterly build, so it is not published under `release/`
-  and the image path rule ("The image path") does not apply to it;
+- it is upstream's Envoy image, not a Masterly build: Masterly republishes it unchanged, at
+  upstream's digest, as `release/edge` on `masterly.azurecr.io`, so the digest also identifies
+  the image on Docker Hub. Releases cut before that record the Docker Hub reference itself.
+  The image path rule ("The image path") does not apply to it, because it is not a key of
+  `images`;
+- an install whose apps pull from a registry runs it from that registry's `release/edge`, at the
+  recorded tag and digest; one with no registry block pulls the same tag and digest from
+  `docker.io/envoyproxy/envoy`;
 - it is one full reference, `registry/repository:tag@sha256:<64 lowercase hex>`, the tag for
   people and the digest for pulling. The release check refuses a tag with no digest, a digest with
   no tag, and a digest that is short or not lowercase hex.

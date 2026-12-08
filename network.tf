@@ -764,9 +764,10 @@ locals {
   # matches with its brackets, which the entries trim: a firewall rule names the bare address.
   outbound_url_pattern = "^[A-Za-z][A-Za-z0-9+.-]*://(?:[^/?#]*@)?([^/?#:@\\[\\]]+|\\[[^\\]/?#@]+\\])(?::([0-9]{1,5}))?(?:[/?#][^@]*)?$"
 
-  # ca-edge's image is on Docker Hub when edge.image is unset (the image the module pins names
-  # docker.io) or names Docker Hub itself, under any of its three names and in any case. A pull
-  # from Docker Hub uses Docker Hub's pull hosts whichever name the reference carries.
+  # ca-edge's image is on Docker Hub when edge.image is unset and the apps have no registry block
+  # (the default then names docker.io; with a registry it is release/edge there, edge.tf), or when
+  # edge.image names Docker Hub itself, under any of its three names and in any case. A pull from
+  # Docker Hub uses Docker Hub's pull hosts whichever name the reference carries.
   outbound_docker_hub_names = ["docker.io", "index.docker.io", "registry-1.docker.io"]
   outbound_edge_docker_hub  = local.edge_enabled && contains(local.outbound_docker_hub_names, split(":", lower(split("/", local.edge_image)[0]))[0])
   outbound_edge_jwt_authn   = local.edge_enabled ? var.edge.jwt_authn != null : false
@@ -890,14 +891,15 @@ locals {
       kind        = "fqdn"
       protocol    = "TCP"
       ports       = ["443"]
-      why         = "Docker Hub: ca-edge pulls its image from it, anonymously: the upstream Envoy image the module pins, or the Docker Hub image edge.image names. Set edge.image to a mirror in your own registry to remove it"
+      why         = "Docker Hub: ca-edge pulls its image from it, anonymously: the upstream Envoy image the module pins when the apps have no registry block, or the Docker Hub image edge.image names. Pull from a registry (registry_location, or an edge.image in your own) to remove it"
       source      = try(var.edge.image, null) == null ? "edge (edge.image unset)" : "edge.image"
     }
   } : {}
 
   # edge.image on a registry other than Docker Hub and the install's is pulled from that
-  # registry's host.
-  outbound_edge_image_host = local.edge_enabled && !local.outbound_edge_docker_hub && !(local.edge_image_on_registry && local.registry_private_endpoint) ? lower(split("/", local.edge_image)[0]) : null
+  # registry's host. The install's registry, where the default image is with a registry block, is
+  # already listed for every subnet (or reached over its private endpoint), so it adds nothing here.
+  outbound_edge_image_host = local.edge_enabled && !local.outbound_edge_docker_hub && !local.edge_image_on_registry ? lower(split("/", local.edge_image)[0]) : null
   outbound_edge_image_entries = local.outbound_edge_image_host == null ? {} : merge(
     {
       "fqdn:${split(":", local.outbound_edge_image_host)[0]}:${try(split(":", local.outbound_edge_image_host)[1], "443")}" = {
