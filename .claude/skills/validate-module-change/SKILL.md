@@ -20,6 +20,7 @@ python3 scripts/check_edge_serve_routes.py      # edge-serve-routes.json: reads 
 python3 scripts/release_notes.py --selftest
 python3 scripts/release_gate.py --selftest
 python3 scripts/check_release_images.py --selftest   # a fake registry; cut-release does the real read
+python3 scripts/check_edge_signature.py --selftest   # a stand-in cosign; cut-release does the real verify
 bash tests/diagnostic_bundle_test.sh --selftest
 bash tests/diagnostic_bundle_test.sh
 shellcheck --severity=style $(git ls-files '*.sh')

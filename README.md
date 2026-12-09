@@ -1683,9 +1683,18 @@ without, `release/<role>:<tag>`. Each reference that does not resolve, or a tag 
 entry does not record, is named in the failure. 0.22.0 and 0.23.0 were tagged naming builds the
 registry did not have; this is the check that would have refused them.
 
-It reads the registry with the repository-scoped ACR token `pull-ci-cut-release` on the
-`pull-product-images` scope map, which can pull `release/api` and `release/frontend` and nothing
-else: it cannot push or delete, and cannot read `license-issuer`, `telemetry-receiver` or
+The same job then checks the release's default `ca-edge` image, the stable entry's `edge_image`,
+when it names `masterly.azurecr.io/release/edge`. Masterly does not build it: the api image's
+release workflow imports and signs it, and customers verify it with that workflow's identity at
+the release's api tag. So `scripts/check_edge_signature.py` runs `cosign verify` and `cosign
+verify-attestation --type cyclonedx` with exactly that identity, and refuses the tag when the
+paired api release did not sign the edge digest: an api release cut before it signed `release/edge`,
+or an Envoy upgrade the paired api release was not cut against.
+
+Both checks read the registry with the repository-scoped ACR token `pull-ci-cut-release` on the
+`pull-product-images` scope map, which can pull the `release/` product repositories, `release/edge`
+among them, and nothing else. Pulling `release/edge` is also what lets cosign read the signature
+and attestation attached to its digest. The token cannot push or delete, and cannot read `license-issuer`, `telemetry-receiver` or
 `web-chat`. The token is held by the `release` Environment only, never as a repository or
 organization secret: its name in the Environment variable `RELEASE_ACR_TOKEN_NAME`, its password
 in the Environment secret `RELEASE_ACR_TOKEN_PASSWORD`. When either is unset the job fails naming
