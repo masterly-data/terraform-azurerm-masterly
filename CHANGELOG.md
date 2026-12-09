@@ -25,6 +25,221 @@ inventing one now would be exactly the retyped-value failure the manifest exists
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-09
+
+### Added
+
+- `modules/egress-hosts`, a submodule with no provider and no resources: given `masterly_region`
+  (and optionally `location`), it returns Masterly's control-plane hosts for that geo
+  (`control_plane_license_issuer_hosts`, `control_plane_telemetry_hosts`, `control_plane_entries`)
+  and the Container Apps platform set every subnet needs (`platform_entries`, `platform_fqdns`,
+  `platform_service_tags`). A network root applied before the install, such as a hub firewall,
+  can call it as `masterly-data/masterly/azurerm//modules/egress-hosts`. The install builds the
+  platform set of its `outbound_allowlist` output from the same submodule, so the two cannot
+  drift, and the table of hosts per region in docs/networking.md is generated from the same file.
+- A plan-time warning, `check.control_plane_hosts_match_region`, when `license_issuer_url` or
+  `telemetry_url` names a host that is not one of the control-plane hosts of `masterly_region`.
+  The host is still listed in `outbound_allowlist` and the plan still succeeds.
+- `private_dns_zones` output: every private DNS zone the module creates, by a key known at plan
+  (`environment-<key>`, `postgres`, `key_vault`, `redis`, `registry`, `servicebus`), with its id
+  and name.
+- `private_dns_zone_links` input: links those zones to more VNets than the install's own, such as
+  a hub VNet whose resolver answers for the spoke, with auto-registration off. `zones` picks which
+  zones to link; null links every zone. Null (the default) creates nothing. The links are in the
+  `private_dns_zone_link_ids` output.
+- `gitops_api_urls` input: the API base URLs of the GitOps providers your Environments will bind
+  to (`https://api.github.com`, `https://dev.azure.com`, `https://<host>/api/v3`). Each host is
+  listed in `outbound_allowlist` on the subnets of `ca-api` and `ca-workers`, with the reason
+  "GitOps provider (Environment configuration, ADR 0026)". It changes no app. Empty by default.
+- `scripts/preflight.sh --oidc-client-id <application id>` reads the sign-in app registration
+  with `az ad app show` (read-only) and checks ID-token issuance, the optional ID-token claims
+  `auth_time` and `email`, `requestedAccessTokenVersion = 2` and, with `--frontend-host`, both Web
+  redirect URIs. Each missing setting fails and prints its fix. A registration the deployer
+  cannot read is a warning, not a failure. `--no-builtin-auth` skips the platform gate's settings.
+- `postgres_version` output: the PostgreSQL major version of the starter server, as a string. Null
+  on BYO-DB installs.
+- docs/data-plane.md, "Upgrading the PostgreSQL major version": the procedure for an in-place major
+  version upgrade of the starter server. Run Azure's read-only upgrade validation checks, confirm
+  10 to 20% free storage, note the point-in-time restore mark, optionally scale a Burstable SKU up,
+  apply in a maintenance window, and check that zone-redundant HA came back.
+- ca-frontend sends browse and export to `ca-serve` once the serve gate is recorded, the same gate
+  ca-edge's serve routes switch on (ADR 0120 §2, ADR 0124 D7). Its BFF then gets
+  `MASTERLY_SERVE_BASE_URL`: `http://ca-serve` by default, or
+  `https://ca-serve.<app environment domain>` with `api_environment = "app"`. This is the host the
+  edge's `ca-serve` cluster uses, built from the short name or the environment's default domain and
+  never from `ca-serve`'s fqdn.
+  With `builtin_auth_api` on, the BFF also gets `MASTERLY_SERVE_AUDIENCE`. That is
+  `builtin_auth.client_id`, the audience `ca-serve` verifies as `MASTERLY_WORKLOAD_API_AUDIENCE`.
+  `MASTERLY_API_BASE_URL` and `MASTERLY_API_AUDIENCE` do not change. `RUNTIME_ENV.json` lists the
+  two new names for `ca-frontend`.
+  `ca-frontend`'s revision is now created or updated after `ca-serve`'s create or update has
+  finished, so an apply that creates `ca-serve` and records its gate at once does not give the BFF
+  an origin that does not exist yet. If `ca-serve`'s change fails, that apply leaves `ca-frontend`
+  as it was. `ca-edge`'s revision is not ordered after `ca-serve`: in such an apply its serve
+  routes can fail until `ca-serve` answers (see docs/networking.md, "The ca-serve routes").
+- Migration: none for most installs. If the gate is not recorded (demo, no serve image, or a serve
+  image without its gate), ca-frontend's env is exactly what the previous version set, and the BFF
+  keeps sending everything to `ca-api`. No release in MANIFEST.json records the gate yet. On an
+  install that records it, the next apply rolls a new `ca-frontend` revision as well as the new
+  `ca-edge` revision. To roll back, pin the previous module version and apply. With an explicit
+  `serve_image`, you can instead unset `serve_gate_passed` beside it.
+
+### Changed
+
+- `oidc_redirect_uri` is optional without `frontend_custom_domain` too. Unset, the module derives
+  `https://ca-frontend.<default domain of the environment ca-frontend runs in>/api/auth/callback`
+  (`ca-frontend.internal.<domain>` with `frontend_ingress_external = false`) in the same apply, so
+  a production install is one apply. Register that URI at your IdP once the apply has finished; it
+  is the host of `frontend_url`. An explicit value still wins: keep setting it when users reach the
+  frontend through another host, such as an Application Gateway. `examples/production` drops its
+  placeholder default and its two-apply instructions.
+- Migration: an install that sets `oidc_redirect_uri` plans no change. Without a custom domain
+  the plan used to refuse an unset value, so no running install relies on the new derivation.
+- `license_token` is checked at plan: it must be a compact JWT, three non-empty base64url segments
+  separated by dots, with no whitespace. A wrong value used to pass plan and crash-loop `ca-api`
+  with `LicenseInvalid: Not enough segments`. The error names the install bundle field
+  (`initial_license_jwt`) and never shows the value. Only the shape is checked; the application
+  still verifies the signature and the claims.
+- Migration: a licence that `ca-api` accepts today passes the check. If the plan now refuses
+  yours, it was never a valid licence: copy `initial_license_jwt` from the install bundle again,
+  and wrap a value read from a file in `trimspace(file(...))`.
+- A new starter server is created on **PostgreSQL 18** (ADR 0161). `postgres_version` now defaults
+  to null instead of `"16"`. Unset, a new server is created on 18 and an **existing server keeps
+  the major version it runs**, read from the server itself, so this release plans no version
+  change on an existing install. To upgrade, set `postgres_version = "18"` and follow the procedure
+  in docs/data-plane.md: the upgrade runs in place, cannot be undone, and stops the server while it
+  runs. An install that sets `postgres_version` explicitly keeps that value.
+- `postgres_version` is validated: null, or `"11"` to `"18"`, the versions the azurerm provider
+  accepts for a flexible server.
+- **A downgrade is refused at plan.** A `postgres_version` lower than the major version the
+  existing server runs fails the plan with a precondition on the server, because the provider
+  would replace the server and destroy every Environment database on it. The way back from an
+  upgrade is a point-in-time restore, to a new server, from a time before the upgrade.
+- The starter server's update timeout is three hours (the provider's default is one), so that an
+  in-place major version upgrade finishes inside one apply. Changing a timeout plans no change to
+  the server.
+- **`cut-release` refuses a tag whose default edge image the paired api release did not sign.**
+  Its `images` job now runs `scripts/check_edge_signature.py` on the release commit's
+  `MANIFEST.json`. When the stable entry's `edge_image` names `masterly.azurecr.io/release/edge`,
+  it runs `cosign verify` and `cosign verify-attestation --type cyclonedx` with the identity
+  customers verify that image with:
+  `masterly-application-backend`'s `.github/workflows/release.yml` at the tag of the entry's
+  `images.api`, from GitHub's OIDC issuer. cosign is pinned to 3.1.6 and checked by sha256. The
+  registry credential is the job's existing pull-only token. No change to the module itself.
+- **The module writes and reads Container Apps at API version `2026-07-01`**, the newest stable
+  one, instead of `2025-01-01`: ca-frontend's, ca-api's and ca-edge's `authConfigs/current`
+  (`builtin_auth`), the custom-domain certificate binding and its unbinding on ca-frontend, the
+  start of `caj-migrate` (`migrations = "job"`) and the read of an environment's workload profiles
+  (`egress_firewall`). Every property the module sets or reads is unchanged between the two
+  versions, so the configuration Azure holds stays the same. The first plan on this version shows
+  an in-place update, and no replacement, of each of those resources the install has (the
+  workload-profile read is a data source, and plans no change). Applying it writes each one once
+  at the new version, which shows on the install as:
+  - ca-frontend's, ca-api's and ca-edge's built-in authentication configuration is written again
+    with the same content, so `alert-<prefix>-frontend-auth-config-write` (and the api's and
+    edge's, where those gates are on) notifies once. That write is expected.
+  - With `migrations = "job"`, one execution of `caj-migrate` starts on the image the job already
+    runs, the same start the module makes when the api image changes.
+  - With the managed form of `frontend_custom_domain`, the hostname's binding is set again to the
+    same certificate.
+- **The module requires `Azure/azapi` `~> 2.14`** (was `~> 2.9`). azapi checks a resource's API
+  version against the Azure schema embedded in the provider, and 2.14.0 is the first release
+  that knows `2026-07-01`. **Migration:** an install whose lock file holds an older azapi fails
+  `terraform init` on this version until it runs `terraform init -upgrade` once. An air-gapped
+  install mirrors azapi 2.14 or later before it upgrades.
+- Internal CI: the module's formatting, validation and mock-provider tests now also run on Terraform 1.17.3, the newest stable release, besides 1.10.5 (the `required_version` floor) and 1.12.2. The infrastructure scan moves to Trivy 0.77.0, which reports nothing new against the module, and every workflow sets up the same Python, 3.12. No input, output or resource changes, so an install plans no change.
+- The nested `aca-env-consumption` module now requires `Azure/azapi` `~> 2.9`, the constraint the root module already sets, rather than `~> 2.0`. A configuration using the module already resolves 2.9 or later, so nothing it installs changes.
+- **`ca-edge` pulls its Envoy image from the install's registry, not Docker Hub (ADR 0067).**
+  Masterly republishes upstream's `envoyproxy/envoy` unchanged, at upstream's digest, as
+  `release/edge` beside `release/api` and `release/frontend`. With `edge` set and `edge.image`
+  unset, `ca-edge` now runs `<registry>/release/edge` at the pinned tag and digest from the
+  registry the other apps pull from (`masterly.azurecr.io`, or `registry_location`), with the
+  same credential: AcrPull for its own identity (granted with `acr_id`), `registry_identity_id`,
+  or the registry token. An install behind an egress firewall no longer needs Docker Hub, and
+  `ca-edge` no longer depends on Docker Hub's anonymous pull limits. `outbound_allowlist` lists
+  Docker Hub only when the apps have no registry block, which still pulls
+  `docker.io/envoyproxy/envoy` at the same tag and digest, or when `edge.image` names Docker Hub.
+  `edge.image` keeps working as before. See docs/networking.md, "Where the edge's image comes
+  from".
+- **In the token mode, `ca-edge` carries the registry token's password.** It is the app secret
+  `registry-password`, read only by its registry block: no env var or volume names it, and the
+  Envoy configuration holds no secret. With `enable_key_vault` it is a Key Vault reference, and
+  `id-<prefix>-edge` gets Key Vault Secrets User on that one secret
+  (`kv_secrets_user_edge`), never on the vault. The plan no longer refuses an `edge.image` on a
+  registry the install pulls from with a token.
+
+  **Upgrading.** With `edge` set and `edge.image` unset, applying this version rolls a new
+  `ca-edge` revision: the image reference changes, the image content does not. Before you
+  apply:
+
+  - with `registry_location` naming your own registry, mirror `release/edge` at the digest
+    `MANIFEST.json` records as this release's `edge_image`, as you mirror `release/api` and
+    `release/frontend`, or set `edge.image` to keep the current image;
+  - with Masterly's registry in an identity mode and no `acr_id`, grant AcrPull to
+    `edge_identity_principal_id`, as for the other apps' identities.
+
+### Fixed
+
+- With `migrations = "job"`, `caj-migrate` now gets the licence (`MASTERLY_LICENSE_TOKEN`, from the
+  same `license-token` secret as `ca-api`, read as the migrate identity with the vault) and its
+  verification key (`MASTERLY_LICENSE_PUBLIC_JWK`). The job's check that the licence was minted for
+  `org_id` (api v0.135.0 and later) used to be skipped for want of a licence, so a mistyped
+  `org_id` was written to the control-plane store before `ca-api` refused to start. Now the job
+  refuses it before it writes anything.
+- Migration: the first plan after the upgrade updates `caj-migrate` in place (one secret and two
+  environment variables) and, with `enable_key_vault`, adds one role assignment,
+  `azurerm_role_assignment.kv_secrets_user_migrate["license-token"]`, Key Vault Secrets User for
+  the migrate identity on that one secret. Nothing is replaced, and the job does not run again for
+  this change.
+
+### Security
+
+- With `builtin_auth` set, `ca-frontend`'s sign-in gate always serves its liveness path,
+  `/api/healthz`, without sign-in, exactly that path and no other. An Application Gateway health
+  probe on `/api/healthz`, as docs/networking.md "Behind an Application Gateway" sets it up, now
+  gets `200` instead of a redirect or `401`, so the gateway no longer marks the backend unhealthy
+  and serves `502`. `/api/healthz` comes first in `globalValidation.excludedPaths`, followed by
+  `frontend_excluded_paths`, without duplicates. `/api/readyz` and every other path stay gated
+  unless listed. The `ca-api` and `ca-edge` gates do not change, and there is no input to turn the
+  exemption off.
+- Migration: no customer step is needed. On an install with `builtin_auth`, the first plan after
+  the upgrade shows an in-place update of `ca-frontend`'s auth configuration
+  (`azapi_resource.builtin_auth["frontend"]`, `authConfigs/current`) that adds `/api/healthz` to
+  `excludedPaths`; nothing is replaced. `/api/healthz` is then reachable by anyone
+  `ingress_allowed_cidrs` admits. To roll back, pin the previous module version and apply.
+
+### Documentation
+
+- docs/operations.md: the `MASTERLY_ACTIVITY_KEY_CERTIFICATES is unset` warning at `ca-api` start
+  needs no action. Unset is a supported state: no Masterly native activity ships in the released
+  api images and install bundles do not carry the certificates, so only an `activity.run` job, if
+  one were started, would be refused.
+- docs/identity.md and docs/networking.md describe the one-apply redirect URI, `gitops_api_urls`,
+  `private_dns_zone_links` in the hub-and-spoke example, and the `egress-hosts` submodule.
+- docs/identity.md has one numbered checklist for the sign-in app registration in Microsoft
+  Entra ID ("The Entra registration checklist"), linked from the README and
+  `examples/production`: both Web redirect URIs, ID tokens, the optional ID-token claims
+  `auth_time` and `email` with the Microsoft Graph `email` permission,
+  `requestedAccessTokenVersion = 2`, the first Owner's Email attribute matching
+  `initial_owner_email`, and, recommended, assignment required on the enterprise application.
+  Each item names what an install shows when it is missing.
+- docs/networking.md lists Masterly's control-plane hosts per `masterly_region`, for a firewall
+  built before the install exists, and has a worked hub-and-spoke example: linking the front
+  environment's private DNS zone to the hub VNet, the routes, and a point-to-site VPN client's
+  DNS server and suffix.
+- New docs/operations.md: how long a first production apply takes, what makes it wait until it
+  times out, and how to recover a resource left in Azure but not in state (import it, or delete
+  it and apply again); and when a changed secret, such as a renewed licence, reaches the running
+  apps, with the `az containerapp revision restart` loop that makes it land at once.
+- Corrected: the 0.24.0 notes, docs/identity.md, the README and `examples/production` said no
+  published api release reads the caller's credential from `X-Masterly-Credential`, which
+  `edge.workload_token` needs. api `v0.138.0` reads it (MAS-4376), but refuses to start with
+  `builtin_auth_api` on until `v0.141.0`, which accepts the empty recovery client id the module
+  sets (MAS-5562). So `edge.workload_token` with `builtin_auth_api` needs api `v0.141.0` or
+  later; module 0.27.0 is the first module release whose default api image qualifies, and 0.25.0
+  and 0.26.0's default, `v0.138.0`, does not start with `builtin_auth_api` on. Nothing in the
+  module changes.
+
 ## [0.27.0] - 2026-12-02
 
 ### Added
