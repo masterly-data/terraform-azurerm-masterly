@@ -123,7 +123,7 @@ run "migrate_job_is_started_at_apply" {
 
   assert {
     condition = (
-      azapi_resource_action.migrate_start[0].type == "Microsoft.App/jobs@2025-01-01" &&
+      azapi_resource_action.migrate_start[0].type == "Microsoft.App/jobs@2026-07-01" &&
       azapi_resource_action.migrate_start[0].action == "start" &&
       azapi_resource_action.migrate_start[0].method == "POST" &&
       terraform_data.migrate_image[0].input == "masterly.azurecr.io/release/api:v0.138.0"

@@ -546,7 +546,7 @@ run "builtin_auth_api_on_admits_only_the_frontend_identity" {
       azapi_resource.builtin_auth["api"].parent_id == module.api.id &&
       azapi_resource.builtin_auth["api"].parent_id == "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-aca/providers/Microsoft.App/containerApps/ca-api" &&
       azapi_resource.builtin_auth["api"].name == "current" &&
-      azapi_resource.builtin_auth["api"].type == "Microsoft.App/containerApps/authConfigs@2025-01-01"
+      azapi_resource.builtin_auth["api"].type == "Microsoft.App/containerApps/authConfigs@2026-07-01"
     )
     error_message = "ca-api's auth configuration must be authConfigs/current at 2025-01-01, on ca-api."
   }

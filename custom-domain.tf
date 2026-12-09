@@ -146,7 +146,7 @@ resource "azurerm_container_app_environment_managed_certificate" "frontend" {
 resource "azapi_resource_action" "frontend_managed_certificate_binding" {
   count = local.frontend_custom_domain_managed ? 1 : 0
 
-  type        = "Microsoft.App/containerApps@2025-01-01"
+  type        = "Microsoft.App/containerApps@2026-07-01"
   resource_id = module.frontend.id
   method      = "PATCH"
 
@@ -175,7 +175,7 @@ resource "azapi_resource_action" "frontend_managed_certificate_binding" {
 resource "azapi_resource_action" "frontend_managed_certificate_unbinding" {
   count = local.frontend_custom_domain_managed ? 1 : 0
 
-  type        = "Microsoft.App/containerApps@2025-01-01"
+  type        = "Microsoft.App/containerApps@2026-07-01"
   resource_id = module.frontend.id
   method      = "PATCH"
   when        = "destroy"
