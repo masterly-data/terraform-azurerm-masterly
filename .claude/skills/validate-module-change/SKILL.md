@@ -32,7 +32,7 @@ bash scripts/iac_scan.sh --selftest              # needs trivy; the scanner must
   expansion that word-splits a path) through. Fix the finding, or scope a
   `# shellcheck disable=SCxxxx` to the command or function with the reason on the line above. Never
   lower the severity (MAS-428).
-- CI pins Terraform 1.10.5, the `required_version = ">= 1.10"` floor; a newer local CLI is fine.
+- CI runs Terraform 1.10.5 (the `required_version = ">= 1.10"` floor), 1.12.2 and 1.17.3; a newer local CLI is fine.
 - `--selftest` runs first on purpose: a checker nobody has watched reject anything is a hypothesis.
 - A Trivy finding is answered by fixing it, or by an entry in `.trivyignore.yaml` that names the rule
   ID, the file and the README departure (skill `document-baseline-departure`). Never an inline

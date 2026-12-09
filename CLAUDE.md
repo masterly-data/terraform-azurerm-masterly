@@ -45,7 +45,7 @@ bash scripts/iac_scan.sh --check-selftest && bash scripts/iac_scan.sh --check   
 bash scripts/iac_scan.sh --selftest              # needs trivy; must flag the known-bad fixture
 ```
 
-CI pins Terraform 1.10.5 (the `required_version = ">= 1.10"` floor). Generated files, never edited:
+CI runs Terraform 1.10.5 (the `required_version = ">= 1.10"` floor), 1.12.2 and 1.17.3. Generated files, never edited:
 
 ```bash
 python3 scripts/check_release_manifest.py --write   # README release table, from MANIFEST.json

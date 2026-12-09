@@ -57,7 +57,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.13"
+          python-version: "3.12"
       # Pinned to a release, by hand: Dependabot's github-actions ecosystem does not read a pip
       # spec inside a run step. A new zizmor release can add audits, so a bump changes what the
       # gate refuses and is reviewed like one -- run it over every repo before raising it here.
