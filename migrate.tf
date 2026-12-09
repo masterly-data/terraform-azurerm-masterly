@@ -358,7 +358,7 @@ resource "terraform_data" "migrate_image" {
 resource "azapi_resource_action" "migrate_start" {
   count = local.migrate_job ? 1 : 0
 
-  type        = "Microsoft.App/jobs@2025-01-01"
+  type        = "Microsoft.App/jobs@2026-07-01"
   resource_id = azurerm_container_app_job.migrate[0].id
   action      = "start"
   method      = "POST"

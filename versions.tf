@@ -38,9 +38,15 @@ terraform {
     # that uses the module,
     # including one that leaves builtin_auth unset, so an air-gapped install mirrors it with
     # azurerm and random. 2.x is the line whose `body` is an HCL object rather than a JSON string.
+    #
+    # Why 2.14. The module writes Microsoft.App at API version 2026-07-01, and azapi_resource
+    # checks a resource's `type` against the API versions in the provider's embedded Azure schema
+    # before it plans: an older azapi refuses 2026-07-01 at plan. 2.14.0 is the first release
+    # whose schema carries it. An install whose own lock file holds an older azapi runs
+    # `terraform init -upgrade` once.
     azapi = {
       source  = "Azure/azapi"
-      version = "~> 2.9"
+      version = "~> 2.14"
     }
     # The BFF's DPoP key (auth.tf, enable_bff_dpop_key): tls generates the EC P-256 key and time
     # rotates it every 90 days. Required by every configuration that uses the module, including

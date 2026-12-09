@@ -77,7 +77,7 @@ run "builtin_auth_gates_the_frontend_only" {
   assert {
     condition = (
       azapi_resource.builtin_auth["frontend"].name == "current" &&
-      azapi_resource.builtin_auth["frontend"].type == "Microsoft.App/containerApps/authConfigs@2025-01-01"
+      azapi_resource.builtin_auth["frontend"].type == "Microsoft.App/containerApps/authConfigs@2026-07-01"
     )
     error_message = "The frontend's auth configuration must be authConfigs/current at 2025-01-01, as in earlier versions, or the upgrade replaces it."
   }
@@ -1307,7 +1307,7 @@ run "builtin_auth_edge_on_returns_401_outside_the_machine_paths" {
     condition = (
       jsonencode(keys(local.builtin_auth_apps)) == jsonencode(["edge", "frontend"]) &&
       azapi_resource.builtin_auth["edge"].name == "current" &&
-      azapi_resource.builtin_auth["edge"].type == "Microsoft.App/containerApps/authConfigs@2025-01-01"
+      azapi_resource.builtin_auth["edge"].type == "Microsoft.App/containerApps/authConfigs@2026-07-01"
     )
     error_message = "builtin_auth_edge must add ca-edge's authConfigs/current, under the key \"edge\", beside ca-frontend's."
   }

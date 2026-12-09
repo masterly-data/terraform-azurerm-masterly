@@ -83,7 +83,7 @@ resource "azurerm_container_app_environment" "this" {
 data "azapi_resource" "environment" {
   count = var.read_workload_profiles ? 1 : 0
 
-  type                   = "Microsoft.App/managedEnvironments@2025-01-01"
+  type                   = "Microsoft.App/managedEnvironments@2026-07-01"
   resource_id            = azurerm_container_app_environment.this.id
   response_export_values = ["properties.workloadProfiles"]
 }

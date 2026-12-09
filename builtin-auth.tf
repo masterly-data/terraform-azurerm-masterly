@@ -320,7 +320,7 @@ check "builtin_auth_tenant_is_the_deployment_tenant" {
 resource "azapi_resource" "builtin_auth" {
   for_each = local.builtin_auth_apps
 
-  type      = "Microsoft.App/containerApps/authConfigs@2025-01-01"
+  type      = "Microsoft.App/containerApps/authConfigs@2026-07-01"
   name      = "current"
   parent_id = each.value.app_id
 
