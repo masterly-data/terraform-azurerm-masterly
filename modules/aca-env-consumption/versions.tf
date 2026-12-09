@@ -6,10 +6,11 @@ terraform {
       source  = "hashicorp/azurerm"
       version = "~> 5.0"
     }
-    # The workload-profile read (main.tf). The root module requires the same provider.
+    # The workload-profile read (main.tf). The same constraint as the root module's versions.tf,
+    # which gives the reasoning; move the two together.
     azapi = {
       source  = "Azure/azapi"
-      version = "~> 2.0"
+      version = "~> 2.9"
     }
   }
 }
