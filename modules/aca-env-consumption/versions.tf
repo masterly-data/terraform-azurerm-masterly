@@ -10,7 +10,7 @@ terraform {
     # which gives the reasoning; move the two together.
     azapi = {
       source  = "Azure/azapi"
-      version = "~> 2.9"
+      version = "~> 2.14"
     }
   }
 }
