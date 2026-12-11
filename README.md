@@ -1404,12 +1404,21 @@ listed key verifies sessions exactly as well as the one that signs them.
 
 ## The BFF shared secret
 
-A break-glass sign-in made in the GUI does not reach the `api` from the browser. The browser
-posts to the frontend's BFF, and the BFF calls the `api` server-side, so on its own the `api`
-sees a frontend replica's address. The `api` keys its break-glass throttle and audit record on
-the caller's address, so every GUI attempt would then share one throttle window: a few wrong
-guesses from anyone would throttle the genuine break-glass sign-in through the GUI as well, and
-the audit record would name the replica rather than the person.
+Some calls do not reach the `api` from the browser. The browser asks the frontend's BFF, and the
+BFF calls the `api` server-side, so on its own the `api` sees a frontend replica's address. Two
+limits in the `api` are keyed on the caller's address, and both would then lump every browser
+behind a replica together:
+
+- **The sign-in page's public reads.** Every sign-in page load asks the `api` for the
+  Organization the sign-in link names and for its sign-in logo, and the `api` limits these reads
+  per client. Keyed on the replica, all browsers would share one window, and past it the reads
+  are refused and the sign-in page shows without the Organization's logo. This applies on every
+  install, whether or not break-glass is armed, which is why the module sets the secret on every
+  install.
+- **A break-glass sign-in made in the GUI**, once `breakglass_secret_hash` is set. Its throttle
+  and audit record are keyed on the address, so every GUI attempt would share one throttle
+  window: a few wrong guesses from anyone would throttle the genuine break-glass sign-in through
+  the GUI as well, and the audit record would name the replica rather than the person.
 
 The module generates a secret for this (`random_password.bff_shared_secret`) and sets it as
 `MASTERLY_BFF_SHARED_SECRET` on `ca-api` and `ca-frontend`, and on no other app, as a Container
@@ -1418,9 +1427,11 @@ and presents the secret; the `api` believes that address only on a request carry
 value, so a caller who does not hold it cannot choose its own address, whether it reaches the
 `api` through the BFF or through `edge_url`.
 
-It needs `api` image `v0.133.4` or later and `frontend` image `v0.139.0` or later. With an older
-image on either app the variable reaches the container and nothing reads it, and GUI attempts
-are throttled per frontend replica as before.
+The break-glass use needs `api` image `v0.133.4` or later and `frontend` image `v0.139.0` or
+later. With an older image on either app the variable reaches the container and nothing reads
+it, and GUI attempts are throttled per frontend replica as before. The sign-in reads arrive with
+`api` image `v0.139.0` and `frontend` image `v0.152.0`, and carry the browser's address from
+those images on.
 
 To rotate it, replace it:
 
@@ -1431,10 +1442,11 @@ terraform apply -replace=random_password.bff_shared_secret
 One apply gives both apps the new value, but they do not start using it at the same moment:
 without the vault each app rolls to a new revision of its own, and with `enable_key_vault` each
 picks the value up from its versionless reference within about 30 minutes. While the two hold
-different values the `api` ignores the BFF's statement and attributes GUI attempts to the
+different values the `api` ignores the BFF's statement and attributes these calls to the
 frontend replica, as it did before this secret existed; nothing fails because of the mismatch
-itself. There is no second step: unlike the session secret, nothing is signed with it, so
-nothing issued under the old value has to keep working.
+itself, though a busy sign-in page can reach the shared limit in that time. There is no second
+step: unlike the session secret, nothing is signed with it, so nothing issued under the old value
+has to keep working.
 
 ## State security — your tfstate holds secrets in plaintext
 

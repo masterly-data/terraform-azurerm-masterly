@@ -565,10 +565,10 @@ signed-in user, and the api binds each session to the key that proved its sign-i
 - **Two more providers.** The key and its timers use `hashicorp/tls` and `hashicorp/time`. The module
   requires both whether or not the input is on, so a calling configuration's `terraform init`
   installs them, and an air-gapped install mirrors them.
-- **The api's replay cache.** The api keeps a cache of DPoP proofs it has seen. Its target is Azure
-  Managed Redis (`enable_redis` with `redis_offering = "managed"`); without Redis the cache is in
-  memory and allowed on one api replica only, which is why `api_max_replicas > 1` requires
-  `enable_redis`.
+- **The api's replay cache.** The api keeps a cache of DPoP proofs it has seen. With
+  `enable_redis` it is held in the install's Redis, on either `redis_offering`, so every api
+  replica sees the same proofs; without Redis the cache is in memory and allowed on one api
+  replica only, which is why `api_max_replicas > 1` requires `enable_redis`.
 
 ## Workload identities: one per role (ADR 0120 §6)
 

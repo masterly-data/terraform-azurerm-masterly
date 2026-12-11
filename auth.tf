@@ -6,21 +6,28 @@ resource "random_password" "session_secret" {
 }
 
 # The BFF shared secret (MASTERLY_BFF_SHARED_SECRET), held by ca-api and ca-frontend and by no
-# other app. A break-glass sign-in made in the GUI reaches the api from the frontend's BFF, not
-# from the browser, so on its own the api sees a frontend replica's address: every GUI attempt
-# then shares one throttle window, and the audit record names the replica. With this secret on
-# both apps, the BFF states the browser's address and presents the secret to show it is this
-# install's BFF; the api believes the address only on a request that carries the matching
-# value, so a caller that does not hold it cannot choose its own address, on the internal hop
-# or through ca-edge. Without the same value on both apps, the
-# mechanism is off.
+# other app. Some calls reach the api from the frontend's BFF, not from the browser, so on its
+# own the api sees a frontend replica's address. Two limits in the api are keyed on that
+# address, and both would then lump every browser behind a replica together:
+#
+# - the sign-in page's public reads (the Organization a sign-in link names, and its sign-in
+#   logo), limited per client. Every sign-in page load makes them, whether or not break-glass is
+#   armed, which is why every install gets this secret. Keyed on the replica, all browsers share
+#   one window, and past it the sign-in page shows without the Organization's logo;
+# - a break-glass sign-in made in the GUI, once breakglass_secret_hash is set: every attempt
+#   would share one throttle window, and the audit record would name the replica.
+#
+# With this secret on both apps, the BFF states the browser's address and presents the secret to
+# show it is this install's BFF; the api believes the address only on a request that carries the
+# matching value, so a caller that does not hold it cannot choose its own address, on the
+# internal hop or through ca-edge. Without the same value on both apps, the mechanism is off.
 #
 # The same shape as the session secret: 48 alphanumeric characters, above the 32 bytes the api
 # requires at startup. To rotate it, replace it (`terraform apply
 # -replace=random_password.bff_shared_secret`): one apply gives both apps the new value. Until
-# both run with the same value the api ignores the BFF's statement and attributes GUI attempts
-# to the frontend replica, as it did before this secret existed; nothing fails because of the
-# mismatch itself.
+# both run with the same value the api ignores the BFF's statement and attributes these calls to
+# the frontend replica, as it did before this secret existed; nothing fails because of the
+# mismatch itself, though a busy sign-in page can reach the shared limit in that time.
 resource "random_password" "bff_shared_secret" {
   length  = 48
   special = false

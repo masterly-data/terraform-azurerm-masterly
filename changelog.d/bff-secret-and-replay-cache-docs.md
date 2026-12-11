@@ -1,0 +1,14 @@
+### Documentation
+
+- The BFF shared secret's documentation (README, "The BFF shared secret", and the comment on
+  `random_password.bff_shared_secret`) now covers its default use, not only break-glass. The
+  sign-in page's public reads (the Organization a sign-in link names, and its logo) are limited
+  per client, and the `api` takes the client's address from the BFF's statement, which this
+  secret vouches for. Every sign-in page load makes those reads, so the secret belongs on every
+  install, break-glass or not. The sign-in reads arrive with `api` image `v0.139.0` and
+  `frontend` image `v0.152.0`. Nothing about how the module sets the secret changes.
+- The descriptions of `api_max_replicas`, `enable_redis` and `enable_bff_dpop_key`, and
+  docs/identity.md, no longer name Azure Managed Redis as the only home of the `api`'s DPoP replay
+  cache. With `enable_redis` the cache is held in the install's Redis on either `redis_offering`,
+  so every `api` replica sees the same proofs, and `api_max_replicas > 1` with
+  `redis_offering = "cache"` is as safe as with `"managed"`. No validation changes.
