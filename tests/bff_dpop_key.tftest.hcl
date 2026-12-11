@@ -187,8 +187,9 @@ run "bff_dpop_key_with_two_api_replicas_and_no_redis_is_refused" {
   expect_failures = [var.api_max_replicas]
 }
 
-# The three descriptions name Azure Managed Redis as the replay cache's target, and the in-memory
-# cache's one-replica limit.
+# The three descriptions say the replay cache is held in the install's Redis on either
+# redis_offering (the api picks Redis from MASTERLY_SESSION_REGISTRY, which both offerings set),
+# and name the in-memory cache's one-replica limit.
 run "the_replay_cache_target_is_named_in_the_descriptions" {
   command = plan
 
@@ -203,9 +204,9 @@ run "the_replay_cache_target_is_named_in_the_descriptions" {
         regex("(?s)variable \"api_max_replicas\" \\{.*?\\n\\}", file("${path.module}/variables-core.tf")),
         regex("(?s)variable \"enable_redis\" \\{.*?\\n\\}", file("${path.module}/redis.tf")),
       ] :
-      strcontains(d, "DPoP replay cache") && strcontains(d, "Azure Managed Redis (redis_offering = \\\"managed\\\"") && strcontains(d, "one api replica only")
+      strcontains(d, "DPoP replay cache") && strcontains(d, "on either redis_offering") && !strcontains(d, "Azure Managed Redis (redis_offering = \\\"managed\\\"") && strcontains(d, "one api replica only")
     ])
-    error_message = "The descriptions of enable_bff_dpop_key, api_max_replicas and enable_redis must name Azure Managed Redis (redis_offering = \"managed\") as the DPoP replay cache's target, and say the in-memory cache is allowed on one api replica only."
+    error_message = "The descriptions of enable_bff_dpop_key, api_max_replicas and enable_redis must say the DPoP replay cache is held in Redis on either redis_offering, not on Azure Managed Redis alone, and that the in-memory cache is allowed on one api replica only."
   }
 }
 
