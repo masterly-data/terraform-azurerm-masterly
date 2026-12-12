@@ -570,6 +570,66 @@ signed-in user, and the api binds each session to the key that proved its sign-i
   memory and allowed on one api replica only, which is why `api_max_replicas > 1` requires
   `enable_redis`.
 
+### Trusted issuer (`trusted_issuer`)
+
+The api trusts access tokens from outside the install from one issuer only, your install's own
+Entra tenant (ADR 0117). `trusted_issuer` tells it which scope and app role those tokens must carry
+for each of its two resources, the REST API and the MCP server. It needs `identity_binding =
+"oidc"` and api v0.139.0 or later; the plan refuses either missing.
+
+- **Why set it.** From api v0.139.0, with `identity_binding = "oidc"`, a service account is
+  created bound to your own Entra client: its `issuer` (your tenant's,
+  `https://login.microsoftonline.com/<tenant GUID>/v2.0`) and its `client_id`. The api refuses to
+  create one unless that issuer is trusted, so with `trusted_issuer` unset (the default) **no
+  service account can be created** on such an install.
+- **What the module writes.** `MASTERLY_TRUSTED_ISSUERS` on `ca-api` and `ca-workers`, with one
+  entry. Its issuer and signing keys are `oidc_allowed_issuers` and `oidc_jwks_uri`, which must be
+  exactly one tenant and that tenant's own keys, as `oidc_tenant_id` sets them; the plan refuses
+  anything else (a multitenant authority, a second issuer, other keys). The REST API's audience is
+  `oidc_audience`, by default `oidc_client_id`, the one `ca-api` already checks. With
+  `trusted_issuer` unset nothing is written, as before the input existed.
+- **What each value is.** Each scope and app role is the value Entra puts in the token, with no
+  spaces: a scope's name (`Masterly.Access`, not `api://.../Masterly.Access`) and an app role's
+  value (not its display name).
+  - `api.scope`: the delegated scope the REST API's app registration exposes under **Expose an
+    API**. A person's token from your tenant is checked for it in `scp`. Up to api v0.144.0, no
+    published route accepts a person's token from outside the install, so for now the value
+    completes the entry; it takes effect when a release says so.
+  - `api.app_role`: an app role defined on the same registration under **App roles**, with
+    allowed member type **Applications**. A service account's token is checked for it in `roles`.
+  - `mcp.audience`, `mcp.scope`, `mcp.app_role`: the same three for the MCP server's own app
+    registration. `mcp.audience` is that registration's application (client) ID, a GUID: Entra
+    v2.0 access tokens carry it in `aud`, never the `api://` URI. The api reads no entry without an
+    MCP part, so the module asks for it even if you do not use MCP.
+- **With `edge.jwt_authn`.** `ca-edge` answers `403` to a token whose `aud` it does not list,
+  before `ca-api` sees it. A check warns when `edge.jwt_authn.audiences` lacks the REST API's
+  audience or `mcp.audience`.
+
+**A service account's client.** For each integration, register an Entra application of its own
+(not the install's sign-in client, which the api refuses as a service account's client). Under
+**API permissions** add the REST API registration's `api.app_role` as an application permission
+and grant admin consent. The client then requests tokens with the client credentials flow for
+`<the REST API's application ID URI>/.default`. In Masterly, create the service account with that
+issuer and the client's application (client) ID.
+
+**Before you set it on an install that already has service accounts.** Accounts created on an api
+older than v0.139.0 name no issuer. While `trusted_issuer` is unset the api accepts their tokens by
+client id alone. Once it is set, a token from your tenant is matched only to an account bound to
+that issuer and client, so **every call those accounts make is refused with `401`
+`SERVICE_ACCOUNT_INVALID` from the apply on**. Their client ids cannot be bound again: a client id
+belongs to one service account, revoked or not. To keep the interruption short:
+
+1. Before the apply, register a new client for each integration and grant it `api.app_role` with
+   admin consent, as above.
+2. Apply with `trusted_issuer` set, at a time those integrations can pause.
+3. Straight after the apply, create a service account for each new client with your tenant's
+   issuer, linked to the same principal as the account it replaces, and move the integration to
+   the new client.
+4. Revoke the old accounts.
+
+Setting `trusted_issuer` back to `null` writes nothing again, and the api checks every token as it
+did before.
+
 ## Workload identities: one per role (ADR 0120 §6)
 
 Each part of the install runs as a user-assigned managed identity of its own, holding only the

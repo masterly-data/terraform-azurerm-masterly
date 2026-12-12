@@ -9,7 +9,7 @@ group heading, and on the Terraform Registry. **Required** means the input has n
 Production (`mode = "production"`) refuses a plan until more inputs are set: the plan names
 each one that is missing.
 
-159 inputs in 30 groups.
+160 inputs in 30 groups.
 
 ## Groups
 
@@ -26,7 +26,7 @@ each one that is missing.
 - [Environment subnets (ADR 0120)](#environment-subnets-adr-0120) (6)
 - [Add-on environments (ADR 0120 §4)](#add-on-environments-adr-0120-4) (8)
 - [Async bus (ADR 0029)](#async-bus-adr-0029) (3)
-- [OIDC sign-in and break-glass](#oidc-sign-in-and-break-glass) (7)
+- [OIDC sign-in and break-glass](#oidc-sign-in-and-break-glass) (8)
 - [The BFF's DPoP key](#the-bffs-dpop-key) (1)
 - [Built-in sign-in](#built-in-sign-in) (5)
 - [Custom domain](#custom-domain) (2)
@@ -233,6 +233,7 @@ In `variables-auth.tf`.
 | `oidc_jwks_uri` | `string` | `null` | The IdP's signing-key endpoint. |
 | `oidc_authority` | `string` | `null` | The IdP's discovery base for the BFF. |
 | `oidc_redirect_uri` | `string` | `null` | The BFF callback the IdP redirects to: https://<frontend host>/api/auth/callback. |
+| `trusted_issuer` | `object(...)` | `null` | The issuer whose access tokens the api trusts from outside the install (ADR 0117): your Entra tenant, for service accounts bound to your own Entra clients and for the MCP server. |
 | `breakglass_owner_email` | `string` | `null` | Break-glass local Owner (ADR 0024): IdP-independent emergency sign-in for an email that already holds the Owner role — recovery, not bootstrap (the endpoint answers 403 until that member exists). |
 
 ## The BFF's DPoP key

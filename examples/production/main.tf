@@ -102,6 +102,12 @@ module "masterly" {
   # (an Application Gateway, a reverse proxy); with a custom domain it stays null.
   oidc_redirect_uri = var.frontend_custom_domain == null ? var.oidc_redirect_uri : null
 
+  # Service accounts are bound to your own Entra clients, so they need your tenant trusted:
+  # without trusted_issuer no service account can be created. It needs the oidc binding above and
+  # api v0.139.0 or later. Read docs/identity.md ("Trusted issuer") before you set it on an
+  # install that already has service accounts: those made before v0.139.0 stop working at the apply.
+  trusted_issuer = var.trusted_issuer
+
   # --- Platform sign-in gate ------------------------------------------------------
   # production requires builtin_auth, Container Apps built-in authentication with Entra ID on
   # ca-frontend, in front of the application's own sign-in.
