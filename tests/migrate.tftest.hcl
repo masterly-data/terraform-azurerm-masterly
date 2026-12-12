@@ -503,6 +503,16 @@ run "migrate_job_pulls_with_the_token_and_trusts_the_ca_bundle" {
     error_message = "With ca_bundle_pem the migrate job must mount the CA bundle at the path SSL_CERT_FILE names, as the apps do."
   }
 
+  # An init container with no cpu reaches Azure as cpu 0, and the Container Apps API refuses
+  # the job (ContainerAppInvalidCpuResource): an install with ca_bundle_pem could not apply.
+  assert {
+    condition = (
+      azurerm_container_app_job.migrate[0].template[0].init_container[0].cpu == 0.25 &&
+      azurerm_container_app_job.migrate[0].template[0].init_container[0].memory == "0.5Gi"
+    )
+    error_message = "The migrate job's CA bundle init container must set cpu 0.25 and memory 0.5Gi: with none, the provider sends cpu 0 and Azure refuses the job."
+  }
+
   expect_failures = [check.builtin_auth_opted_out_in_production]
 }
 
