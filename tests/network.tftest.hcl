@@ -977,12 +977,55 @@ run "workers_subnet_admits_only_the_platform" {
   }
 }
 
-# A public front is reached from the internet; ingress_allowed_cidrs is its narrower filter.
+# Until ca-frontend and ca-edge move there the front environment holds no app, and
+# ingress_allowed_cidrs, a restriction on each app, narrows nothing on it: its group admits no
+# caller, from the internet or from the VNet, and keeps the platform rules.
+run "front_subnet_admits_no_caller_before_the_apps_move" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+  }
+
+  assert {
+    condition = toset([
+      for r in azurerm_network_security_group.environment["front"].security_rule : join(" ", [
+        r.name, tostring(r.priority), r.direction, r.access, r.protocol, r.source_address_prefix, r.destination_address_prefix,
+        r.destination_port_range != null ? r.destination_port_range : join(",", sort(r.destination_port_ranges)),
+      ])
+      ]) == toset([
+      "allow-container-apps-load-balancer 110 Inbound Allow Tcp AzureLoadBalancer 10.20.5.0/24 30000-32767",
+      "allow-environment-internal 120 Inbound Allow * 10.20.5.0/24 10.20.5.0/24 *",
+      "deny-all-inbound 4000 Inbound Deny * * * *",
+    ])
+    error_message = "With no app placed on the front environment, its subnet's NSG must hold exactly the platform rules and deny-all-inbound."
+  }
+}
+
+run "front_subnet_admits_no_caller_before_the_apps_move_internal" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs      = ["203.0.113.7/32"]
+    aca_internal_load_balancer = true
+  }
+
+  assert {
+    condition     = length([for r in azurerm_network_security_group.environment["front"].security_rule : r if r.access == "Allow" && contains(["Internet", "VirtualNetwork", "*"], r.source_address_prefix)]) == 0
+    error_message = "With no app placed on an internal front environment, its subnet's NSG must admit neither VirtualNetwork nor the internet."
+  }
+}
+
+# A public front is reached from the internet once the apps run there; ingress_allowed_cidrs is
+# its narrower filter.
 run "front_subnet_admits_the_internet_on_a_public_environment" {
   command = plan
 
   variables {
     ingress_allowed_cidrs = ["203.0.113.7/32"]
+    frontend_environment  = "front"
+    edge_environment      = "front"
+    api_environment       = "app"
   }
 
   assert {
@@ -1009,6 +1052,9 @@ run "front_subnet_admits_the_vnet_on_an_internal_environment" {
   variables {
     ingress_allowed_cidrs      = ["203.0.113.7/32"]
     aca_internal_load_balancer = true
+    frontend_environment       = "front"
+    edge_environment           = "front"
+    api_environment            = "app"
   }
 
   assert {
@@ -1611,6 +1657,52 @@ run "external_api_without_an_allowlist_is_rejected" {
   }
 
   expect_failures = [azurerm_resource_group.aca]
+}
+
+# Threat: an entry the covering-list check cannot weigh. The provider passes an IPv6 range to
+# Azure, ::/0 included, so ingress_allowed_cidrs takes IPv4 entries only.
+run "ingress_allowlist_refuses_an_ipv6_range" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["203.0.113.7/32", "::/0"]
+  }
+
+  expect_failures = [var.ingress_allowed_cidrs]
+}
+
+run "ingress_allowlist_refuses_a_bare_ipv6_address" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["2001:db8::1"]
+  }
+
+  expect_failures = [var.ingress_allowed_cidrs]
+}
+
+run "ingress_allowlist_refuses_an_entry_that_is_not_an_address" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["not-a-cidr"]
+  }
+
+  expect_failures = [var.ingress_allowed_cidrs]
+}
+
+# A bare IPv4 address is one host, and is accepted as given.
+run "ingress_allowlist_accepts_a_bare_ipv4_address" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["203.0.113.7", "198.51.100.0/24"]
+  }
+
+  assert {
+    condition     = module.frontend.ingress_allowed_ip_ranges == ["203.0.113.7", "198.51.100.0/24"]
+    error_message = "A bare IPv4 address and a CIDR must both be accepted, and reach ca-frontend's IP restrictions as given."
+  }
 }
 
 # An ignored request must not apply the published-api CIDR guard to an internal api.

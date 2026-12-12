@@ -816,6 +816,90 @@ run "builtin_auth_recovery_is_refused_without_a_network_restriction" {
   expect_failures = [var.builtin_auth_recovery_until]
 }
 
+# An allowlist that admits every address is no network restriction either: 0.0.0.0/0, or ranges
+# that only together cover the whole IPv4 space.
+run "builtin_auth_recovery_is_refused_with_an_allowlist_of_every_address" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs      = ["0.0.0.0/0"]
+    frontend_ingress_external  = true
+    aca_internal_load_balancer = false
+    identity_binding           = "oidc"
+    oidc_allowed_issuers       = "https://login.microsoftonline.com/aaa/v2.0"
+    oidc_audience              = "api-client-id"
+    oidc_jwks_uri              = "https://login.microsoftonline.com/organizations/discovery/v2.0/keys"
+    oidc_client_id             = "bff-client-id"
+    oidc_client_secret         = "s3cret"
+    oidc_authority             = "https://login.microsoftonline.com/organizations/v2.0"
+    oidc_redirect_uri          = "https://app.example.com/api/auth/callback"
+    builtin_auth = {
+      tenant_id = "11111111-1111-1111-1111-111111111111"
+      client_id = "22222222-2222-2222-2222-222222222222"
+    }
+    builtin_auth_client_secret  = "test-only-not-a-secret"
+    builtin_auth_recovery_until = run.plan_time.in_30_minutes
+  }
+
+  expect_failures = [var.builtin_auth_recovery_until]
+}
+
+run "builtin_auth_recovery_is_refused_with_ranges_that_cover_every_address" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs      = ["0.0.0.0/1", "128.0.0.0/1"]
+    frontend_ingress_external  = true
+    aca_internal_load_balancer = false
+    identity_binding           = "oidc"
+    oidc_allowed_issuers       = "https://login.microsoftonline.com/aaa/v2.0"
+    oidc_audience              = "api-client-id"
+    oidc_jwks_uri              = "https://login.microsoftonline.com/organizations/discovery/v2.0/keys"
+    oidc_client_id             = "bff-client-id"
+    oidc_client_secret         = "s3cret"
+    oidc_authority             = "https://login.microsoftonline.com/organizations/v2.0"
+    oidc_redirect_uri          = "https://app.example.com/api/auth/callback"
+    builtin_auth = {
+      tenant_id = "11111111-1111-1111-1111-111111111111"
+      client_id = "22222222-2222-2222-2222-222222222222"
+    }
+    builtin_auth_client_secret  = "test-only-not-a-secret"
+    builtin_auth_recovery_until = run.plan_time.in_30_minutes
+  }
+
+  expect_failures = [var.builtin_auth_recovery_until]
+}
+
+# A broad list that leaves addresses out is still a restriction, and the window is accepted.
+run "builtin_auth_recovery_is_accepted_with_a_broad_allowlist_that_leaves_addresses_out" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs      = ["0.0.0.0/1", "198.51.100.0/24"]
+    frontend_ingress_external  = true
+    aca_internal_load_balancer = false
+    identity_binding           = "oidc"
+    oidc_allowed_issuers       = "https://login.microsoftonline.com/aaa/v2.0"
+    oidc_audience              = "api-client-id"
+    oidc_jwks_uri              = "https://login.microsoftonline.com/organizations/discovery/v2.0/keys"
+    oidc_client_id             = "bff-client-id"
+    oidc_client_secret         = "s3cret"
+    oidc_authority             = "https://login.microsoftonline.com/organizations/v2.0"
+    oidc_redirect_uri          = "https://app.example.com/api/auth/callback"
+    builtin_auth = {
+      tenant_id = "11111111-1111-1111-1111-111111111111"
+      client_id = "22222222-2222-2222-2222-222222222222"
+    }
+    builtin_auth_client_secret  = "test-only-not-a-secret"
+    builtin_auth_recovery_until = run.plan_time.in_30_minutes
+  }
+
+  assert {
+    condition     = azapi_resource.builtin_auth["frontend"].body.properties.platform.enabled == false
+    error_message = "An allowlist that leaves 128.0.0.0/1 out is a network restriction: the recovery window must be accepted and turn ca-frontend's gate off."
+  }
+}
+
 # Private ingress is a network restriction: an internal environment with no allowlist accepts
 # the window.
 run "builtin_auth_recovery_is_accepted_on_an_internal_environment" {
