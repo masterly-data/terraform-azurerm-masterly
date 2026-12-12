@@ -1404,37 +1404,20 @@ listed key verifies sessions exactly as well as the one that signs them.
 
 ## The BFF shared secret
 
-A break-glass sign-in made in the GUI does not reach the `api` from the browser. The browser
-posts to the frontend's BFF, and the BFF calls the `api` server-side, so on its own the `api`
-sees a frontend replica's address. The `api` keys its break-glass throttle and audit record on
-the caller's address, so every GUI attempt would then share one throttle window: a few wrong
-guesses from anyone would throttle the genuine break-glass sign-in through the GUI as well, and
-the audit record would name the replica rather than the person.
-
-The module generates a secret for this (`random_password.bff_shared_secret`) and sets it as
-`MASTERLY_BFF_SHARED_SECRET` on `ca-api` and `ca-frontend`, and on no other app, as a Container
-App secret (a Key Vault reference with `enable_key_vault`). The BFF states the browser's address
-and presents the secret; the `api` believes that address only on a request carrying the same
-value, so a caller who does not hold it cannot choose its own address, whether it reaches the
-`api` through the BFF or through `edge_url`.
-
-It needs `api` image `v0.133.4` or later and `frontend` image `v0.139.0` or later. With an older
-image on either app the variable reaches the container and nothing reads it, and GUI attempts
-are throttled per frontend replica as before.
-
-To rotate it, replace it:
+The module generates a secret on every install (`random_password.bff_shared_secret`) and sets it
+as `MASTERLY_BFF_SHARED_SECRET` on `ca-api` and `ca-frontend`, and on no other app, as a Container
+App secret (a Key Vault reference with `enable_key_vault`). With it the `api` takes the browser's
+address from the frontend's BFF, so the sign-in page's public reads and a break-glass sign-in
+made in the GUI are limited per browser rather than per frontend replica. To rotate it, replace
+it:
 
 ```bash
 terraform apply -replace=random_password.bff_shared_secret
 ```
 
-One apply gives both apps the new value, but they do not start using it at the same moment:
-without the vault each app rolls to a new revision of its own, and with `enable_key_vault` each
-picks the value up from its versionless reference within about 30 minutes. While the two hold
-different values the `api` ignores the BFF's statement and attributes GUI attempts to the
-frontend replica, as it did before this secret existed; nothing fails because of the mismatch
-itself. There is no second step: unlike the session secret, nothing is signed with it, so
-nothing issued under the old value has to keep working.
+What it protects, the image versions that use it and what a rotation does while the two apps
+hold different values are in
+[docs/identity.md](docs/identity.md#the-bff-shared-secret-masterly_bff_shared_secret).
 
 ## State security — your tfstate holds secrets in plaintext
 
