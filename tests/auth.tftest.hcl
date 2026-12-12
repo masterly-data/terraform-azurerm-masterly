@@ -587,6 +587,52 @@ run "trusted_issuer_refuses_an_empty_app_role" {
   expect_failures = [var.trusted_issuer]
 }
 
+# The delegated scope may be left out. The entry then carries an empty scope, which the api
+# matches against nothing, so no person's token passes; a service token is checked for
+# api.app_role as before.
+run "trusted_issuer_without_an_api_scope_writes_an_empty_one" {
+  command = plan
+
+  variables {
+    identity_binding   = "oidc"
+    oidc_tenant_id     = "11111111-2222-3333-4444-555555555555"
+    oidc_client_id     = "bff-client-id"
+    oidc_client_secret = "s3cret"
+    oidc_redirect_uri  = "https://app.example.com/api/auth/callback"
+    api_image          = "masterly.azurecr.io/release/api:v0.139.0"
+    trusted_issuer = {
+      api = { app_role = "Masterly.Service" }
+      mcp = { audience = "66666666-7777-8888-9999-000000000000", scope = "Mcp.Access", app_role = "Mcp.Service" }
+    }
+  }
+
+  assert {
+    condition     = jsondecode(local.api_env["MASTERLY_TRUSTED_ISSUERS"])[0].api == { audience = "bff-client-id", scope = "", app_role = "Masterly.Service" }
+    error_message = "With api.scope left out, the entry's api part must carry an empty scope, with the audience and app role as before."
+  }
+}
+
+# Threat: an empty string as a second way to leave the scope out, easy to write by mistake for a
+# value meant to be filled in. Only null leaves it out.
+run "trusted_issuer_refuses_an_empty_api_scope" {
+  command = plan
+
+  variables {
+    identity_binding   = "oidc"
+    oidc_tenant_id     = "11111111-2222-3333-4444-555555555555"
+    oidc_client_id     = "bff-client-id"
+    oidc_client_secret = "s3cret"
+    oidc_redirect_uri  = "https://app.example.com/api/auth/callback"
+    api_image          = "masterly.azurecr.io/release/api:v0.139.0"
+    trusted_issuer = {
+      api = { scope = "", app_role = "Masterly.Service" }
+      mcp = { audience = "66666666-7777-8888-9999-000000000000", scope = "Mcp.Access", app_role = "Mcp.Service" }
+    }
+  }
+
+  expect_failures = [var.trusted_issuer]
+}
+
 # Entra v2.0 access tokens carry the client ID GUID in aud, never the api:// URI.
 run "trusted_issuer_refuses_an_mcp_audience_that_is_not_a_guid" {
   command = plan

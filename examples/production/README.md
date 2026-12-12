@@ -110,12 +110,13 @@ tenant's tokens first. Without `trusted_issuer` no service account can be create
 
 ```hcl
 trusted_issuer = {
-  api = { scope = "<the REST API's scope>", app_role = "<the REST API's app role>" }
+  api = { app_role = "<the REST API's app role>" }
   mcp = { audience = "<the MCP server's client id>", scope = "<its scope>", app_role = "<its app role>" }
 }
 ```
 
-It needs api `v0.139.0` or later. With `edge.jwt_authn`, leave its `audiences` out: `ca-edge`
+`api.scope`, the REST API's delegated scope, is left out here: the api then accepts no person's
+token from your tenant, which no released route takes yet. It needs api `v0.139.0` or later. With `edge.jwt_authn`, leave its `audiences` out: `ca-edge`
 then accepts the REST API's and `mcp.audience`, the two `ca-api` trusts. Service accounts created
 on an older api stop working at the apply that sets it; read
 [docs/identity.md](../../docs/identity.md#trusted-issuer-trusted_issuer) first.

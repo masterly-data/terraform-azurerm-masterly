@@ -210,14 +210,16 @@ locals {
   # MASTERLY_TRUSTED_ISSUERS (main.tf, identity_env): with trusted_issuer set, one entry for that
   # tenant, in the shape the api reads: the issuer and its signing keys, then the audience, the
   # delegated scope and the app role a token must carry for each resource, the REST API and the
-  # MCP server. The API's audience is the one ca-api already verifies (oidc_audience). Null with
-  # trusted_issuer unset, and the variable is then not written at all.
+  # MCP server. The API's audience is the one ca-api already verifies (oidc_audience). api.scope
+  # left out is written as an empty scope, which the api matches against nothing, so no person's
+  # token passes until it is set. Null with trusted_issuer unset, and the variable is then not
+  # written at all.
   trusted_issuers_json = var.trusted_issuer == null ? null : jsonencode([{
     issuer   = local.oidc_allowed_issuers
     jwks_uri = local.oidc_jwks_uri
     api = {
       audience = local.oidc_audience
-      scope    = var.trusted_issuer.api.scope
+      scope    = var.trusted_issuer.api.scope == null ? "" : var.trusted_issuer.api.scope
       app_role = var.trusted_issuer.api.app_role
     }
     mcp = {

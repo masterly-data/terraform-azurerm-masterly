@@ -645,10 +645,12 @@ for each of its two resources, the REST API and the MCP server. It needs `identi
 - **What each value is.** Each scope and app role is the value Entra puts in the token, with no
   spaces: a scope's name (`Masterly.Access`, not `api://.../Masterly.Access`) and an app role's
   value (not its display name).
-  - `api.scope`: the delegated scope the REST API's app registration exposes under **Expose an
-    API**. A person's token from your tenant is checked for it in `scp`. Up to api v0.144.0, no
-    published route accepts a person's token from outside the install, so for now the value
-    completes the entry; it takes effect when a release says so.
+  - `api.scope`, **optional**: the delegated scope the REST API's app registration exposes under
+    **Expose an API**. A person's token from your tenant is checked for it in `scp`. Left out, the
+    entry carries an empty scope, which matches no token, so the api accepts no person's token from
+    your tenant until you set it. Up to api v0.144.0, no published route accepts a person's token
+    from outside the install anyway, so you can leave it out for now. Given, it follows the rule
+    above; an empty string is refused.
   - `api.app_role`: an app role defined on the same registration under **App roles**, with
     allowed member type **Applications**. A service account's token is checked for it in `roles`.
   - `mcp.audience`, `mcp.scope`, `mcp.app_role`: the same three for the MCP server's own app

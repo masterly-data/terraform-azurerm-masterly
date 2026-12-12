@@ -81,7 +81,7 @@ variable "oidc_redirect_uri" {
 variable "trusted_issuer" {
   type = object({
     api = object({
-      scope    = string
+      scope    = optional(string)
       app_role = string
     })
     mcp = object({
@@ -90,7 +90,7 @@ variable "trusted_issuer" {
       app_role = string
     })
   })
-  description = "Trust your Entra tenant's access tokens, so service accounts can be bound to your own Entra clients: the REST API's delegated scope and app role, and the MCP server's application (client) ID, scope and app role. Null (the default) trusts no external token, and no service account can be created. See docs/identity.md, \"Trusted issuer\"."
+  description = "Trust your Entra tenant's access tokens, so service accounts can be bound to your own Entra clients: the REST API's app role and, optionally, its delegated scope (left out, no person's token from your tenant passes), and the MCP server's application (client) ID, scope and app role. Null (the default) trusts no external token, and no service account can be created. See docs/identity.md, \"Trusted issuer\"."
   default     = null
 }
 
