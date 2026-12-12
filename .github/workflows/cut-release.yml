@@ -1,41 +1,51 @@
-# Cut a module release: verify the release commit, and only then create its tag. MAS-274.
+# Cut a module release: verify the candidate's signed ring record and the commit it names, and
+# only then create its tag. MAS-274.
 #
 # A tag on this repository IS the release. The Terraform Registry publishes a version from its own
 # webhook the moment a `v*` tag appears, entirely outside GitHub Actions, and a published version
 # cannot be withdrawn — only superseded. So every check that runs on the tag build (ci.yml) runs
 # too late to refuse anything. This workflow moves the checks to before the tag exists, which is
-# the only place they can say no:
+# the only place they can say no.
 #
-#   verify  the commit is named by its full SHA and is on main; the most recent `ci` run from its
-#           push to main concluded success (which covers every ci.yml job, including `validate`,
-#           the check main's branch ruleset requires); the tag does not exist yet, or already
-#           exists at exactly this commit; the commit's MANIFEST.json entry for the version names
-#           release/ images, each pinned by digest; and the commit's own manifest, changelog and
-#           README publish exactly this version.
+# What may be tagged comes from one place: the candidate's signed ring record (ADR 0107 §5;
+# masterly-framework docs/architecture/ring-record.md). At Stable, masterly-release-tests's
+# promote.yml dispatches this workflow with the candidate's name (vX.Y.Z-rc.N) and its latest ring
+# record, a compact JWS. There is no version or commit input: the version and the commit to tag
+# are the record's `version` and `module_commit`, read only once main's scripts/release_gate.py
+# has verified the record's ES256 signature, offline, against a key in main's pinned keyset
+# release/ring-keys.json, chosen by kid. The keyset is never a dispatch input, and adding or
+# rotating a kid takes a reviewed pull request to main. Until ring-signing-v1 is pinned there,
+# every record is refused as an unknown kid.
+#
+#   verify  the record: alg exactly ES256, typ exactly masterly-ring-record+jwt, a pinned kid, no
+#           crit, a signature that verifies, a payload that meets the schema and the within-record
+#           rules, ring `stable`, not withdrawn, and the candidate's X.Y.Z equal to its version.
+#           Then, on the record's module_commit and version: the commit is on main; the most
+#           recent `ci` run from its push to main concluded success (which covers every ci.yml
+#           job, including `validate`, the check main's branch ruleset requires); the tag does not
+#           exist yet, or already exists at exactly this commit; the commit's MANIFEST.json entry
+#           for the version names release/ images pinned by exactly the record's api_digest and
+#           frontend_digest; and the commit's own manifest, changelog and README publish exactly
+#           this version. Its `commit` and `version` outputs are the verified record's.
 #   images  every image the module's stable and previous channels default to for the commit's
 #           MANIFEST.json resolves in masterly.azurecr.io at the digest it records (or by tag, for
 #           an entry with no digests). Every other check here is offline, which is how 0.22.0 and
 #           0.23.0 were tagged naming builds the registry did not have. It reads with a pull-only
-#           token from the `release` Environment, runs main's copy of the script only, and reads
+#           token from the `production` Environment, runs main's copy of the script only, and reads
 #           the release commit's manifest as data. Unset, the token fails the job: never skipped.
-#   tag     creates the annotated tag on that commit through the API, unless it is already there.
-#           Nothing is pushed from a checkout, so no credential is ever written into a working
-#           copy. Once the tag is seen at the commit, it sends the repository_dispatch
+#   tag     creates the annotated tag on verify's `commit` output through the API, unless it is
+#           already there. Nothing is pushed from a checkout, so no credential is ever written into
+#           a working copy. Once the tag is seen at the commit, it sends the repository_dispatch
 #           `release-published` (version, tag, commit) to masterly-data/masterly-release-tests.
 #
-# At Stable, masterly-release-tests's promote.yml dispatches this workflow with the commit and
-# version from the signed Stable ring record (ADR 0107 §5). A run that created the tag and then
-# failed is finished by dispatching the same version and commit again: the gate passes a tag
-# already at the commit, the tag write is skipped, and release-published is sent. Re-running all
-# jobs or only the failed ones works too: the tag job reads where the tag is itself before writing.
-# A tag at any other commit is refused.
+# A run that created the tag and then failed is finished by dispatching the same candidate and
+# record again: the gate passes a tag already at the record's commit, the tag write is skipped,
+# and release-published is sent. Re-running all jobs or only the failed ones works too: the tag job
+# reads where the tag is itself before writing. A tag at any other commit is refused.
 #
-# What this workflow does NOT do by itself: stop a `v*` tag being pushed by hand. A tag pushed
-# from a laptop still publishes, and ci.yml's tag build still only reports on it afterwards. Making
-# this workflow the only way a tag can be created needs a tag ruleset on `v*` that only this
-# workflow's identity may bypass, and that is a repository setting applied by a maintainer, not
-# something a workflow file can grant itself. Until it is in place this is the documented path,
-# not an enforced one. README.md, "Cutting a release", says which is true today.
+# A `v*` tag pushed by hand is refused by GitHub: since 2026-11-05 the `release-tags` ruleset lets
+# only the release GitHub App `masterly-module-release` create, move or delete one (MAS-1037).
+# README.md, "Cutting a release", and docs/releasing.md record it.
 #
 # The identity that creates the tag:
 #
@@ -50,24 +60,28 @@
 #     and no Release page. Once the tag ruleset is applied this path is refused by GitHub, which is
 #     the intended failure: configure the App.
 #
-# Dispatch it from main only — the gate that runs is the one on the branch it is dispatched from,
-# and main is where a change to it has been reviewed. The `release` Environment of the `images` and
-# `tag` jobs is where a maintainer restricts that to main mechanically and, if wanted, adds a
-# required reviewer.
+# Dispatch it from main only — the gate and the keyset that run are the ones on the branch it is
+# dispatched from, and main is where a change to them has been reviewed. The `images` and `tag`
+# jobs run in the `production` Environment (ADR 0107 §6), the only place RELEASE_APP_PRIVATE_KEY,
+# RELEASE_APP_CLIENT_ID, RELEASE_ACR_TOKEN_NAME and RELEASE_ACR_TOKEN_PASSWORD live. It is
+# restricted to main and has a required reviewer, so a workflow edited on another branch cannot
+# reach them and every publish waits for the owner's approval. The first step of each job refuses a
+# non-main ref as a second line.
 #
-# Every input reaches a shell through `env:`, never spliced into a `run:` script.
+# Every input, and every value derived from one, reaches a shell through `env:`, never spliced
+# into a `run:` script. The ring record reaches the gate as a file written with `printf '%s'`.
 
 name: cut-release
 
 on:
   workflow_dispatch:
     inputs:
-      version:
-        description: "Version to release, X.Y.Z — MANIFEST.json and CHANGELOG.md at the commit must already publish it"
+      candidate:
+        description: "The candidate's name, vX.Y.Z-rc.N — the tag created is vX.Y.Z, from the ring record"
         required: true
         type: string
-      commit:
-        description: "Full 40-character SHA of the release commit on main"
+      ring_record:
+        description: "The candidate's latest signed ring record, a compact JWS — the version and commit come only from it"
         required: true
         type: string
       summary:
@@ -88,7 +102,7 @@ concurrency:
 
 jobs:
   verify:
-    name: The commit may be released
+    name: The candidate is Stable and its commit may be released
     runs-on: ubuntu-latest
     permissions:
       contents: read # checkout, and the commit's history
@@ -96,6 +110,10 @@ jobs:
     outputs:
       tag: ${{ steps.gate.outputs.tag }}
       existing: ${{ steps.gate.outputs.existing }} # 'true' when the tag is already at the commit
+      # The verified ring record's module_commit and version, each matched against its pattern by
+      # the gate before it is written. Every later job tags and reads this commit, never an input.
+      commit: ${{ steps.record.outputs.commit }}
+      version: ${{ steps.record.outputs.version }}
     steps:
       - name: Dispatched from main
         run: |
@@ -120,17 +138,35 @@ jobs:
       - name: The gate still refuses what it should
         run: python3 scripts/release_gate.py --selftest
 
-      # First, before the commit is handed to git at all: it is a full lowercase SHA (the gate's
-      # COMMIT_RE, repeated here because `git show` below reads the manifest before the gate runs),
-      # and it is on main. The input is not echoed until it has matched, so a malformed one cannot
-      # write a workflow command into the log.
-      - name: The commit is on main
+      # The ring record first, before anything is read for a commit: main's gate, against main's
+      # pinned release/ring-keys.json (the gate's default; no --ring-keys is ever passed here).
+      # It checks the candidate name's pattern and the record's header, signature, schema, ring,
+      # withdrawal and version, and only then writes `commit=` and `version=`, each matched against
+      # its pattern, for the steps and jobs below. The record goes to a file through printf from
+      # the environment, so no part of it is ever parsed by a shell.
+      - name: The ring record is signed by a pinned key, Stable, not withdrawn, and names this candidate
+        id: record
         env:
-          COMMIT: ${{ inputs.commit }}
+          CANDIDATE: ${{ inputs.candidate }}
+          RING_RECORD: ${{ inputs.ring_record }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$RING_RECORD" > "$RUNNER_TEMP/ring-record.jws"
+          python3 scripts/release_gate.py --record-only --candidate "$CANDIDATE" \
+            --ring-record "$RUNNER_TEMP/ring-record.jws" --record-out "$RUNNER_TEMP/record.txt" \
+            > /dev/null
+          cat "$RUNNER_TEMP/record.txt" >> "$GITHUB_OUTPUT"
+
+      # Before the record's commit is handed to git at all: it is a full lowercase SHA (the gate
+      # has matched it already; repeated here because `git show` below reads the manifest before
+      # the full gate runs), and it is on main.
+      - name: The record's commit is on main
+        env:
+          COMMIT: ${{ steps.record.outputs.commit }}
         run: |
           set -euo pipefail
           if ! [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::the commit input is not a full 40-character lowercase commit SHA — a branch name, a short SHA or HEAD is how a tag lands on a commit nobody meant"
+            echo "::error::the ring record's module_commit is not a full 40-character lowercase commit SHA — a branch name, a short SHA or HEAD is how a tag lands on a commit nobody meant"
             exit 1
           fi
           if ! git cat-file -e "$COMMIT^{commit}" 2>/dev/null; then
@@ -142,10 +178,11 @@ jobs:
             exit 1
           fi
 
-      # The gate, main's copy: version and commit well-formed, the tag new or already at exactly
-      # this commit, the commit's manifest entry naming release images pinned by digest, and CI
-      # green on the commit's push to main. The manifest is read as data with `git show`, so the
-      # rule binds a commit cut before it existed and none of the commit's code runs.
+      # The gate, main's copy, in full: the same record verified again against main's pinned keyset,
+      # then on its module_commit and version the tag new or already at exactly this commit, the
+      # commit's manifest entry naming release images pinned by the record's digests, and CI green
+      # on the commit's push to main. The manifest is read as data with `git show`, so the rule
+      # binds a commit cut before it existed and none of the commit's code runs.
       # `--existing-out` says whether the tag is already there (a re-run after a later step
       # failed), for the run's own record. The tag job does not act on it: a re-run of only the
       # failed jobs replays this output from the earlier attempt, so that job reads the tag itself.
@@ -154,8 +191,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          VERSION: ${{ inputs.version }}
-          COMMIT: ${{ inputs.commit }}
+          CANDIDATE: ${{ inputs.candidate }}
+          COMMIT: ${{ steps.record.outputs.commit }}
         run: |
           set -euo pipefail
           gh api -X GET "repos/$REPO/actions/workflows/ci.yml/runs" \
@@ -168,8 +205,8 @@ jobs:
           # Bare names for check_release_manifest.py --published-tags below.
           sed -n 's#.*refs/tags/##p' "$RUNNER_TEMP/tag-refs.txt" | grep -v '\^{}$' \
             > "$RUNNER_TEMP/tags.txt" || true
-          tag="$(python3 scripts/release_gate.py --version "$VERSION" --commit "$COMMIT" \
-            --runs "$RUNNER_TEMP/runs.json" --tags "$RUNNER_TEMP/tag-refs.txt" \
+          tag="$(python3 scripts/release_gate.py --candidate "$CANDIDATE" \
+            --ring-record "$RUNNER_TEMP/ring-record.jws" --runs "$RUNNER_TEMP/runs.json" --tags "$RUNNER_TEMP/tag-refs.txt" \
             --manifest "$RUNNER_TEMP/release-manifest.json" \
             --existing-out "$RUNNER_TEMP/existing.txt")"
           existing="$(cat "$RUNNER_TEMP/existing.txt")"
@@ -181,7 +218,7 @@ jobs:
       # step did not already answer.
       - name: The commit's manifest, changelog and README publish this version
         env:
-          COMMIT: ${{ inputs.commit }}
+          COMMIT: ${{ steps.record.outputs.commit }}
           TAG: ${{ steps.gate.outputs.tag }}
         run: |
           set -euo pipefail
@@ -207,8 +244,9 @@ jobs:
       COSIGN_VERSION: "3.1.6"
       COSIGN_SHA256: "318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6"
     # The credential lives on this Environment only, never as a repository or organization secret.
-    # Restricting the Environment to main is what keeps it there; the first step is a second line.
-    environment: release
+    # `production` is restricted to main with a required reviewer (ADR 0107 §6), which is what
+    # keeps it there; the first step is a second line.
+    environment: production
     permissions:
       contents: read # checkout main, and read the release commit's MANIFEST.json
     steps:
@@ -246,11 +284,12 @@ jobs:
           chmod +x "$RUNNER_TEMP/cosign/cosign"
           "$RUNNER_TEMP/cosign/cosign" version
 
-      # `verify` has already refused anything that is not a full SHA on main. `git show` reads the
-      # file as data into $RUNNER_TEMP: no worktree of the release commit, so none of its code runs.
+      # The commit is verify's output, the verified ring record's module_commit; `verify` has
+      # already refused anything that is not a full SHA on main. `git show` reads the file as data
+      # into $RUNNER_TEMP: no worktree of the release commit, so none of its code runs.
       - name: The release commit's MANIFEST.json, read as data
         env:
-          COMMIT: ${{ inputs.commit }}
+          COMMIT: ${{ needs.verify.outputs.commit }}
         run: |
           set -euo pipefail
           git show "$COMMIT":MANIFEST.json > "$RUNNER_TEMP/release-manifest.json"
@@ -284,10 +323,10 @@ jobs:
     name: Create the tag and announce the release
     needs: [verify, images]
     runs-on: ubuntu-latest
-    # A maintainer restricts this Environment to main and may add a required reviewer; until then
-    # GitHub creates it on first use with no protection rules. It is also where the App's private
-    # key belongs, so a workflow edited on another branch cannot reach it.
-    environment: release
+    # `production` is restricted to main and has a required reviewer (ADR 0107 §6): each publish
+    # waits for the owner's approval here. It is the only place the App's client ID and private key
+    # live, so a workflow edited on another branch cannot reach them.
+    environment: production
     permissions:
       contents: write # create the tag, on the GITHUB_TOKEN path only
       actions: write # dispatch ci.yml on the new tag, on the GITHUB_TOKEN path only
@@ -310,7 +349,7 @@ jobs:
         env:
           REPO: ${{ github.repository }}
           TAG: ${{ needs.verify.outputs.tag }}
-          COMMIT: ${{ inputs.commit }}
+          COMMIT: ${{ needs.verify.outputs.commit }}
         run: |
           set -euo pipefail
           # The peeled `^{}` line is the commit an annotated tag points at; a lightweight tag has
@@ -333,7 +372,7 @@ jobs:
       # the run goes straight to confirming the tag and sending release-published.
       - name: Mint the release App's token
         id: app
-        if: ${{ vars.RELEASE_APP_CLIENT_ID != '' && steps.now.outputs.existing == 'false' }}
+        if: vars.RELEASE_APP_CLIENT_ID != '' && steps.now.outputs.existing == 'false'
         uses: actions/create-github-app-token@v3
         with:
           client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
@@ -345,13 +384,13 @@ jobs:
       # step above refused it, naming both commits.
       - name: Create the annotated tag on the release commit
         id: create
-        if: ${{ steps.now.outputs.existing == 'false' }}
+        if: steps.now.outputs.existing == 'false'
         env:
           GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
           VIA_APP: ${{ steps.app.outputs.token != '' }}
           REPO: ${{ github.repository }}
           TAG: ${{ needs.verify.outputs.tag }}
-          COMMIT: ${{ inputs.commit }}
+          COMMIT: ${{ needs.verify.outputs.commit }}
           SUMMARY: ${{ inputs.summary }}
         run: |
           set -euo pipefail
@@ -375,7 +414,7 @@ jobs:
       # check and the GitHub Release page — is started explicitly. A tag an App created has
       # already started it, and dispatching again would only run it twice.
       - name: Start the tag build (GITHUB_TOKEN path only)
-        if: ${{ steps.create.outcome == 'success' && steps.app.outputs.token == '' }}
+        if: steps.create.outcome == 'success' && steps.app.outputs.token == ''
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -388,7 +427,7 @@ jobs:
         env:
           REPO: ${{ github.repository }}
           TAG: ${{ needs.verify.outputs.tag }}
-          COMMIT: ${{ inputs.commit }}
+          COMMIT: ${{ needs.verify.outputs.commit }}
         run: |
           set -euo pipefail
           # The peeled `^{}` line is the commit an annotated tag points at; a lightweight tag has
@@ -421,7 +460,7 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.dispatch-app.outputs.token }}
           TAG: ${{ needs.verify.outputs.tag }}
-          COMMIT: ${{ inputs.commit }}
+          COMMIT: ${{ needs.verify.outputs.commit }}
         run: |
           set -euo pipefail
           gh api repos/masterly-data/masterly-release-tests/dispatches \
