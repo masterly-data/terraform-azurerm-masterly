@@ -509,6 +509,22 @@ resource "azurerm_resource_group" "aca" {
       error_message = "The api image is v${coalesce(local.api_image_version, "?")}, older than this install needs: v${coalesce(local.api_image_floor, "?")} or later (${local.api_image_floor_reason}). Set api_image to that release or later, or leave it unset for the release channel's image."
     }
 
+    # Threat: a widened or mistyped trusted issuer. Auth 1.0 trusts one issuer, the install's
+    # Entra tenant (ADR 0117, 2026-11-11 amendment); a second entry, another identity provider or
+    # a multitenant authority would let tokens from outside the install bind to its accounts.
+    precondition {
+      condition     = var.trusted_issuer == null || local.oidc_entra_tenant != null
+      error_message = "trusted_issuer trusts exactly one issuer, the install's Entra tenant: oidc_allowed_issuers must be the single entry https://login.microsoftonline.com/<tenant GUID>/v2.0, with no comma. Set oidc_tenant_id (which sets it) and leave oidc_allowed_issuers unset, or leave trusted_issuer unset."
+    }
+
+    # Threat: keys from anywhere but that tenant. A token signed by a key the api was pointed at
+    # would verify, whoever signed it. An issuer with no tenant is the precondition above's to
+    # refuse, so one mistake gives one error.
+    precondition {
+      condition     = var.trusted_issuer == null || local.oidc_entra_tenant == null || local.oidc_jwks_uri == local.oidc_entra_expected_jwks_uri
+      error_message = "trusted_issuer checks tokens against the keys at oidc_jwks_uri, which must be the trusted tenant's own: https://login.microsoftonline.com/<the tenant in oidc_allowed_issuers>/discovery/v2.0/keys. Set oidc_tenant_id (which sets it) and leave oidc_jwks_uri unset, or leave trusted_issuer unset."
+    }
+
     # External API access requires an edge entry point. The app environment refuses this
     # input separately because its ingress is VNet-only.
     precondition {
@@ -1232,6 +1248,9 @@ locals {
       MASTERLY_OIDC_AUDIENCE        = local.oidc_audience
       MASTERLY_OIDC_JWKS_URI        = local.oidc_jwks_uri
     } : {},
+    # The trusted issuer of external tokens (auth.tf), only with trusted_issuer set; its validation
+    # has already refused it without the oidc binding.
+    local.trusted_issuers_json != null ? { MASTERLY_TRUSTED_ISSUERS = local.trusted_issuers_json } : {},
     local.breakglass_owner_email != null ? { MASTERLY_BREAKGLASS_OWNER_EMAIL = local.breakglass_owner_email } : {},
   )
 

@@ -78,6 +78,22 @@ variable "oidc_redirect_uri" {
   default     = null
 }
 
+variable "trusted_issuer" {
+  type = object({
+    api = object({
+      scope    = optional(string)
+      app_role = string
+    })
+    mcp = object({
+      audience = string
+      scope    = string
+      app_role = string
+    })
+  })
+  description = "Trust your Entra tenant's access tokens, so service accounts can be bound to your own Entra clients: the REST API's app role and, optionally, its delegated scope (left out, no person's token from your tenant passes), and the MCP server's application (client) ID, scope and app role. Null (the default) trusts no external token, and no service account can be created. See docs/identity.md, \"Trusted issuer\"."
+  default     = null
+}
+
 variable "builtin_auth_client_secret" {
   type        = string
   sensitive   = true
@@ -123,12 +139,12 @@ variable "edge" {
     rate_limit_per_client       = optional(number)
     rate_limit_interval_seconds = optional(number)
     jwt_authn = optional(object({
-      audiences = list(string)
+      audiences = optional(list(string))
     }))
     workload_token = optional(bool)
   })
   default     = null
-  description = "Run ca-edge, the machine entry point for the Python SDK and MCP clients: edge = {} for its defaults. Null (the default) creates nothing. Needs ingress_allowed_cidrs. jwt_authn = { audiences = [...] } makes ca-edge validate the caller's token before it forwards. workload_token = true makes it send its own workload-identity token to ca-api and the caller's in X-Masterly-Credential: it needs jwt_authn, builtin_auth and builtin_auth_api = true, and an api release that reads X-Masterly-Credential."
+  description = "Run ca-edge, the machine entry point for the Python SDK and MCP clients: edge = {} for its defaults. Null (the default) creates nothing. Needs ingress_allowed_cidrs. jwt_authn = { audiences = [...] } makes ca-edge validate the caller's token before it forwards; with trusted_issuer set, jwt_authn = {} takes the audiences from it. workload_token = true makes it send its own workload-identity token to ca-api and the caller's in X-Masterly-Credential: it needs jwt_authn, builtin_auth and builtin_auth_api = true, and an api release that reads X-Masterly-Credential."
 }
 
 variable "edge_custom_domain" {

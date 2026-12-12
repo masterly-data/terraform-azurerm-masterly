@@ -103,6 +103,24 @@ first. `edge.workload_token` needs api `v0.141.0` or later, the first release th
 caller's credential from `X-Masterly-Credential` and starts with the module's empty recovery
 client id. Module 0.27.0 is the first module release whose default api image is that new.
 
+## Service accounts
+
+A service account is bound to an Entra application of your own, so the api must trust your
+tenant's tokens first. Without `trusted_issuer` no service account can be created:
+
+```hcl
+trusted_issuer = {
+  api = { app_role = "<the REST API's app role>" }
+  mcp = { audience = "<the MCP server's client id>", scope = "<its scope>", app_role = "<its app role>" }
+}
+```
+
+`api.scope`, the REST API's delegated scope, is left out here: the api then accepts no person's
+token from your tenant, which no released route takes yet. It needs api `v0.139.0` or later. With `edge.jwt_authn`, leave its `audiences` out: `ca-edge`
+then accepts the REST API's and `mcp.audience`, the two `ca-api` trusts. Service accounts created
+on an older api stop working at the apply that sets it; read
+[docs/identity.md](../../docs/identity.md#trusted-issuer-trusted_issuer) first.
+
 ## One apply without one, too
 
 Without a custom domain the frontend hostname is an **output** of the apply, so it cannot be

@@ -155,13 +155,17 @@ locals {
 
 # --- The api image is new enough for the grants this module makes -------------------------------
 #
-# Two of this module's choices hold only for a recent enough api image, and the module cannot see
-# the image's code, so it reads the version:
+# Three of this module's choices hold only for a recent enough api image, and the module cannot
+# see the image's code, so it reads the version:
+#   - trusted_issuer (auth.tf): service accounts bound to a trusted issuer's client, and the
+#     consume, ingest and MCP chains that map its tokens to them, are in api v0.139.0 and later.
+#     An older image reads MASTERLY_TRUSTED_ISSUERS but binds no account to it.
 #   - the Key Vault grants (keyvault.tf): ca-api holds key read alone, because from api v0.138.0
 #     only the workers process creates and signs keys (MAS-3117, MAS-3578). An older ca-api creates
 #     and signs erasure keys itself, and erasure would fail.
 #   - migrations = "job" (migrate.tf): the migrate entry point, MASTERLY_MIGRATIONS and the app
 #     roles are in api v0.136.0 and later; an older image cannot run the job.
+# The floor is the highest of those that apply, and its reason is that one's.
 # The version is the tag MANIFEST.json records for the channel's release when api_image is unset
 # (the default reference is pinned by digest and names no tag), and otherwise the semver tag of
 # api_image, with or without a digest after it. A reference with no such tag (a digest alone, a
@@ -175,8 +179,15 @@ locals {
   api_image_version = try(
     regex(":v?([0-9]+\\.[0-9]+\\.[0-9]+)(@sha256:[0-9a-f]{64})?$", local.api_image_reference)[0], null
   )
-  api_image_floor        = var.enable_key_vault ? "0.138.0" : (local.migrate_job ? "0.136.0" : null)
-  api_image_floor_reason = var.enable_key_vault ? "enable_key_vault: ca-api holds Key Vault key read only, and from v0.138.0 only the workers process creates and signs keys" : "migrations = \"job\": the migrate entry point and the app roles are in v0.136.0 and later"
+  # Each floor this install's inputs call for, highest first, so the first is the floor. A new
+  # floor goes in its place in this order.
+  api_image_floors = [for floor in [
+    { applies = var.trusted_issuer != null, version = "0.139.0", reason = "trusted_issuer: service accounts bound to a trusted issuer's client are in v0.139.0 and later" },
+    { applies = var.enable_key_vault, version = "0.138.0", reason = "enable_key_vault: ca-api holds Key Vault key read only, and from v0.138.0 only the workers process creates and signs keys" },
+    { applies = local.migrate_job, version = "0.136.0", reason = "migrations = \"job\": the migrate entry point and the app roles are in v0.136.0 and later" },
+  ] : floor if floor.applies]
+  api_image_floor        = length(local.api_image_floors) == 0 ? null : local.api_image_floors[0].version
+  api_image_floor_reason = length(local.api_image_floors) == 0 ? "" : local.api_image_floors[0].reason
 
   # Compared as one number per version, each part weighted by 10^6, so 0.1000.0 is above 0.138.0.
   api_image_meets_floor = local.api_image_floor == null || local.api_image_version == null ? true : (

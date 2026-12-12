@@ -415,3 +415,430 @@ run "an_explicit_oidc_redirect_uri_wins_over_the_derived_one" {
     error_message = "An explicit oidc_redirect_uri (a host in front of ca-frontend) must reach ca-frontend unchanged."
   }
 }
+
+# --- The trusted issuer (auth.tf, trusted_issuer) ---------------------------------------
+# One entry, the install's Entra tenant, written as MASTERLY_TRUSTED_ISSUERS for ca-api and
+# ca-workers only when trusted_issuer is set. Its issuer and keys are the ones ca-api already
+# trusts, so the plan refuses anything but a single tenant and that tenant's own keys, and an
+# api image older than the release that binds service accounts to it.
+
+run "trusted_issuer_unset_writes_nothing" {
+  command = plan
+
+  variables {
+    identity_binding   = "oidc"
+    oidc_tenant_id     = "11111111-2222-3333-4444-555555555555"
+    oidc_client_id     = "bff-client-id"
+    oidc_client_secret = "s3cret"
+    oidc_redirect_uri  = "https://app.example.com/api/auth/callback"
+  }
+
+  assert {
+    condition     = local.trusted_issuers_json == null && !contains(keys(local.api_env), "MASTERLY_TRUSTED_ISSUERS") && !contains(keys(local.workers_env), "MASTERLY_TRUSTED_ISSUERS")
+    error_message = "With trusted_issuer unset MASTERLY_TRUSTED_ISSUERS must not be written at all, as before the input existed."
+  }
+
+  assert {
+    condition     = local.api_image_floor == null
+    error_message = "With trusted_issuer unset (and no Key Vault or migrate job) no api image floor may apply."
+  }
+}
+
+run "trusted_issuer_writes_one_entry_for_the_install_tenant" {
+  command = plan
+
+  variables {
+    identity_binding   = "oidc"
+    oidc_tenant_id     = "11111111-2222-3333-4444-555555555555"
+    oidc_client_id     = "bff-client-id"
+    oidc_client_secret = "s3cret"
+    oidc_redirect_uri  = "https://app.example.com/api/auth/callback"
+    api_image          = "masterly.azurecr.io/release/api:v0.139.0"
+    trusted_issuer = {
+      api = { scope = "Masterly.Access", app_role = "Masterly.Service" }
+      mcp = { audience = "66666666-7777-8888-9999-000000000000", scope = "Mcp.Access", app_role = "Mcp.Service" }
+    }
+  }
+
+  assert {
+    condition = jsondecode(local.api_env["MASTERLY_TRUSTED_ISSUERS"]) == [{
+      issuer   = "https://login.microsoftonline.com/11111111-2222-3333-4444-555555555555/v2.0"
+      jwks_uri = "https://login.microsoftonline.com/11111111-2222-3333-4444-555555555555/discovery/v2.0/keys"
+      api      = { audience = "bff-client-id", scope = "Masterly.Access", app_role = "Masterly.Service" }
+      mcp      = { audience = "66666666-7777-8888-9999-000000000000", scope = "Mcp.Access", app_role = "Mcp.Service" }
+    }]
+    error_message = "MASTERLY_TRUSTED_ISSUERS must be one entry: the tenant's issuer and keys, the API's audience (oidc_audience, by default oidc_client_id), and the scopes, roles and MCP audience given."
+  }
+
+  assert {
+    condition     = local.workers_env["MASTERLY_TRUSTED_ISSUERS"] == local.api_env["MASTERLY_TRUSTED_ISSUERS"]
+    error_message = "ca-workers reads the api's settings, so it must get the same MASTERLY_TRUSTED_ISSUERS."
+  }
+
+  assert {
+    condition     = !contains(keys(local.frontend_env), "MASTERLY_TRUSTED_ISSUERS")
+    error_message = "MASTERLY_TRUSTED_ISSUERS is the api's: ca-frontend verifies no external token."
+  }
+
+  assert {
+    condition     = local.api_image_floor == "0.139.0" && startswith(local.api_image_floor_reason, "trusted_issuer:") && local.api_image_meets_floor
+    error_message = "trusted_issuer must set the api image floor to v0.139.0, which v0.139.0 meets."
+  }
+}
+
+run "trusted_issuer_api_audience_follows_oidc_audience" {
+  command = plan
+
+  variables {
+    identity_binding   = "oidc"
+    oidc_tenant_id     = "11111111-2222-3333-4444-555555555555"
+    oidc_audience      = "33333333-4444-5555-6666-777777777777"
+    oidc_client_id     = "bff-client-id"
+    oidc_client_secret = "s3cret"
+    oidc_redirect_uri  = "https://app.example.com/api/auth/callback"
+    api_image          = "masterly.azurecr.io/release/api:v0.144.0"
+    trusted_issuer = {
+      api = { scope = "Masterly.Access", app_role = "Masterly.Service" }
+      mcp = { audience = "66666666-7777-8888-9999-000000000000", scope = "Mcp.Access", app_role = "Mcp.Service" }
+    }
+  }
+
+  assert {
+    condition     = jsondecode(local.api_env["MASTERLY_TRUSTED_ISSUERS"])[0].api.audience == "33333333-4444-5555-6666-777777777777"
+    error_message = "The API's audience must be the one ca-api already verifies, oidc_audience when it is set."
+  }
+}
+
+# The Key Vault's floor (v0.138.0) is below trusted_issuer's: the higher one, and its reason, win.
+run "trusted_issuer_floor_wins_over_the_key_vault_floor" {
+  command = plan
+
+  variables {
+    identity_binding      = "oidc"
+    oidc_tenant_id        = "11111111-2222-3333-4444-555555555555"
+    oidc_client_id        = "bff-client-id"
+    oidc_client_secret    = "s3cret"
+    oidc_redirect_uri     = "https://app.example.com/api/auth/callback"
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    enable_key_vault      = true
+    enable_workers        = true
+    trusted_issuer = {
+      api = { scope = "Masterly.Access", app_role = "Masterly.Service" }
+      mcp = { audience = "66666666-7777-8888-9999-000000000000", scope = "Mcp.Access", app_role = "Mcp.Service" }
+    }
+  }
+
+  # The file's api image, v0.138.0, meets the Key Vault's floor but not trusted_issuer's.
+  expect_failures = [azurerm_resource_group.aca]
+}
+
+run "trusted_issuer_needs_the_oidc_binding" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    api_image             = "masterly.azurecr.io/release/api:v0.139.0"
+    trusted_issuer = {
+      api = { scope = "Masterly.Access", app_role = "Masterly.Service" }
+      mcp = { audience = "66666666-7777-8888-9999-000000000000", scope = "Mcp.Access", app_role = "Mcp.Service" }
+    }
+  }
+
+  expect_failures = [var.trusted_issuer]
+}
+
+# Threat: a scope or role that matches nothing. scp is space-delimited, so a value with a space,
+# or an empty one, would refuse every external token without saying why.
+run "trusted_issuer_refuses_a_scope_with_a_space" {
+  command = plan
+
+  variables {
+    identity_binding   = "oidc"
+    oidc_tenant_id     = "11111111-2222-3333-4444-555555555555"
+    oidc_client_id     = "bff-client-id"
+    oidc_client_secret = "s3cret"
+    oidc_redirect_uri  = "https://app.example.com/api/auth/callback"
+    api_image          = "masterly.azurecr.io/release/api:v0.139.0"
+    trusted_issuer = {
+      api = { scope = "Masterly.Access Masterly.Admin", app_role = "Masterly.Service" }
+      mcp = { audience = "66666666-7777-8888-9999-000000000000", scope = "Mcp.Access", app_role = "Mcp.Service" }
+    }
+  }
+
+  expect_failures = [var.trusted_issuer]
+}
+
+run "trusted_issuer_refuses_an_empty_app_role" {
+  command = plan
+
+  variables {
+    identity_binding   = "oidc"
+    oidc_tenant_id     = "11111111-2222-3333-4444-555555555555"
+    oidc_client_id     = "bff-client-id"
+    oidc_client_secret = "s3cret"
+    oidc_redirect_uri  = "https://app.example.com/api/auth/callback"
+    api_image          = "masterly.azurecr.io/release/api:v0.139.0"
+    trusted_issuer = {
+      api = { scope = "Masterly.Access", app_role = "Masterly.Service" }
+      mcp = { audience = "66666666-7777-8888-9999-000000000000", scope = "Mcp.Access", app_role = "" }
+    }
+  }
+
+  expect_failures = [var.trusted_issuer]
+}
+
+# The delegated scope may be left out. The entry then carries an empty scope, which the api
+# matches against nothing, so no person's token passes; a service token is checked for
+# api.app_role as before.
+run "trusted_issuer_without_an_api_scope_writes_an_empty_one" {
+  command = plan
+
+  variables {
+    identity_binding   = "oidc"
+    oidc_tenant_id     = "11111111-2222-3333-4444-555555555555"
+    oidc_client_id     = "bff-client-id"
+    oidc_client_secret = "s3cret"
+    oidc_redirect_uri  = "https://app.example.com/api/auth/callback"
+    api_image          = "masterly.azurecr.io/release/api:v0.139.0"
+    trusted_issuer = {
+      api = { app_role = "Masterly.Service" }
+      mcp = { audience = "66666666-7777-8888-9999-000000000000", scope = "Mcp.Access", app_role = "Mcp.Service" }
+    }
+  }
+
+  assert {
+    condition     = jsondecode(local.api_env["MASTERLY_TRUSTED_ISSUERS"])[0].api == { audience = "bff-client-id", scope = "", app_role = "Masterly.Service" }
+    error_message = "With api.scope left out, the entry's api part must carry an empty scope, with the audience and app role as before."
+  }
+}
+
+# Threat: an empty string as a second way to leave the scope out, easy to write by mistake for a
+# value meant to be filled in. Only null leaves it out.
+run "trusted_issuer_refuses_an_empty_api_scope" {
+  command = plan
+
+  variables {
+    identity_binding   = "oidc"
+    oidc_tenant_id     = "11111111-2222-3333-4444-555555555555"
+    oidc_client_id     = "bff-client-id"
+    oidc_client_secret = "s3cret"
+    oidc_redirect_uri  = "https://app.example.com/api/auth/callback"
+    api_image          = "masterly.azurecr.io/release/api:v0.139.0"
+    trusted_issuer = {
+      api = { scope = "", app_role = "Masterly.Service" }
+      mcp = { audience = "66666666-7777-8888-9999-000000000000", scope = "Mcp.Access", app_role = "Mcp.Service" }
+    }
+  }
+
+  expect_failures = [var.trusted_issuer]
+}
+
+# Entra v2.0 access tokens carry the client ID GUID in aud, never the api:// URI.
+run "trusted_issuer_refuses_an_mcp_audience_that_is_not_a_guid" {
+  command = plan
+
+  variables {
+    identity_binding   = "oidc"
+    oidc_tenant_id     = "11111111-2222-3333-4444-555555555555"
+    oidc_client_id     = "bff-client-id"
+    oidc_client_secret = "s3cret"
+    oidc_redirect_uri  = "https://app.example.com/api/auth/callback"
+    api_image          = "masterly.azurecr.io/release/api:v0.139.0"
+    trusted_issuer = {
+      api = { scope = "Masterly.Access", app_role = "Masterly.Service" }
+      mcp = { audience = "api://masterly-mcp", scope = "Mcp.Access", app_role = "Mcp.Service" }
+    }
+  }
+
+  expect_failures = [var.trusted_issuer]
+}
+
+# Threat: a widened issuer. A multitenant authority would let any tenant's tokens bind.
+run "trusted_issuer_refuses_a_multitenant_issuer" {
+  command = plan
+
+  variables {
+    identity_binding     = "oidc"
+    oidc_allowed_issuers = "https://login.microsoftonline.com/organizations/v2.0"
+    oidc_audience        = "api-client-id"
+    oidc_jwks_uri        = "https://login.microsoftonline.com/organizations/discovery/v2.0/keys"
+    oidc_client_id       = "bff-client-id"
+    oidc_client_secret   = "s3cret"
+    oidc_authority       = "https://login.microsoftonline.com/organizations/v2.0"
+    oidc_redirect_uri    = "https://app.example.com/api/auth/callback"
+    api_image            = "masterly.azurecr.io/release/api:v0.139.0"
+    trusted_issuer = {
+      api = { scope = "Masterly.Access", app_role = "Masterly.Service" }
+      mcp = { audience = "66666666-7777-8888-9999-000000000000", scope = "Mcp.Access", app_role = "Mcp.Service" }
+    }
+  }
+
+  expect_failures = [azurerm_resource_group.aca]
+}
+
+# Threat: a second issuer. oidc_allowed_issuers may list several for ca-api's own tokens, but the
+# trusted issuer is one tenant.
+run "trusted_issuer_refuses_two_issuers" {
+  command = plan
+
+  variables {
+    identity_binding     = "oidc"
+    oidc_allowed_issuers = "https://login.microsoftonline.com/11111111-2222-3333-4444-555555555555/v2.0,https://login.microsoftonline.com/99999999-2222-3333-4444-555555555555/v2.0"
+    oidc_audience        = "api-client-id"
+    oidc_jwks_uri        = "https://login.microsoftonline.com/11111111-2222-3333-4444-555555555555/discovery/v2.0/keys"
+    oidc_client_id       = "bff-client-id"
+    oidc_client_secret   = "s3cret"
+    oidc_authority       = "https://login.microsoftonline.com/11111111-2222-3333-4444-555555555555/v2.0"
+    oidc_redirect_uri    = "https://app.example.com/api/auth/callback"
+    api_image            = "masterly.azurecr.io/release/api:v0.139.0"
+    trusted_issuer = {
+      api = { scope = "Masterly.Access", app_role = "Masterly.Service" }
+      mcp = { audience = "66666666-7777-8888-9999-000000000000", scope = "Mcp.Access", app_role = "Mcp.Service" }
+    }
+  }
+
+  expect_failures = [azurerm_resource_group.aca]
+}
+
+# Threat: keys from anywhere but the tenant. A token signed by any key at oidc_jwks_uri verifies.
+run "trusted_issuer_refuses_keys_that_are_not_the_tenants" {
+  command = plan
+
+  variables {
+    identity_binding   = "oidc"
+    oidc_tenant_id     = "11111111-2222-3333-4444-555555555555"
+    oidc_jwks_uri      = "https://login.microsoftonline.com/organizations/discovery/v2.0/keys"
+    oidc_client_id     = "bff-client-id"
+    oidc_client_secret = "s3cret"
+    oidc_redirect_uri  = "https://app.example.com/api/auth/callback"
+    api_image          = "masterly.azurecr.io/release/api:v0.139.0"
+    trusted_issuer = {
+      api = { scope = "Masterly.Access", app_role = "Masterly.Service" }
+      mcp = { audience = "66666666-7777-8888-9999-000000000000", scope = "Mcp.Access", app_role = "Mcp.Service" }
+    }
+  }
+
+  expect_failures = [azurerm_resource_group.aca]
+}
+
+# The binding of service accounts to the trusted issuer is in api v0.139.0; the file's v0.138.0
+# reads the variable but binds no account to it.
+run "trusted_issuer_refuses_an_api_image_below_its_floor" {
+  command = plan
+
+  variables {
+    identity_binding   = "oidc"
+    oidc_tenant_id     = "11111111-2222-3333-4444-555555555555"
+    oidc_client_id     = "bff-client-id"
+    oidc_client_secret = "s3cret"
+    oidc_redirect_uri  = "https://app.example.com/api/auth/callback"
+    trusted_issuer = {
+      api = { scope = "Masterly.Access", app_role = "Masterly.Service" }
+      mcp = { audience = "66666666-7777-8888-9999-000000000000", scope = "Mcp.Access", app_role = "Mcp.Service" }
+    }
+  }
+
+  expect_failures = [azurerm_resource_group.aca]
+}
+
+# One list feeds both validators (ADR 0117): with trusted_issuer set, ca-edge accepts the audiences
+# ca-api trusts the tenant's tokens for, and edge.jwt_authn.audiences may be left out.
+run "trusted_issuer_supplies_the_edge_audiences" {
+  command = plan
+
+  variables {
+    identity_binding      = "oidc"
+    oidc_tenant_id        = "11111111-2222-3333-4444-555555555555"
+    oidc_client_id        = "bff-client-id"
+    oidc_client_secret    = "s3cret"
+    oidc_redirect_uri     = "https://app.example.com/api/auth/callback"
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    api_image             = "masterly.azurecr.io/release/api:v0.139.0"
+    edge                  = { jwt_authn = {} }
+    trusted_issuer = {
+      api = { scope = "Masterly.Access", app_role = "Masterly.Service" }
+      mcp = { audience = "66666666-7777-8888-9999-000000000000", scope = "Mcp.Access", app_role = "Mcp.Service" }
+    }
+  }
+
+  assert {
+    condition     = one(values(one([for f in local.edge_envoy_config.static_resources.listeners[0].filter_chains[0].filters[0].typed_config.http_filters : f.typed_config if f.name == "envoy.filters.http.jwt_authn"]).providers)).audiences == tolist(["bff-client-id", "66666666-7777-8888-9999-000000000000"])
+    error_message = "With trusted_issuer set, ca-edge's audiences must be oidc_audience and trusted_issuer.mcp.audience, exactly."
+  }
+}
+
+# Threat: an edge that lists only the API's audience would answer 403 to every MCP token the
+# trusted issuer grants, before ca-api sees it. A list that differs is refused, not ignored.
+run "trusted_issuer_refuses_an_edge_audience_list_that_lacks_one" {
+  command = plan
+
+  variables {
+    identity_binding      = "oidc"
+    oidc_tenant_id        = "11111111-2222-3333-4444-555555555555"
+    oidc_client_id        = "bff-client-id"
+    oidc_client_secret    = "s3cret"
+    oidc_redirect_uri     = "https://app.example.com/api/auth/callback"
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    api_image             = "masterly.azurecr.io/release/api:v0.139.0"
+    edge                  = { jwt_authn = { audiences = ["bff-client-id"] } }
+    trusted_issuer = {
+      api = { scope = "Masterly.Access", app_role = "Masterly.Service" }
+      mcp = { audience = "66666666-7777-8888-9999-000000000000", scope = "Mcp.Access", app_role = "Mcp.Service" }
+    }
+  }
+
+  expect_failures = [azurerm_container_app.edge]
+}
+
+# Threat: an extra audience, Microsoft Graph's here, would let the tenant's tokens for another
+# resource through the edge.
+run "trusted_issuer_refuses_an_edge_audience_list_with_another" {
+  command = plan
+
+  variables {
+    identity_binding      = "oidc"
+    oidc_tenant_id        = "11111111-2222-3333-4444-555555555555"
+    oidc_client_id        = "bff-client-id"
+    oidc_client_secret    = "s3cret"
+    oidc_redirect_uri     = "https://app.example.com/api/auth/callback"
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    api_image             = "masterly.azurecr.io/release/api:v0.139.0"
+    edge                  = { jwt_authn = { audiences = ["bff-client-id", "66666666-7777-8888-9999-000000000000", "00000003-0000-0000-c000-000000000000"] } }
+    trusted_issuer = {
+      api = { scope = "Masterly.Access", app_role = "Masterly.Service" }
+      mcp = { audience = "66666666-7777-8888-9999-000000000000", scope = "Mcp.Access", app_role = "Mcp.Service" }
+    }
+  }
+
+  expect_failures = [azurerm_container_app.edge]
+}
+
+run "trusted_issuer_takes_an_edge_audience_list_that_names_the_same_two" {
+  command = plan
+
+  variables {
+    identity_binding      = "oidc"
+    oidc_tenant_id        = "11111111-2222-3333-4444-555555555555"
+    oidc_audience         = "aaaaaaaa-2222-3333-4444-555555555555"
+    oidc_client_id        = "bff-client-id"
+    oidc_client_secret    = "s3cret"
+    oidc_redirect_uri     = "https://app.example.com/api/auth/callback"
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    api_image             = "masterly.azurecr.io/release/api:v0.139.0"
+    edge                  = { jwt_authn = { audiences = ["AAAAAAAA-2222-3333-4444-555555555555", "66666666-7777-8888-9999-00000000000A"] } }
+    trusted_issuer = {
+      api = { scope = "Masterly.Access", app_role = "Masterly.Service" }
+      mcp = { audience = "66666666-7777-8888-9999-00000000000a", scope = "Mcp.Access", app_role = "Mcp.Service" }
+    }
+  }
+
+  assert {
+    condition     = contains(keys(local.api_env), "MASTERLY_TRUSTED_ISSUERS")
+    error_message = "With the edge listing both audiences the trusted issuer must plan, and be written."
+  }
+
+  assert {
+    condition     = one(values(one([for f in local.edge_envoy_config.static_resources.listeners[0].filter_chains[0].filters[0].typed_config.http_filters : f.typed_config if f.name == "envoy.filters.http.jwt_authn"]).providers)).audiences == tolist(["aaaaaaaa-2222-3333-4444-555555555555", "66666666-7777-8888-9999-00000000000a"])
+    error_message = "ca-edge must use the audiences trusted_issuer gives, not the list's own spelling."
+  }
+}

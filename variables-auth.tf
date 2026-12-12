@@ -1,4 +1,5 @@
-# Inputs read by auth.tf: the OIDC identity provider, the break-glass owner and the BFF's DPoP key.
+# Inputs read by auth.tf: the OIDC identity provider, the trusted issuer of external tokens, the
+# break-glass owner and the BFF's DPoP key.
 
 variable "oidc_tenant_id" {
   type        = string
@@ -52,6 +53,47 @@ variable "oidc_redirect_uri" {
       )
     )
     error_message = "oidc_redirect_uri must be an https:// URL on frontend_custom_domain.hostname, with no user information (@) in its authority, when both are set; leave oidc_redirect_uri null and the module derives https://<hostname>/api/auth/callback."
+  }
+}
+
+variable "trusted_issuer" {
+  type = object({
+    api = object({
+      scope    = optional(string)
+      app_role = string
+    })
+    mcp = object({
+      audience = string
+      scope    = string
+      app_role = string
+    })
+  })
+  default     = null
+  description = "The issuer whose access tokens the api trusts from outside the install (ADR 0117): your Entra tenant, for service accounts bound to your own Entra clients and for the MCP server. Null (the default) writes nothing, as before this input existed: MASTERLY_TRUSTED_ISSUERS stays unset, the api trusts no external token, and from api v0.139.0, with identity_binding = \"oidc\", no service account can be created, because a new account must name a trusted issuer. Set it and ca-api (and ca-workers, which reads the api's settings) gets MASTERLY_TRUSTED_ISSUERS with one entry, the install's Entra tenant: its issuer and signing keys are oidc_allowed_issuers and oidc_jwks_uri, and the plan is refused unless they are the single https://login.microsoftonline.com/<tenant GUID>/v2.0 and that tenant's https://login.microsoftonline.com/<tenant GUID>/discovery/v2.0/keys, as oidc_tenant_id sets them (the rule edge.jwt_authn holds too). The API's audience is oidc_audience, by default oidc_client_id. api.scope (optional): the delegated scope the API's app registration exposes, which a person's token must carry in scp. Left out (null), the entry's scope is empty, which matches no token, so the api accepts no person's token from your tenant until you set it; up to api v0.144.0 no published route accepts one anyway. api.app_role: the app role each service account's client is granted on that registration, which its token must carry in roles. mcp.audience: the MCP server's application (client) ID, a GUID, as Entra v2.0 tokens carry it in aud. mcp.scope and mcp.app_role: as for the API, on the MCP server's registration. Each scope and role is the value Entra puts in the token (a scope's name, not its api:// URI; an app role's value, not its display name), with no spaces. Needs identity_binding = \"oidc\" and api v0.139.0 or later, which the plan checks. With edge.jwt_authn set, ca-edge accepts exactly these two audiences, the REST API's (oidc_audience) and mcp.audience: leave edge.jwt_authn.audiences out, or list the same two, or the plan is refused. Before you set it on an install with service accounts created on an api older than v0.139.0: those accounts name no issuer, and once it is set their tokens, which your tenant issues, are matched only to an account bound to that issuer and client, so every call they make is refused with 401 from the apply on. Their clients cannot be bound again (a client id belongs to one account, revoked or not), so after the apply register a new client for each, grant it api.app_role, create its service account with your tenant's issuer, move the integration to it and revoke the old account. See docs/identity.md, \"Trusted issuer\"."
+
+  validation {
+    condition     = var.trusted_issuer == null || var.identity_binding == "oidc"
+    error_message = "trusted_issuer needs identity_binding = \"oidc\": it trusts your Entra tenant's tokens, which only the oidc binding verifies. Set identity_binding = \"oidc\" with its oidc_* inputs, or leave trusted_issuer unset."
+  }
+
+  # A scope or role that is empty, or carries a space, matches nothing in a token (scp is
+  # space-delimited), so every external token would be refused. api.scope alone may be left out
+  # (null): the entry then carries an empty scope on purpose, so no person's token passes, while
+  # service tokens are checked for api.app_role as before. Given, it is held to the same rule, so an
+  # empty string is not a second way to leave it out.
+  validation {
+    condition = var.trusted_issuer == null ? true : alltrue([
+      for value in concat(
+        var.trusted_issuer.api.scope == null ? [] : [var.trusted_issuer.api.scope],
+        [var.trusted_issuer.api.app_role, var.trusted_issuer.mcp.scope, var.trusted_issuer.mcp.app_role],
+      ) : can(regex("^\\S+$", value))
+    ])
+    error_message = "trusted_issuer's api.app_role, mcp.scope and mcp.app_role, and api.scope when given, must each be one non-empty value with no spaces: the scope's name as Entra puts it in scp (not its api:// URI) and the app role's value as it puts it in roles (not its display name). To accept no person's token, leave api.scope out rather than empty."
+  }
+
+  validation {
+    condition     = var.trusted_issuer == null ? true : can(regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", var.trusted_issuer.mcp.audience))
+    error_message = "trusted_issuer.mcp.audience must be the MCP server's application (client) ID, a GUID: Entra v2.0 access tokens carry it in aud, never the application ID URI (api://...)."
   }
 }
 
