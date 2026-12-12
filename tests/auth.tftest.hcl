@@ -129,11 +129,13 @@ run "a_weak_retired_session_secret_is_rejected" {
 }
 
 # --- The BFF shared secret ----------------------------------------------------------------
-# A break-glass attempt made in the GUI reaches the api from the frontend's BFF, so the api
-# attributes it to the browser's address only when the BFF presents MASTERLY_BFF_SHARED_SECRET
-# and the api holds the same value. Unset on either app, every GUI attempt shares the frontend
-# replica's throttle window. The module generates the value and sets it on exactly those two
-# apps, as a secret reference on both.
+# The sign-in page's public reads, and a break-glass attempt made in the GUI, reach the api from
+# the frontend's BFF, so the api attributes them to the browser's address only when the BFF
+# presents MASTERLY_BFF_SHARED_SECRET and the api holds the same value. Unset on either app, every
+# browser behind a frontend replica shares that replica's window for the sign-in reads and its
+# throttle window for break-glass. The sign-in reads are on every install, so the module
+# generates the value on every install and sets it on exactly those two apps, as a secret
+# reference on both.
 
 run "bff_shared_secret_reaches_the_api_and_the_frontend_and_nothing_else" {
   command = plan

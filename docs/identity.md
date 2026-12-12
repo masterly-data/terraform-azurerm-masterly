@@ -18,9 +18,10 @@ the frontend, and the workload identity each role runs as (ADR 0120 §6).
   inside the api image with `python -m masterly_app.core.breakglass_credential`, never the
   secret and never a sha256 digest, which the api refuses at startup. A break-glass attempt
   made in the GUI is throttled by the browser's address rather than the frontend's, through
-  the [BFF shared secret](../README.md#the-bff-shared-secret) the module generates. Break-glass signs in
-  as `breakglass_owner_email`, which defaults to `initial_owner_email` once a hash is set:
-  that address becomes the first Owner, and break-glass admits only an existing Owner. See
+  the [BFF shared secret](#the-bff-shared-secret-masterly_bff_shared_secret) the module
+  generates. Break-glass signs in as `breakglass_owner_email`, which defaults to
+  `initial_owner_email` once a hash is set: that address becomes the first Owner, and
+  break-glass admits only an existing Owner. See
   [Access and identity](https://masterlydata.com/docs/self-hosted/install/#access-and-identity).
 
   `oidc_allowed_issuers` normally holds **one** entry — this install's own issuer. Every
@@ -276,8 +277,9 @@ the api's gate. The application still authenticates every caller as `identity_bi
 - **The module wires both ends of the token.** With the switch on, `ca-frontend` gets
   `MASTERLY_API_AUDIENCE` (`builtin_auth.client_id`) and `AZURE_CLIENT_ID` (its own identity's
   client id, so a token request is not ambiguous when `registry_identity_id` gives it a second
-  identity), and requests the token for that audience. `ca-api`, and `ca-workers`, which shares its
-  environment, get the trust the application verifies the token against (ADR 0119):
+  identity), and requests the token for that audience. `ca-api`, `ca-workers`, which shares its
+  environment, and each worker pool (`worker_pools`), whose env is `ca-api`'s, get the trust the
+  application verifies the token against (ADR 0119):
   `MASTERLY_WORKLOAD_ISSUER` (the gate's `https://login.microsoftonline.com/<tenant>/v2.0`),
   `MASTERLY_WORKLOAD_JWKS_URI` (`…/<tenant>/discovery/v2.0/keys`),
   `MASTERLY_WORKLOAD_API_AUDIENCE` (the same audience), `MASTERLY_WORKLOAD_FRONTEND_CLIENT_ID`,
@@ -302,9 +304,11 @@ the api's gate. The application still authenticates every caller as `identity_bi
   `alert_action_group_id`, does not need `enable_diagnostics`, and also counts the application's
   own 401s, which are occasional and sit below the threshold.
 - **Nothing else moves.** `ca-api` carries `builtin_auth_client_secret` whenever `builtin_auth` is
-  set, so turning the switch on or off changes the env above, a new revision of each of the three
-  apps (four with `ca-serve`), and the api's `authConfigs/current` (`module.masterly.azapi_resource.builtin_auth["api"]`,
-  the address 0.19.0 and 0.19.1 used), and nothing else on them.
+  set, so turning the switch on or off changes the env above, a new revision of each app that
+  carries it (`ca-frontend`, `ca-api` and `ca-workers`, or each worker pool in place of
+  `ca-workers`, and `ca-serve` where it runs), and the api's `authConfigs/current`
+  (`module.masterly.azapi_resource.builtin_auth["api"]`, the address 0.19.0 and 0.19.1 used), and
+  nothing else on them.
 - **The recovery fallback turns it off too.** While `builtin_auth_recovery_until` is open, at most
   60 minutes and only behind a network restriction, it turns this gate off along with
   `ca-frontend`'s, so that under an Entra outage a caller reaches `ca-api` with the application's
@@ -522,6 +526,55 @@ for it; the same provider starts the [migrate job](data-plane.md#the-migrate-job
 requires that provider whether or not you set `builtin_auth`, so an
 air-gapped install mirrors it alongside azurerm, random, tls and time.
 
+### The BFF shared secret (`MASTERLY_BFF_SHARED_SECRET`)
+
+Some calls do not reach the `api` from the browser. The browser asks the frontend's BFF, and the
+BFF calls the `api` server-side, so on its own the `api` sees a frontend replica's address. Two
+limits in the `api` are keyed on the caller's address, and both would then lump every browser
+behind a replica together:
+
+- **The sign-in page's public reads.** Before anyone signs in, the sign-in page asks the `api`
+  for the Organization the install is bound to and for its sign-in logo, and once a person has
+  chosen an Organization, for that Organization's logo. The `api` limits these reads per client,
+  and a browser keeps each answer for five minutes. Keyed on the replica, all browsers would
+  share one window, and past it the reads are refused and the sign-in page shows without the
+  Organization's logo. This applies on every install, whether or not break-glass is armed, which
+  is why the module sets the secret on every install.
+- **A break-glass sign-in made in the GUI**, once `breakglass_secret_hash` is set. Its throttle
+  and audit record are keyed on the address, so every GUI attempt would share one throttle
+  window: a few wrong guesses from anyone would throttle the genuine break-glass sign-in through
+  the GUI as well, and the audit record would name the replica rather than the person.
+
+The module generates a secret for this (`random_password.bff_shared_secret`) and sets it as
+`MASTERLY_BFF_SHARED_SECRET` on `ca-api` and `ca-frontend`, and on no other app, as a Container
+App secret (a Key Vault reference with `enable_key_vault`). The BFF states the browser's address
+and presents the secret; the `api` believes that address only on a request carrying the same
+value, so a caller who does not hold it cannot choose its own address, whether it reaches the
+`api` through the BFF or through `edge_url`.
+
+The break-glass use needs `api` image `v0.133.4` or later and `frontend` image `v0.139.0` or
+later. With an older image on either app the variable reaches the container and nothing reads
+it, and GUI attempts are throttled per frontend replica as before. The sign-in reads arrive with
+`api` image `v0.139.0` and `frontend` image `v0.152.0`, and carry the browser's address from
+those images on.
+
+To rotate it, replace it:
+
+```bash
+terraform apply -replace=random_password.bff_shared_secret
+```
+
+One apply gives both apps the new value, but they do not start using it at the same moment:
+without the vault each app rolls to a new revision of its own, and with `enable_key_vault` each
+picks the value up from its versionless reference within about 30 minutes. While the two hold
+different values the `api` ignores the BFF's statement and attributes these calls to the
+frontend replica, as it did before this secret existed. Nothing is refused because the values
+differ, but until both apps hold the new value every browser behind a replica shares one window
+again: on a busy sign-in page the reads past that window are refused and the page shows without
+the Organization's logo, and GUI break-glass attempts share one throttle window. There is no
+second step: unlike the session secret, nothing is signed with it, so nothing issued under the
+old value has to keep working.
+
 ### The BFF's DPoP key (`enable_bff_dpop_key`)
 
 The frontend's BFF proves possession of a key (DPoP) on every call it makes to the api for a
@@ -565,10 +618,10 @@ signed-in user, and the api binds each session to the key that proved its sign-i
 - **Two more providers.** The key and its timers use `hashicorp/tls` and `hashicorp/time`. The module
   requires both whether or not the input is on, so a calling configuration's `terraform init`
   installs them, and an air-gapped install mirrors them.
-- **The api's replay cache.** The api keeps a cache of DPoP proofs it has seen. Its target is Azure
-  Managed Redis (`enable_redis` with `redis_offering = "managed"`); without Redis the cache is in
-  memory and allowed on one api replica only, which is why `api_max_replicas > 1` requires
-  `enable_redis`.
+- **The api's replay cache.** The api keeps a cache of DPoP proofs it has seen. With
+  `enable_redis` it is held in the install's Redis, on either `redis_offering`, so every api
+  replica sees the same proofs; without Redis the cache is in memory and allowed on one api
+  replica only, which is why `api_max_replicas > 1` requires `enable_redis`.
 
 ## Workload identities: one per role (ADR 0120 §6)
 
