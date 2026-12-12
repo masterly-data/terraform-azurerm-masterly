@@ -44,6 +44,43 @@ run "open_ingress_dev_identity_is_rejected" {
   expect_failures = [var.identity_binding]
 }
 
+# Threat: an allowlist that names every address is as open as an empty one.
+run "dev_identity_with_an_allowlist_of_every_address_is_rejected" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["0.0.0.0/0"]
+  }
+
+  expect_failures = [var.identity_binding]
+}
+
+# So are ranges that only together cover the whole IPv4 space.
+run "dev_identity_with_ranges_that_cover_every_address_is_rejected" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["0.0.0.0/1", "128.0.0.0/1"]
+  }
+
+  expect_failures = [var.identity_binding]
+}
+
+# Not an over-refusal: a broad list that leaves addresses out is accepted. A duplicate and a
+# range inside another count once, so the half twice and a /8 within it do not add up to everyone.
+run "dev_identity_accepts_a_broad_allowlist_that_leaves_addresses_out" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["0.0.0.0/1", "0.0.0.0/1", "10.0.0.0/8", "198.51.100.0/24"]
+  }
+
+  assert {
+    condition     = !local.allowlist_admits_everyone.ingress && module.frontend.ingress_allowed_ip_ranges == ["0.0.0.0/1", "0.0.0.0/1", "10.0.0.0/8", "198.51.100.0/24"]
+    error_message = "A list that leaves 128.0.0.0/1 out must not count as admitting every address, and ca-frontend must carry it as given."
+  }
+}
+
 # Guard: oidc requires both the backend verification half and the BFF client half.
 run "half_configured_oidc_is_rejected" {
   command = plan
@@ -129,11 +166,13 @@ run "a_weak_retired_session_secret_is_rejected" {
 }
 
 # --- The BFF shared secret ----------------------------------------------------------------
-# A break-glass attempt made in the GUI reaches the api from the frontend's BFF, so the api
-# attributes it to the browser's address only when the BFF presents MASTERLY_BFF_SHARED_SECRET
-# and the api holds the same value. Unset on either app, every GUI attempt shares the frontend
-# replica's throttle window. The module generates the value and sets it on exactly those two
-# apps, as a secret reference on both.
+# The sign-in page's public reads, and a break-glass attempt made in the GUI, reach the api from
+# the frontend's BFF, so the api attributes them to the browser's address only when the BFF
+# presents MASTERLY_BFF_SHARED_SECRET and the api holds the same value. Unset on either app, every
+# browser behind a frontend replica shares that replica's window for the sign-in reads and its
+# throttle window for break-glass. The sign-in reads are on every install, so the module
+# generates the value on every install and sets it on exactly those two apps, as a secret
+# reference on both.
 
 run "bff_shared_secret_reaches_the_api_and_the_frontend_and_nothing_else" {
   command = plan

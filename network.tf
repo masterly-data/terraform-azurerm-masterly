@@ -374,8 +374,9 @@ resource "azurerm_network_security_group" "private_endpoints" {
 # else; every group ends in the same explicit deny as the two above, for the same reason.
 #
 #   front    80 and 443 from the internet, or from VirtualNetwork when the environment has an
-#            internal load balancer. External, its only narrower filter is the apps' own
-#            ingress allowlist (ingress_allowed_cidrs), as for snet-aca above.
+#            internal load balancer, once ca-frontend and ca-edge run there; no caller before.
+#            External, its only narrower filter is the apps' own ingress allowlist
+#            (ingress_allowed_cidrs), as for snet-aca above.
 #   app      443 from the front subnet only. Never VirtualNetwork, which would admit every
 #            peered network and on-premises range besides the front.
 #   workers  no caller at all.
@@ -386,13 +387,19 @@ resource "azurerm_network_security_group" "private_endpoints" {
 # Apps" (https://learn.microsoft.com/azure/container-apps/firewall-integration) lists both;
 # without them the deny takes the environment offline.
 locals {
+  # The front admits its callers only while the module runs something there: ca-frontend and
+  # ca-edge, which move there together (frontend_environment and edge_environment = "front",
+  # variables-core.tf). Until then it holds no app, and ingress_allowed_cidrs, a restriction on
+  # each app, narrows nothing on it, so its group admits the platform's traffic alone.
+  front_environment_serves = var.frontend_environment == "front" || var.edge_environment == "front"
+
   env_subnet_callers = {
-    front = [{
+    front = local.front_environment_serves ? [{
       name        = "allow-app-ingress"
       source      = var.aca_internal_load_balancer ? "VirtualNetwork" : "Internet"
       ports       = ["80", "443", "31080", "31443"]
       description = "Reach the front environment's apps; ingress_allowed_cidrs narrows it further at the Container Apps edge."
-    }]
+    }] : []
     app = [{
       name        = "allow-https-from-front"
       source      = try(local.env_subnet_prefixes["front"], null)

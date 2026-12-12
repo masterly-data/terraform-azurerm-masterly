@@ -243,12 +243,13 @@ jobs:
 
       # cut-release.yml runs this gate before it creates a tag, the one step in this repository
       # that cannot be undone — so it is proven on every pull request, not first on a release.
-      - name: The release gate still refuses an unverified commit or an existing tag
+      - name: The release gate still refuses a forged, non-Stable or withdrawn ring record, an unverified commit or an existing tag
         run: python3 scripts/release_gate.py --selftest
 
-      # cut-release.yml's `images` job runs this check, with the `release` Environment's pull-only
-      # registry token, before it creates a tag. Here it runs against a fake registry only, with no
-      # credential, so a change that stops it refusing a missing image goes red on the pull request.
+      # cut-release.yml's `images` job runs this check before it creates a tag, with the pull-only
+      # registry token from the `production` Environment, which holds the release values. Here it
+      # runs against a fake registry only, with no credential, so a change that stops it refusing a
+      # missing image goes red on the pull request.
       - name: The release-image check still refuses a missing image or a moved tag
         run: python3 scripts/check_release_images.py --selftest
 

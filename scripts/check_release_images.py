@@ -289,7 +289,7 @@ def _credential_refused(name: str, status: int, doing: str) -> Refused:
     return Refused(
         f"the registry refused the credential {NAME_ENV}={name!r} (HTTP {status}) while "
         f"{doing}. That is no answer about the images, so none is given: check that the "
-        f"`release` Environment's variable {NAME_ENV} and secret {PASSWORD_ENV} hold a current "
+        f"`production` Environment's variable {NAME_ENV} and secret {PASSWORD_ENV} hold a current "
         f"token on the {SCOPE_MAP} scope map."
     )
 
@@ -385,8 +385,8 @@ def run(manifest_path: str, registry: str, environ: dict, send: Send, out: TextI
 
         missing = [
             what for what, value in (
-                (f"the `release` Environment variable {NAME_ENV}", environ.get(NAME_ENV, "")),
-                (f"the `release` Environment secret {PASSWORD_ENV}", environ.get(PASSWORD_ENV, "")),
+                (f"the `production` Environment variable {NAME_ENV}", environ.get(NAME_ENV, "")),
+                (f"the `production` Environment secret {PASSWORD_ENV}", environ.get(PASSWORD_ENV, "")),
             ) if not value
         ]
         if missing:
@@ -394,7 +394,7 @@ def run(manifest_path: str, registry: str, environ: dict, send: Send, out: TextI
                 f"{' and '.join(missing)} {'is' if len(missing) == 1 else 'are'} not set, so the "
                 f"registry cannot be read. The check is never skipped: no tag is created until it "
                 f"passes. Set the pull-only token on the {SCOPE_MAP} scope map as "
-                f"docs/releasing.md, 'The release Environment', describes."
+                f"docs/releasing.md, 'The production Environment', describes."
             )
 
         client = Registry(registry, environ[NAME_ENV], environ[PASSWORD_ENV], send)
@@ -606,15 +606,15 @@ def _selftest_scenarios() -> list[tuple]:
         ("no qualifying older release: previous is none, and stable is still checked",
          alone, env, _FakeRegistry(both_there), 0,
          ["previous  none", f"check     {REG}/release/api@{_d('a')}"], ["::error::", _d("c")]),
-        ("the token name is unset: fails naming the release Environment variable",
+        ("the token name is unset: fails naming the production Environment variable",
          two, no_name, _FakeRegistry(both_there), 1,
-         [f"::error::the `release` Environment variable {NAME_ENV} is not set"], ["add-mask"]),
-        ("the password is unset: fails naming the release Environment secret",
+         [f"::error::the `production` Environment variable {NAME_ENV} is not set"], ["add-mask"]),
+        ("the password is unset: fails naming the production Environment secret",
          two, no_password, _FakeRegistry(both_there), 1,
-         [f"::error::the `release` Environment secret {PASSWORD_ENV} is not set"], ["add-mask"]),
+         [f"::error::the `production` Environment secret {PASSWORD_ENV} is not set"], ["add-mask"]),
         ("both are unset: fails naming both",
          two, {}, _FakeRegistry(both_there), 1,
-         [f"variable {NAME_ENV} and the `release` Environment secret {PASSWORD_ENV} are not set"],
+         [f"variable {NAME_ENV} and the `production` Environment secret {PASSWORD_ENV} are not set"],
          ["add-mask"]),
         ("a refused credential (401) fails naming the credential, not an image",
          two, {**env, PASSWORD_ENV: "wrong"}, _FakeRegistry(both_there), 1,

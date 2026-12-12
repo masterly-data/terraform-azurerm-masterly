@@ -234,7 +234,7 @@ that does not resolve, or a tag at a digest the entry does not record, fails the
 reads the registry with the ACR token `pull-ci-cut-release` on the `pull-product-images` scope
 map, pull-only on `release/api` and `release/frontend` (it reads no per-role image except `serve`, and
 `serve` only when a channel's release names it; the scope map must list `release/serve` before such
-a release is cut, because the check asks for that scope only then), held by the `release` Environment: the
+a release is cut, because the check asks for that scope only then), held by the `production` Environment: the
 variable `RELEASE_ACR_TOKEN_NAME` and the secret `RELEASE_ACR_TOKEN_PASSWORD`. With either unset
 the job fails, naming it. The same check by hand, with the token's password read without echo:
 

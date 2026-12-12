@@ -356,7 +356,7 @@ check, and a rebuilt app, both go by.
 | Redis (opt-in, ADR 0066 + ADR 0071) | The multi-replica session registry (`MASTERLY_SESSION_REGISTRY=redis`; the URL rides as a Container App secret, keyless on `redis_auth = "entra"` — [authentication](docs/data-plane.md#authentication-to-the-starter-server-and-redis)). `enable_redis = true` also requires **`redis_offering`**, which has no default: `"managed"` = **Azure Managed Redis** (`Microsoft.Cache/redisEnterprise`, `Balanced_B0` by default, private DNS zone `privatelink.redis.azure.net`) — creatable by any tenant, and the only choice that works if your organization has never run an Azure Cache for Redis instance; `"cache"` = **Azure Cache for Redis** (`Microsoft.Cache/redis`, Basic/Standard/Premium, zone `privatelink.redis.cache.windows.net`) — creation blocked for new customers since 1 April 2026, retired 30 September 2028, kept only so an existing instance is not destroyed. Either way: **public network access disabled**, reachable only via a **private endpoint** mirroring the starter Postgres. Unlocks `api_max_replicas > 1`. Budget tens of minutes for the first apply — Azure-side provisioning dominates. |
 | Registry private endpoint (opt-in) | `registry_private_endpoint`: a private endpoint to your registry (`acr_id`, `registry` subresource) on the private-endpoints subnet, with a `privatelink.azurecr.io` private DNS zone linked to the VNet, so the identity modes pull over the VNet. See [The registry over a private endpoint](#the-registry-over-a-private-endpoint). |
 | `ca-workers` (opt-in, ADR 0066) | The dedicated async-pipeline loop (`enable_workers`): same image, command `python -m masterly_app.workers`, no ingress; the api flips to `MASTERLY_INPROCESS_WORKER=false`. |
-| `ca-edge` (opt-in, public ingress, :8080) and `id-masterly-edge` UAMI | `edge`, **off by default**: the machine entry point for the Python SDK and MCP clients (ADR 0120 §2), an Envoy proxy the module configures. HTTPS-only behind `ingress_allowed_cidrs` (which must not be empty), it forwards `/v1` and `/mcp` to `ca-api` and answers every other path with 404, strips `x-jwt-payload` and `X-MS-CLIENT-PRINCIPAL*`, and refuses a declared body over `edge.max_request_body_bytes` with 413. Within `/v1` it renders the ca-serve read routes listed in `edge-serve-routes.json` (the backend's route contract at the release it names) as routes of their own, matched on method and path; they are **answered by `ca-api`** until `ca-serve`'s gate is recorded (`serve_gate_passed`), then by `ca-serve`, with `/v1`'s token requirement, and they count against the `/v1` limits either way. Applying a module version that changes them rolls a new `ca-edge` revision. It limits `/v1` and `/mcp` to `edge.rate_limit_per_token` (600 by default) requests per bearer token and `edge.rate_limit_per_client` (1800 by default) per client address in each `edge.rate_limit_interval_seconds` (60 by default), and answers a request over either with 429 and a `Retry-After` header. The limits are kept per replica, with no shared state, so the effective limit is the configured limit times the running replicas (1 to 3). With `edge.jwt_authn` unset (the default) it does **no authentication**: the `Authorization` header reaches `ca-api` unchanged, and `ca-api` checks it. With `edge.jwt_authn` set, it first validates the bearer token on `/v1` and `/mcp` against the install's one Entra tenant and the listed audiences, answering 401 itself (403 for a valid token for another audience), and fetches the tenant's signing keys from `login.microsoftonline.com` on 443. Its image defaults to `release/edge` on the install's registry, Masterly's unchanged copy of upstream's Envoy at the same digest (Docker Hub only when the apps have no registry block); see [Where the edge's image comes from](docs/networking.md#where-the-edges-image-comes-from). Its identity holds its image pull at most, and only for an image on the install's registry: AcrPull, or in the token mode Key Vault Secrets User on `registry-password` alone. See [The edge proxy](docs/networking.md#the-edge-proxy-ca-edge) |
+| `ca-edge` (opt-in, public ingress, :8080) and `id-masterly-edge` UAMI | `edge`, **off by default**: the machine entry point for the Python SDK and MCP clients (ADR 0120 §2), an Envoy proxy the module configures. HTTPS-only behind `ingress_allowed_cidrs`, or `edge_ingress_allowed_cidrs` instead when that is set (the list it uses may be neither empty nor open to every address, such as `0.0.0.0/0`), it forwards `/v1` and `/mcp` to `ca-api` and answers every other path with 404, strips `x-jwt-payload` and `X-MS-CLIENT-PRINCIPAL*`, and refuses a declared body over `edge.max_request_body_bytes` with 413. Within `/v1` it renders the ca-serve read routes listed in `edge-serve-routes.json` (the backend's route contract at the release it names) as routes of their own, matched on method and path; they are **answered by `ca-api`** until `ca-serve`'s gate is recorded (`serve_gate_passed`), then by `ca-serve`, with `/v1`'s token requirement, and they count against the `/v1` limits either way. Applying a module version that changes them rolls a new `ca-edge` revision. It limits `/v1` and `/mcp` to `edge.rate_limit_per_token` (600 by default) requests per bearer token and `edge.rate_limit_per_client` (1800 by default) per client address in each `edge.rate_limit_interval_seconds` (60 by default), and answers a request over either with 429 and a `Retry-After` header. The limits are kept per replica, with no shared state, so the effective limit is the configured limit times the running replicas (1 to 3). With `edge.jwt_authn` unset (the default) it does **no authentication**: the `Authorization` header reaches `ca-api` unchanged, and `ca-api` checks it. With `edge.jwt_authn` set, it first validates the bearer token on `/v1` and `/mcp` against the install's one Entra tenant and the listed audiences, answering 401 itself (403 for a valid token for another audience), and fetches the tenant's signing keys from `login.microsoftonline.com` on 443. Its image defaults to `release/edge` on the install's registry, Masterly's unchanged copy of upstream's Envoy at the same digest (Docker Hub only when the apps have no registry block); see [Where the edge's image comes from](docs/networking.md#where-the-edges-image-comes-from). Its identity holds its image pull at most, and only for an image on the install's registry: AcrPull, or in the token mode Key Vault Secrets User on `registry-password` alone. See [The edge proxy](docs/networking.md#the-edge-proxy-ca-edge) |
 | `ca-frontend` custom domain (opt-in) | `frontend_custom_domain`: `id-masterly-frontend-cert` UAMI, attached to the Container App Environment and to no app, with **Key Vault Secrets User** on your certificate's secret alone; the environment certificate, a versionless Key Vault reference read as that identity; and an SNI binding of your hostname on `ca-frontend`. See [ca-frontend on your own domain](docs/identity.md#ca-frontend-on-your-own-domain-frontend_custom_domain). |
 | `ca-frontend` custom domain, managed certificate (opt-in) | `frontend_custom_domain` with `managed_certificate = true`, on a public environment only (refused with `aca_internal_load_balancer = true`): your hostname on `ca-frontend`, a Container Apps managed certificate for it (`mcert-masterly-frontend`, issued and renewed by Azure, validated by a CNAME to `ca-frontend`, so a subdomain only) in the environment `ca-frontend` runs in, and the SNI binding of the one to the other. No certificate identity, no role assignment and no Key Vault. See [ca-frontend on your own domain](docs/networking.md#ca-frontend-on-your-own-domain). |
 | `ca-edge` custom domain (opt-in) | `edge_custom_domain`, with `edge` set and a hostname other than the frontend's: `id-masterly-edge-cert` UAMI, attached to the Container App Environment and to no app (never to `ca-edge`, whose own identity reads no secret), with **Key Vault Secrets User** on your certificate's secret alone; the environment certificate, a versionless Key Vault reference read as that identity; and an SNI binding of your hostname on `ca-edge`, which `edge_url` then names. See [ca-edge on your own domain](docs/networking.md#ca-edge-on-your-own-domain). |
@@ -719,9 +719,12 @@ then has no public endpoint, and the rule admits only `VirtualNetwork`. Setting
 accept requests from.
 
 The front environment's subnet (`snet-front`, docs/networking.md "The environment subnets")
-carries the same departure, for the same reason: its group's `allow-app-ingress` rule admits
-`Internet` on TCP 80, 443, 31080 and 31443 in a public environment, and `VirtualNetwork` with
-`aca_internal_load_balancer = true`. The app and workers subnets never admit either tag.
+carries the same departure, for the same reason, once ca-frontend and ca-edge run there
+(`frontend_environment` and `edge_environment = "front"`): its group's `allow-app-ingress` rule
+then admits `Internet` on TCP 80, 443, 31080 and 31443 in a public environment, and
+`VirtualNetwork` with `aca_internal_load_balancer = true`. Before they move, the front
+environment holds no app and its group has no such rule. The app and workers subnets never admit
+either tag.
 
 The IaC scan reports this as Trivy AZU-0047, and `.trivyignore.yaml` records it as an
 accepted departure for `network.tf`. No Azure Policy built-in definition has been identified
@@ -1404,37 +1407,20 @@ listed key verifies sessions exactly as well as the one that signs them.
 
 ## The BFF shared secret
 
-A break-glass sign-in made in the GUI does not reach the `api` from the browser. The browser
-posts to the frontend's BFF, and the BFF calls the `api` server-side, so on its own the `api`
-sees a frontend replica's address. The `api` keys its break-glass throttle and audit record on
-the caller's address, so every GUI attempt would then share one throttle window: a few wrong
-guesses from anyone would throttle the genuine break-glass sign-in through the GUI as well, and
-the audit record would name the replica rather than the person.
-
-The module generates a secret for this (`random_password.bff_shared_secret`) and sets it as
-`MASTERLY_BFF_SHARED_SECRET` on `ca-api` and `ca-frontend`, and on no other app, as a Container
-App secret (a Key Vault reference with `enable_key_vault`). The BFF states the browser's address
-and presents the secret; the `api` believes that address only on a request carrying the same
-value, so a caller who does not hold it cannot choose its own address, whether it reaches the
-`api` through the BFF or through `edge_url`.
-
-It needs `api` image `v0.133.4` or later and `frontend` image `v0.139.0` or later. With an older
-image on either app the variable reaches the container and nothing reads it, and GUI attempts
-are throttled per frontend replica as before.
-
-To rotate it, replace it:
+The module generates a secret on every install (`random_password.bff_shared_secret`) and sets it
+as `MASTERLY_BFF_SHARED_SECRET` on `ca-api` and `ca-frontend`, and on no other app, as a Container
+App secret (a Key Vault reference with `enable_key_vault`). With it the `api` takes the browser's
+address from the frontend's BFF, so the sign-in page's public reads and a break-glass sign-in
+made in the GUI are limited per browser rather than per frontend replica. To rotate it, replace
+it:
 
 ```bash
 terraform apply -replace=random_password.bff_shared_secret
 ```
 
-One apply gives both apps the new value, but they do not start using it at the same moment:
-without the vault each app rolls to a new revision of its own, and with `enable_key_vault` each
-picks the value up from its versionless reference within about 30 minutes. While the two hold
-different values the `api` ignores the BFF's statement and attributes GUI attempts to the
-frontend replica, as it did before this secret existed; nothing fails because of the mismatch
-itself. There is no second step: unlike the session secret, nothing is signed with it, so
-nothing issued under the old value has to keep working.
+What it protects, the image versions that use it and what a rotation does while the two apps
+hold different values are in
+[docs/identity.md](docs/identity.md#the-bff-shared-secret-masterly_bff_shared_secret).
 
 ## State security — your tfstate holds secrets in plaintext
 
@@ -1636,10 +1622,13 @@ Tagging, later and separately:
    [docs/releasing.md](docs/releasing.md#live-checks-before-the-next-tag): a version is not
    tagged while one is open for a change it carries. Then wait for `main`'s CI run on the
    candidate's commit to pass. At Stable, `promote.yml` in `masterly-release-tests` runs the
-   **cut-release** workflow from `main` with the version and the candidate commit's full SHA from
-   the signed Stable ring record (ADR 0107 §5); run by hand (Actions → cut-release → Run workflow,
-   from `main`) it takes the same two inputs. That commit may be behind `main`'s head, and every
-   other version its manifest lists must already be tagged. Do not create the tag by hand.
+   **cut-release** workflow from `main` with two inputs: `candidate`, the candidate's name
+   (`vX.Y.Z-rc.N`), and `ring_record`, its latest signed ring record (a compact JWS; ADR 0107 §5).
+   An optional `summary` goes in the tag message. Run by hand (Actions → cut-release → Run
+   workflow, from `main`) it takes the same inputs. There is no version or commit input: both are
+   read from the record once its signature verifies. The record's commit may be behind `main`'s
+   head, and every other version its manifest lists must already be tagged. Do not create the tag
+   by hand.
 7. After the registry publishes the version, the public
    [self-hosted docs](https://masterlydata.com/docs/self-hosted/install/) adopt it — and the
    install page's upgrade notes ("Coming from module N.x") are rewritten for the new release as
@@ -1659,19 +1648,33 @@ Tagging, later and separately:
 A tag on this repository is the release: the Terraform Registry publishes the version from its own
 webhook the moment the tag appears, and a published version cannot be withdrawn, only superseded.
 So the checks that can refuse a release have to run before the tag exists. `cut-release`
-(`.github/workflows/cut-release.yml`) creates the tag only after it finds that the commit is a
-full SHA on `main`, and `scripts/release_gate.py` finds that the most recent CI run from the
-commit's push to `main` concluded success, that the tag does not exist at any other commit, and
-that the commit's `MANIFEST.json` entry for the version names `masterly.azurecr.io/release/` images
-with a `digests.api` and `digests.frontend` (`sha256:` plus 64 lowercase hex); and that the
-commit's own manifest, changelog and README publish exactly this version.
+(`.github/workflows/cut-release.yml`) first checks the candidate's ring record with
+`scripts/release_gate.py`, offline: the record must verify as ES256 against a public key pinned in
+this repository, in `release/ring-keys.json` on `main` (alg exactly `ES256`, typ exactly
+`masterly-ring-record+jwt`, a `ring-signing-*` kid present in the pinned keyset, no `crit`; a key
+in the token's own header is never read), meet the ring-record schema, be at ring `stable`, not
+be withdrawn, and be for the candidate's X.Y.Z. The version and the commit to tag are the
+record's `version` and `module_commit`. Then it creates the tag only after it finds that the
+commit is on `main`, and the gate finds that the most recent CI run from the commit's push to
+`main` concluded success, that the tag does not exist at any other commit, and that the commit's
+`MANIFEST.json` entry for the version names `masterly.azurecr.io/release/` images with a
+`digests.api` and `digests.frontend` equal to the record's `api_digest` and `frontend_digest`;
+and that the commit's own manifest, changelog and README publish exactly this version. Each
+refusal names its cause: the ring, the withdrawal, the header or signature fault, the schema
+field, the candidate, or the role whose digest differs.
+
+The pinned keyset is the release's only trust anchor. It holds EC P-256 public keys keyed by kid,
+and the gate always reads `main`'s copy: it is never a dispatch input. Adding or rotating a ring
+key (for example `ring-signing-v1`, exported from the signing Key Vault) takes a reviewed pull
+request to `release/ring-keys.json`. Until that pull request merges, the keyset holds no ring key
+and every record is refused as an unknown kid, so no tag can be cut.
 
 Once the tag is at the commit, `cut-release` sends the `repository_dispatch` event
 `release-published` to `masterly-data/masterly-release-tests`, with `client_payload` holding
 `version` (`X.Y.Z`), `tag` (`vX.Y.Z`) and `commit` (the full SHA). It is sent by a second token of
 the release App, scoped to that repository with Contents: write only, and never when an earlier
-step failed. Dispatching the same version and commit again is safe: when the tag is already at
-that commit the run writes no tag and sends `release-published`, which is how a run that failed
+step failed. Dispatching the same candidate and record again is safe: when the tag is already at
+the record's commit the run writes no tag and sends `release-published`, which is how a run that failed
 after creating the tag is finished. A tag at another commit is refused, naming both commits.
 
 `cut-release` also refuses the tag until every default image of the stable and previous channels
@@ -1696,9 +1699,13 @@ Both checks read the registry with the repository-scoped ACR token `pull-ci-cut-
 `pull-product-images` scope map, which can pull the `release/` product repositories, `release/edge`
 among them, and nothing else. Pulling `release/edge` is also what lets cosign read the signature
 and attestation attached to its digest. The token cannot push or delete, and cannot read `license-issuer`, `telemetry-receiver` or
-`web-chat`. The token is held by the `release` Environment only, never as a repository or
-organization secret: its name in the Environment variable `RELEASE_ACR_TOKEN_NAME`, its password
-in the Environment secret `RELEASE_ACR_TOKEN_PASSWORD`. When either is unset the job fails naming
+`web-chat`. The `images` and `tag` jobs run in the `production` Environment, which is restricted
+to `main` and has a required reviewer, and `production` is the only place the release's four
+values live, never a repository or organization secret: the ACR token's name in the Environment
+variable `RELEASE_ACR_TOKEN_NAME` and its password in the Environment secret
+`RELEASE_ACR_TOKEN_PASSWORD`, and the release App's client ID in `RELEASE_APP_CLIENT_ID` and its
+private key in `RELEASE_APP_PRIVATE_KEY`. A workflow edited on another branch cannot reach them,
+and each publish waits for the reviewer's approval. When either token value is unset the job fails naming
 it, and no tag is created: the check is never skipped. Before anything reads the credential, the
 job refuses a run dispatched from any ref other than `main`. To run it yourself, against `main`'s
 manifest or a candidate's (the password is read without echo and never put on a command line):
