@@ -1349,10 +1349,12 @@ its own workload-identity token in `Authorization`, for `ca-api`'s built-in auth
 either way is a narrower door:
 
 - **Public ingress, on the allowlist.** `ca-edge` is published (external ingress) on
-  `ingress_allowed_cidrs`, the same list the frontend uses, HTTPS-only (`http://` is redirected,
-  never served). An empty list means unrestricted in Azure, so the plan is refused when `edge`
-  is set and the list is empty. On an internal environment (`aca_internal_load_balancer`),
-  "external" means reachable from the VNet.
+  `edge_ingress_allowed_cidrs` when that is set, and otherwise on `ingress_allowed_cidrs`, the
+  same list the frontend uses, HTTPS-only (`http://` is redirected, never served). An empty list
+  means unrestricted in Azure, so the plan is refused when `edge` is set and the list it uses is
+  empty, or admits every address: `0.0.0.0/0`, or ranges that together cover the whole IPv4
+  space. On an internal environment (`aca_internal_load_balancer`), "external" means reachable
+  from the VNet.
 - **Two routes.** `/v1` and `/mcp`, and the paths under them, go to `ca-api` by its app name
   (`http://ca-api`, encrypted underneath by the environment, as in
   [Transport security](#transport-security)). Every other path is answered `404` by the edge

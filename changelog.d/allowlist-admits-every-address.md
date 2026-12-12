@@ -23,3 +23,11 @@
   only, so an IPv6 entry could not be weighed. A bare IPv4 address is still one host.
   Migration: an install whose lists hold IPv4 entries only plans no change. Remove any IPv6
   entry from either list.
+
+### Documentation
+
+- The `edge` description, the README's table of what the module creates and docs/networking.md
+  ("The edge proxy") now say that ca-edge is published on `edge_ingress_allowed_cidrs` instead
+  of the frontend's `ingress_allowed_cidrs` when that input is set, as
+  `edge_ingress_allowed_cidrs` already documented, and that the list it uses may be neither empty
+  nor open to every address, as the guards above refuse both.
