@@ -29,7 +29,11 @@ VNet. It is refused with `frontend_environment = "front"` (see the private-endpo
 
 `ingress_allowed_cidrs` narrows who can reach the frontend. **An empty list means
 unrestricted, not deny-all** — that is Azure's semantics, not ours, and it is the one default
-here worth being deliberate about.
+here worth being deliberate about. Where the module requires an allowlist
+(`identity_binding = "dev"`, `builtin_auth_recovery_until` on a public frontend,
+`api_ingress_external`, and `edge`), it refuses an empty list, and it refuses a list that admits
+every address just as firmly: `0.0.0.0/0`, or ranges that together cover the whole IPv4 space,
+such as `0.0.0.0/1` with `128.0.0.0/1`.
 
 ## 2. Private ingress — VPN or ExpressRoute only
 

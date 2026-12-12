@@ -488,7 +488,8 @@ application's own sign-in, including its break-glass path. Set it to an RFC 3339
 - **At most 60 minutes.** A time more than 60 minutes after the plan is refused. To extend the
   window, plan and apply again with a new time.
 - **Only behind a network restriction.** It is refused unless something besides the gate limits
-  who reaches the frontend: a non-empty `ingress_allowed_cidrs`,
+  who reaches the frontend: an `ingress_allowed_cidrs` that is not empty and does not admit every
+  address (`0.0.0.0/0`, or ranges that together cover the whole IPv4 space),
   `frontend_ingress_external = false`, or `aca_internal_load_balancer = true`. It is also refused
   without `builtin_auth`.
 - **The api's gate with `builtin_auth_api`, and nothing else.** Without `builtin_auth_api`,

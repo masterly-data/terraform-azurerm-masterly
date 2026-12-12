@@ -103,7 +103,8 @@ variable "edge_ingress_allowed_cidrs" {
     ingress_allowed_cidrs holding Front Door's addresses, while SDK and MCP clients reach ca-edge
     directly from your own networks. Routing the edge through such a proxy instead makes its
     per-client rate limit count the proxy's addresses. An empty list is refused for the same
-    reason as an empty ingress_allowed_cidrs: it means unrestricted in Azure.
+    reason as an empty ingress_allowed_cidrs: it means unrestricted in Azure. So is a list that
+    admits every address: 0.0.0.0/0, or ranges that together cover the whole IPv4 space.
   EOT
 
   validation {
@@ -1129,8 +1130,8 @@ resource "azurerm_container_app" "edge" {
     }
 
     precondition {
-      condition     = length(local.edge_allowed_cidrs) > 0
-      error_message = "edge with an empty ingress_allowed_cidrs (or edge_ingress_allowed_cidrs) would publish ca-edge, and /v1 and /mcp behind it, to the whole internet: an empty list means UNRESTRICTED in Azure, not deny-all. List the CIDRs that may reach it (the networks your SDK and MCP clients call from), or leave edge unset."
+      condition     = length(local.edge_allowed_cidrs) > 0 && !local.allowlist_admits_everyone.edge
+      error_message = "edge with an empty ingress_allowed_cidrs (or edge_ingress_allowed_cidrs), or one that admits every address (0.0.0.0/0, or ranges that together cover the whole IPv4 space), would publish ca-edge, and /v1 and /mcp behind it, to the whole internet: an empty list means UNRESTRICTED in Azure, not deny-all. List the CIDRs that may reach it (the networks your SDK and MCP clients call from), or leave edge unset."
     }
 
     # Threat: a widened or mistyped issuer list. The edge trusts one issuer, the install's Entra

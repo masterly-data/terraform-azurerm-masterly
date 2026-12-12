@@ -246,7 +246,7 @@ variable "acr_id" {
 variable "ingress_allowed_cidrs" {
   type        = list(string)
   default     = []
-  description = "CIDRs allowed to reach the frontend's public ingress. Empty = unrestricted (ACA semantics). The demo install pins this to the operator's IP until real authentication lands."
+  description = "CIDRs allowed to reach the frontend's public ingress. Empty = unrestricted (ACA semantics). Where an allowlist is required (identity_binding = \"dev\", builtin_auth_recovery_until on a public ca-frontend, api_ingress_external, and edge unless edge_ingress_allowed_cidrs is set), an empty list is refused, and so is a list that admits every address: 0.0.0.0/0, or ranges that together cover the whole IPv4 space, such as 0.0.0.0/1 with 128.0.0.0/1. The demo install pins this to the operator's IP until real authentication lands."
 }
 
 # --- Identity (ADR 0024) ------------------------------------------------------------
@@ -266,10 +266,11 @@ variable "identity_binding" {
   }
 
   # The unsafe combination is unrepresentable: dev identity accepts anyone, so it may
-  # only run behind an IP allowlist.
+  # only run behind an IP allowlist, and one that does not admit every address (main.tf,
+  # allowlist_admits_everyone).
   validation {
-    condition     = var.identity_binding != "dev" || length(var.ingress_allowed_cidrs) > 0
-    error_message = "identity_binding=dev is the evaluation identity — it must be paired with a non-empty ingress_allowed_cidrs, or switch to identity_binding=oidc."
+    condition     = var.identity_binding != "dev" || (length(var.ingress_allowed_cidrs) > 0 && !local.allowlist_admits_everyone.ingress)
+    error_message = "identity_binding=dev is the evaluation identity — it must be paired with an ingress_allowed_cidrs that names the networks allowed to reach it: not empty, and not a list that admits every address (0.0.0.0/0, or ranges that together cover the whole IPv4 space). Or switch to identity_binding=oidc."
   }
 
   # oidc needs both halves configured: backend token verification + frontend BFF client. The

@@ -1,0 +1,18 @@
+### Security
+
+- **Breaking for an install whose allowlist admits every address.** The guards that require
+  `ingress_allowed_cidrs` (`identity_binding = "dev"`, `builtin_auth_recovery_until` on a public
+  `ca-frontend`, and `edge` unless `edge_ingress_allowed_cidrs` is set) and the one on
+  `edge_ingress_allowed_cidrs` refused an empty list, which Azure reads as unrestricted, but
+  accepted any list with an entry in it. They now also refuse a list that admits every IPv4
+  address: `0.0.0.0/0`, or ranges that together cover the whole address space, such as
+  `0.0.0.0/1` with `128.0.0.0/1`. A duplicate entry, or a range inside another, counts once, so a
+  broad list that leaves any address out is still accepted. The guard on a published api
+  (`api_ingress_external` without `edge`) states the same rule, though such an api is already
+  refused without `edge`.
+  Migration: an install whose lists name real networks plans no change. A plan that the new rule
+  refuses names the input; replace the covering entries with the networks that need to reach the
+  apps, or move off what requires the allowlist: `identity_binding = "oidc"` for the dev sign-in,
+  private ingress (`frontend_ingress_external = false` or `aca_internal_load_balancer = true`) for
+  the recovery window, or an `edge_ingress_allowed_cidrs` of the SDK and MCP clients' networks for
+  `ca-edge`.

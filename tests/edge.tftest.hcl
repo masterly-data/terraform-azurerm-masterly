@@ -152,6 +152,23 @@ run "edge_with_an_empty_allowlist_is_refused" {
   expect_failures = [azurerm_container_app.edge]
 }
 
+# Threat: an allowlist that names every address is as open as an empty one.
+run "edge_with_an_allowlist_of_every_address_is_refused" {
+  command = plan
+
+  variables {
+    edge                  = {}
+    ingress_allowed_cidrs = ["0.0.0.0/0"]
+    identity_binding      = "oidc"
+    oidc_tenant_id        = "11111111-2222-3333-4444-555555555555"
+    oidc_client_id        = "bff-client-id"
+    oidc_client_secret    = "s3cret"
+    oidc_redirect_uri     = "https://ca-frontend.example.swedencentral.azurecontainerapps.io/api/auth/callback"
+  }
+
+  expect_failures = [azurerm_container_app.edge]
+}
+
 # --- Its own allowlist (edge_ingress_allowed_cidrs) -------------------------------------------
 
 run "edge_takes_its_own_allowlist_when_set" {
@@ -179,6 +196,36 @@ run "edge_with_its_own_empty_allowlist_is_refused" {
   }
 
   expect_failures = [azurerm_container_app.edge]
+}
+
+# Its own list is held to the same rule: ranges that only together cover the whole IPv4 space are
+# refused, with the frontend's own list narrow.
+run "edge_with_its_own_allowlist_covering_every_address_is_refused" {
+  command = plan
+
+  variables {
+    edge                       = {}
+    ingress_allowed_cidrs      = ["198.51.100.0/24"]
+    edge_ingress_allowed_cidrs = ["0.0.0.0/1", "128.0.0.0/1"]
+  }
+
+  expect_failures = [azurerm_container_app.edge]
+}
+
+# A broad list that leaves addresses out is accepted, and ca-edge carries it as given.
+run "edge_accepts_its_own_broad_allowlist_that_leaves_addresses_out" {
+  command = plan
+
+  variables {
+    edge                       = {}
+    ingress_allowed_cidrs      = ["198.51.100.0/24"]
+    edge_ingress_allowed_cidrs = ["0.0.0.0/1", "198.51.100.0/24"]
+  }
+
+  assert {
+    condition     = tolist([for r in azurerm_container_app.edge[0].ingress[0].ip_security_restriction : r.ip_address_range]) == tolist(["0.0.0.0/1", "198.51.100.0/24"])
+    error_message = "An edge_ingress_allowed_cidrs that leaves 128.0.0.0/1 out must be accepted, and ca-edge's IP restrictions must be exactly that list."
+  }
 }
 
 run "edge_allowlist_entry_that_is_not_an_address_is_refused" {
