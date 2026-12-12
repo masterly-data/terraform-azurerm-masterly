@@ -265,10 +265,10 @@ locals {
   # The one issuer the edge trusts: the install's Entra tenant, read from the same value ca-api
   # trusts (MASTERLY_OIDC_ALLOWED_ISSUERS). The tenant is null unless the whole value is a single
   # https://login.microsoftonline.com/<tenant GUID>/v2.0, and the signing keys must then be that
-  # tenant's own; the preconditions on azurerm_container_app.edge refuse anything else. Each is
-  # read with try(), so a refused value fails there rather than here.
-  edge_jwt_authn_tenant            = try(regex("^https://login\\.microsoftonline\\.com/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})/v2\\.0$", local.oidc_allowed_issuers)[0], null)
-  edge_jwt_authn_expected_jwks_uri = local.edge_jwt_authn_tenant == null ? null : "https://login.microsoftonline.com/${local.edge_jwt_authn_tenant}/discovery/v2.0/keys"
+  # tenant's own; the preconditions on azurerm_container_app.edge refuse anything else. Derived
+  # once in auth.tf, where trusted_issuer reads the same two values.
+  edge_jwt_authn_tenant            = local.oidc_entra_tenant
+  edge_jwt_authn_expected_jwks_uri = local.oidc_entra_expected_jwks_uri
 
   # One provider, and one requirement naming it that every forwarded route refers to.
   edge_jwt_authn_provider    = "entra"

@@ -78,6 +78,22 @@ variable "oidc_redirect_uri" {
   default     = null
 }
 
+variable "trusted_issuer" {
+  type = object({
+    api = object({
+      scope    = string
+      app_role = string
+    })
+    mcp = object({
+      audience = string
+      scope    = string
+      app_role = string
+    })
+  })
+  description = "Trust your Entra tenant's access tokens, so service accounts can be bound to your own Entra clients: the REST API's delegated scope and app role, and the MCP server's application (client) ID, scope and app role. Null (the default) trusts no external token, and no service account can be created. See docs/identity.md, \"Trusted issuer\"."
+  default     = null
+}
+
 variable "builtin_auth_client_secret" {
   type        = string
   sensitive   = true
