@@ -204,3 +204,16 @@ output "secret_file_mounts" {
   value       = var.secret_file_mounts
   description = "The secret-backed file mounts declared on this app (mount path, file name, and the secret name providing the content), by mount name. Empty when none are declared."
 }
+
+# Each init container's name, CPU and memory as planned, read off the resource, so a test can
+# pin that none is left without resources: a missing cpu reaches Azure as 0 and is refused.
+output "init_containers" {
+  value = [
+    for c in azurerm_container_app.this.template[0].init_container : {
+      name   = c.name
+      cpu    = c.cpu
+      memory = c.memory
+    }
+  ]
+  description = "Name, CPU and memory of each init container, as planned."
+}

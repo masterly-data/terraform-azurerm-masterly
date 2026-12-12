@@ -149,6 +149,12 @@ resource "azurerm_container_app" "this" {
         name  = "${init_container.key}-init"
         image = var.image
 
+        # Set explicitly: with no cpu or memory the provider sends cpu 0, which the Container Apps
+        # API refuses (ContainerAppInvalidCpuResource). The smallest valid pair, in the same 1:2
+        # ratio as every Consumption size; it writes one file and exits.
+        cpu    = 0.25
+        memory = "0.5Gi"
+
         # umask 077: the file is created owner-read/write only. This is safe -- readable by the
         # app container that mounts the same volume -- only because that container runs the
         # SAME image (var.image, above): same USER, same UID, so "owner-only" still means the
