@@ -861,7 +861,7 @@ its load balancer.
 | Priority | Access | Source | Protocol / ports | Why |
 |---|---|---|---|---|
 | 100 | Deny | `snet-extension` | any | Only with [`extensions`](#the-add-on-environments) (`deny-from-extension-subnet`), as on `snet-aca` |
-| 100 (105 with `extensions`) | Allow | `Internet` — or `VirtualNetwork` with `aca_internal_load_balancer = true` | TCP 80, 443, 31080, 31443 | Reach the front environment's apps |
+| 100 (105 with `extensions`) | Allow | `Internet` — or `VirtualNetwork` with `aca_internal_load_balancer = true` | TCP 80, 443, 31080, 31443 | Reach the front environment's apps. Only with `frontend_environment` and `edge_environment = "front"`: before they move, the front holds no app and admits no caller |
 | 110 | Allow | `AzureLoadBalancer` | TCP 30000-32767 | Container Apps platform requirement |
 | 120 | Allow | `snet-front` | any | Container Apps platform requirement: traffic within the subnet |
 | 4000 | Deny | any | any | Everything not admitted above |
@@ -887,8 +887,9 @@ No allow rule on `snet-app` or `snet-workers` names `VirtualNetwork` or `Interne
 `VirtualNetwork` would admit every peered network and every on-premises range behind a
 gateway, not only the front.
 
-**An external front's only inbound filter is `ingress_allowed_cidrs`.** The front subnet's NSG
-admits the `Internet` tag when the environment is public, for the same reason `snet-aca`'s does:
+**An external front's only inbound filter is `ingress_allowed_cidrs`.** Once ca-frontend and
+ca-edge run there, the front subnet's NSG admits the `Internet` tag when the environment is public,
+for the same reason `snet-aca`'s does:
 an NSG rule cannot express the empty allowlist that means *unrestricted*. So on a public install
 the apps' IP restrictions, `ingress_allowed_cidrs`, are the whole of who may reach the front, and
 an empty list admits everyone. To filter at the network instead, put the front behind a WAF or an

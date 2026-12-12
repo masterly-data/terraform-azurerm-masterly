@@ -719,9 +719,12 @@ then has no public endpoint, and the rule admits only `VirtualNetwork`. Setting
 accept requests from.
 
 The front environment's subnet (`snet-front`, docs/networking.md "The environment subnets")
-carries the same departure, for the same reason: its group's `allow-app-ingress` rule admits
-`Internet` on TCP 80, 443, 31080 and 31443 in a public environment, and `VirtualNetwork` with
-`aca_internal_load_balancer = true`. The app and workers subnets never admit either tag.
+carries the same departure, for the same reason, once ca-frontend and ca-edge run there
+(`frontend_environment` and `edge_environment = "front"`): its group's `allow-app-ingress` rule
+then admits `Internet` on TCP 80, 443, 31080 and 31443 in a public environment, and
+`VirtualNetwork` with `aca_internal_load_balancer = true`. Before they move, the front
+environment holds no app and its group has no such rule. The app and workers subnets never admit
+either tag.
 
 The IaC scan reports this as Trivy AZU-0047, and `.trivyignore.yaml` records it as an
 accepted departure for `network.tf`. No Azure Policy built-in definition has been identified
