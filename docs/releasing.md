@@ -15,22 +15,37 @@ was pushed therefore runs too late to refuse it.
 So the checks run before the tag exists. The commit being tagged merged to `main` earlier, as
 the release-cut commit, and was tested as a release candidate in between; it may be behind
 `main`'s head by the time it is tagged. The `cut-release` workflow
-([`.github/workflows/cut-release.yml`](../.github/workflows/cut-release.yml)) takes a version and a
-full commit SHA, and creates the tag only when all of these hold:
+([`.github/workflows/cut-release.yml`](../.github/workflows/cut-release.yml)) takes two inputs:
+`candidate`, the candidate's name (`vX.Y.Z-rc.N`), and `ring_record`, the candidate's latest
+signed ring record as a compact JWS (an optional `summary` goes in the tag message). It has no
+version or commit input: the version and the commit to tag are the record's `version` and
+`module_commit`, read only once the record verifies. It creates the tag only when all of these
+hold:
 
 | Check | Where |
 |---|---|
-| The commit is a full 40-character lowercase SHA and is on `main`, checked before the commit is handed to anything else | the `verify` job's first step, `git merge-base --is-ancestor` |
-| The version is `X.Y.Z` and the commit is a full 40-character SHA | `scripts/release_gate.py` |
+| The candidate name is `vX.Y.Z-rc.N`, matched before it is used | `scripts/release_gate.py` |
+| The record is a compact JWS (three dot-separated base64url parts, decoded strictly), and its header is a JSON object with alg exactly `ES256`, typ exactly `masterly-ring-record+jwt`, a `ring-signing-*` kid present in the pinned keyset, and no `crit`. A `jwk`, `jku`, `x5c`, `x5u` or `x5t` in the header is never read | `scripts/release_gate.py`, main's copy, the header check of masterly-framework's ring-record.md |
+| The ES256 signature verifies with the public key the kid names in `main`'s `release/ring-keys.json`, before anything in the payload is read | `scripts/release_gate.py`, through `openssl dgst -sha256 -verify` |
+| The payload meets ring-record.md's schema (each required field, its type and pattern; unknown members are ignored) and its within-record rules: a non-empty history whose rings strictly increase, whose `at` never goes back, and whose last ring is `ring`. No `exp`, `nbf` or `iat` time check applies | `scripts/release_gate.py` |
+| The record's ring is `stable` (ADR 0107 §5 tags only at Stable) and it is not withdrawn; the candidate's X.Y.Z is the record's `version` | `scripts/release_gate.py` |
+| The record's commit is a commit on `main`, checked before it is handed to anything else | the `verify` job, `git merge-base --is-ancestor` |
 | The tag does not exist yet, or already exists at exactly this commit; a tag at any other commit is refused, naming both commits. The commit an annotated tag points at is read from its peeled `^{}` line of `git ls-remote --tags origin 'v*'` | `scripts/release_gate.py` |
-| The commit's `MANIFEST.json` has an entry for the version whose `images.api` and `images.frontend` are under `masterly.azurecr.io/release/` and whose `digests.api` and `digests.frontend` are each `sha256:` plus 64 lowercase hex | `scripts/release_gate.py`, main's copy, reading the commit's file as data |
+| The commit's `MANIFEST.json` has an entry for the version whose `images.api` and `images.frontend` are under `masterly.azurecr.io/release/` and whose `digests.api` and `digests.frontend` are each `sha256:` plus 64 lowercase hex and equal the record's `api_digest` and `frontend_digest` | `scripts/release_gate.py`, main's copy, reading the commit's file as data |
 | The most recent `ci` run from the commit's push to `main` concluded success, which covers every job in `ci.yml` | `scripts/release_gate.py` |
 | The commit's `MANIFEST.json`, `CHANGELOG.md` and README publish exactly this version | `scripts/check_release_manifest.py --tag`, `scripts/release_notes.py`, run against the commit's own tree |
 | Every other version the commit's `MANIFEST.json` lists already has its tag, so the file at the new tag names only published versions | `scripts/check_release_manifest.py --tag --published-tags` |
-| Every default image of the stable and previous channels of the commit's `MANIFEST.json` resolves in `masterly.azurecr.io` at the digest it records (or by tag, for an entry with no digests) | `scripts/check_release_images.py`, main's copy, in the `images` job with the `release` Environment's pull-only token |
+| Every default image of the stable and previous channels of the commit's `MANIFEST.json` resolves in `masterly.azurecr.io` at the digest it records (or by tag, for an entry with no digests) | `scripts/check_release_images.py`, main's copy, in the `images` job with the `production` Environment's pull-only token |
 | The stable entry's `edge_image`, when it names `masterly.azurecr.io/release/edge`, carries a keyless cosign signature and CycloneDX SBOM attestation at the identity customers verify it with: `masterly-application-backend`'s `.github/workflows/release.yml` at the tag of the entry's `images.api`, from GitHub's OIDC issuer. Upstream's Docker Hub reference, or no `edge_image`, names nothing Masterly signed and passes | `scripts/check_edge_signature.py`, main's copy, in the `images` job, with cosign pinned by sha256 and the same token |
 
-`python3 scripts/release_gate.py --selftest` shows the gate refusing each of those faults, and
+`python3 scripts/release_gate.py --selftest` shows the gate refusing each of those faults: a
+canary, beta or withdrawn record; a record signed by another key, edited after signing, with alg
+`none` or `HS256`, typ `JWT` or none, an unknown or licence kid, `crit`, or an attacker's key in a
+header `jwk`; a record that breaks the schema; an empty or unreadable record; a candidate that is
+malformed or for another version; and digests that differ from the commit's manifest entry. Each
+run signs its records with a throwaway P-256 key it makes with openssl and passes that key's JWKS
+through `--ring-keys`, an argument for the selftest only; one scenario runs against the committed
+keyset and is refused as an unknown kid. No key is committed. And
 `python3 scripts/check_release_images.py --selftest` shows the image check refusing a missing
 image, a moved tag and a missing or refused credential against a fake registry.
 `python3 scripts/check_edge_signature.py --selftest` shows the edge signature check refusing a
@@ -40,10 +55,24 @@ cosign. CI runs all three on every pull request.
 ## Who dispatches it, and what it announces
 
 At Stable, `promote.yml` in `masterly-data/masterly-release-tests` dispatches `cut-release` from
-`main` with the commit and the version from the signed Stable ring record (ADR 0107 §5). The
-owner's approval of that step is the `production` Environment on `promote.yml`, not anything here
-(ADR 0107 §6). A maintainer can still run it by hand with the same two inputs, and the same checks
-gate it.
+`main` with the candidate's name and its latest signed ring record (ADR 0107 §5); promote.yml
+passes the latest record, so a withdrawal recorded after Stable is what the gate sees. The
+owner's approval is the `production` Environment, on `promote.yml` and on this workflow's `images`
+and `tag` jobs alike (ADR 0107 §6). A maintainer can still run it by hand with the same inputs,
+and the same checks gate it: without a Stable record signed by a pinned key, nothing is tagged.
+
+### The pinned ring keyset
+
+[`release/ring-keys.json`](../release/ring-keys.json) is the release's only trust anchor: a JWKS
+of EC P-256 public keys, keyed by kid. The gate reads `main`'s copy, which is
+`scripts/release_gate.py`'s default; it is never a dispatch input, and a key carried in the token
+is never used. Adding a ring key, or rotating one, takes a reviewed pull request to that file on
+`main`: the owner exports the public key of `ring-signing-v1` (or its successor) from the signing
+Key Vault as a JWK with `kty` `EC`, `crv` `P-256`, `x`, `y` and its `kid`, and nothing else
+secret. A keyset that holds a non-EC key, a private part (`d`) or a kid twice is refused whole.
+Until a ring key is pinned the keyset is `{"keys": []}` and every record is refused as an unknown
+kid: no tag can be cut. Retiring a key is removing it in the same way; a record signed by a
+removed key is then refused.
 
 Once the tag is at the commit, the `tag` job sends a `repository_dispatch` to
 `masterly-data/masterly-release-tests`:
@@ -62,7 +91,7 @@ code from the release commit, or from anywhere else, runs while either token is 
 
 **A re-run at the same commit is safe.** If a run creates the tag and then fails (the dispatch
 token cannot be minted, or the dispatch call fails), dispatch `cut-release` again with the same
-version and commit. The gate finds the tag already at that commit and passes, reporting it; the
+candidate and record. The gate finds the tag already at the record's commit and passes, reporting it; the
 `tag` job then mints no tag token, makes no tag or ref write, and goes on to confirm the tag and
 send `release-published`. Every other check still runs again. A tag at another commit is still
 refused, so a re-run cannot move or recreate a published tag.
@@ -241,15 +270,19 @@ job" and in the 0.24.0 changelog entry with what the run showed.
 
 On its own, the workflow is the documented path, not an enforced one: without further settings,
 GitHub accepts a `v*` tag pushed from anyone's checkout, and that tag publishes. Three repository
-settings close that (steps 1-3), and step 4 lets `promote.yml` drive the workflow at Stable.
+settings close that (steps 1-3), step 4 lets `promote.yml` drive the workflow at Stable, and
+step 5 pins the key a Stable record must be signed with.
 They are applied by a maintainer, because a workflow cannot grant itself the right to be the only
 thing that tags.
 
 **Status: applied 2026-11-05** (MAS-4139; the workflow itself is MAS-274). The GitHub App
-`masterly-module-release` (app ID 5629013), the `release` Environment and the ruleset
-`release-tags` (id 26623122) are in place, and the App is the ruleset's only bypass actor. A `v*`
-tag can now be created, moved or deleted only by that App, through `cut-release`. GitHub refuses a
-hand-pushed one.
+`masterly-module-release` (app ID 5629013) and the ruleset `release-tags` (id 26623122) are in
+place, and the App is the ruleset's only bypass actor. A `v*` tag can now be created, moved or
+deleted only by that App, through `cut-release`. GitHub refuses a hand-pushed one. The
+Environment the release values live in moves from `release` to `production` (step 2); **owed by
+the owner**: configure `production` as step 2 says, move the four values into it, and then delete
+the `release` Environment. Until `production` holds them, the `images` job fails for want of the
+registry token and nothing is tagged.
 
 ### 1. A release identity — a GitHub App
 
@@ -266,12 +299,18 @@ starts `ci.yml`'s tag build, which publishes the GitHub Release page.
   still owed). The workflow scopes each token it mints to one of them: the tag token to this
   repository, the dispatch token to `masterly-release-tests`.
 
-### 2. The `release` Environment
+### 2. The `production` Environment
 
-The workflow's `images` and `tag` jobs run in an Environment named `release`. Configure it with:
+The workflow's `images` and `tag` jobs run in the Environment named `production` (ADR 0107 §6).
+It is the only place `RELEASE_APP_PRIVATE_KEY`, `RELEASE_APP_CLIENT_ID`, `RELEASE_ACR_TOKEN_NAME`
+and `RELEASE_ACR_TOKEN_PASSWORD` live: never a repository or organization secret or variable, and
+no other Environment. Configure it with:
 
 - **Deployment branches and tags:** selected branches, `main` only — so a workflow edited on
   another branch cannot reach the App's key or the registry token. Set this before either secret.
+- **Required reviewer:** the owner. GitHub asks for approval on each job that uses the
+  Environment, so a release waits for two approvals, one before the registry read and one before
+  the tag is created. That approval is the owner's GA decision for the candidate.
 - **Environment secret** `RELEASE_APP_PRIVATE_KEY`: the App's private key.
 - **Environment variable** `RELEASE_APP_CLIENT_ID`: the App's client ID.
 - Optionally, **Environment variable** `RELEASE_DISPATCH_APP_CLIENT_ID` and **Environment secret**
@@ -286,9 +325,6 @@ The workflow's `images` and `tag` jobs run in an Environment named `release`. Co
   `telemetry-receiver` or `web-chat`. Never a repository or organization secret. Until both are
   set the `images` job fails, naming the one missing, and no tag is created. The job's first step
   also refuses a run dispatched from any ref other than `main`, before anything reads the token.
-- **Required reviewer** (recommended): GitHub asks for approval on each job that uses the
-  Environment, so a release then waits for two approvals, one before the registry read and one
-  before the tag is created.
 
 `RELEASE_APP_CLIENT_ID` is set, so the workflow creates the tag as the App. Every check above still
 runs first. If the variable is ever unset, the workflow falls back to its `GITHUB_TOKEN`, warns
@@ -337,23 +373,35 @@ exist finishes it (above, "A re-run at the same commit is safe").
    `masterly-release-tests` too, keeping its one permission, Contents: read and write. Or create
    another App with that permission, install it on `masterly-release-tests` only, and set its
    client ID and key as `RELEASE_DISPATCH_APP_CLIENT_ID` and `RELEASE_DISPATCH_APP_PRIVATE_KEY` on
-   the `release` Environment.
+   the `production` Environment.
 2. **`promote.yml` starting `cut-release`.** Install the App that `masterly-release-tests`'s
    `promote.yml` dispatches with on this repository with **Actions: read and write**, which is
    what `workflow_dispatch` needs. That App needs no Contents write here: the tag is still created
    only by `masterly-module-release`, the `release-tags` ruleset's only bypass.
 
-The `release-tags` ruleset, the `release` Environment's protection rules and the first two steps
-above do not change.
+The `release-tags` ruleset, the `production` Environment's protection rules and the first two
+steps above do not change. `promote.yml` dispatches `cut-release` with `candidate` and
+`ring_record` (MAS-5021); a dispatch that still sends `version` and `commit` is refused by GitHub
+as unexpected inputs.
+
+### 5. The ring key
+
+**Status: owed by the owner.** Pin `ring-signing-v1`'s public JWK in `release/ring-keys.json`
+through a reviewed pull request ("The pinned ring keyset", above). Until then every ring record is
+refused as an unknown kid, so no tag can be cut, by `promote.yml` or by hand.
 
 ## Verifying
 
 ```bash
 gh api repos/masterly-data/terraform-azurerm-masterly/rulesets \
   --jq '.[] | select(.target == "tag") | {name, enforcement}'
-gh api repos/masterly-data/terraform-azurerm-masterly/environments/release \
-  --jq '{name, rules: [.protection_rules[].type]}'
+gh api repos/masterly-data/terraform-azurerm-masterly/environments/production \
+  --jq '{name, rules: [.protection_rules[].type], branches: .deployment_branch_policy}'
+jq '[.keys[] | {kid, kty, crv}]' release/ring-keys.json
 ```
+
+The `production` Environment shows a `required_reviewers` and a `branch_policy` rule, and the
+keyset lists the `ring-signing-*` kid the signing Key Vault holds.
 
 The first release cut through the workflow is the end-to-end proof: confirm the version appears on
 the registry and that its GitHub Release page is published.

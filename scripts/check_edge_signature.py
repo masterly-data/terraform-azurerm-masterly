@@ -187,8 +187,8 @@ def run(manifest_path: str, registry: str, cosign: str, environ: dict, out: Text
 
         missing = [
             what for what, value in (
-                (f"the `release` Environment variable {NAME_ENV}", environ.get(NAME_ENV, "")),
-                (f"the `release` Environment secret {PASSWORD_ENV}", password),
+                (f"the `production` Environment variable {NAME_ENV}", environ.get(NAME_ENV, "")),
+                (f"the `production` Environment secret {PASSWORD_ENV}", password),
             ) if not value
         ]
         if missing:

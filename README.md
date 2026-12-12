@@ -1636,10 +1636,13 @@ Tagging, later and separately:
    [docs/releasing.md](docs/releasing.md#live-checks-before-the-next-tag): a version is not
    tagged while one is open for a change it carries. Then wait for `main`'s CI run on the
    candidate's commit to pass. At Stable, `promote.yml` in `masterly-release-tests` runs the
-   **cut-release** workflow from `main` with the version and the candidate commit's full SHA from
-   the signed Stable ring record (ADR 0107 §5); run by hand (Actions → cut-release → Run workflow,
-   from `main`) it takes the same two inputs. That commit may be behind `main`'s head, and every
-   other version its manifest lists must already be tagged. Do not create the tag by hand.
+   **cut-release** workflow from `main` with two inputs: `candidate`, the candidate's name
+   (`vX.Y.Z-rc.N`), and `ring_record`, its latest signed ring record (a compact JWS; ADR 0107 §5).
+   An optional `summary` goes in the tag message. Run by hand (Actions → cut-release → Run
+   workflow, from `main`) it takes the same inputs. There is no version or commit input: both are
+   read from the record once its signature verifies. The record's commit may be behind `main`'s
+   head, and every other version its manifest lists must already be tagged. Do not create the tag
+   by hand.
 7. After the registry publishes the version, the public
    [self-hosted docs](https://masterlydata.com/docs/self-hosted/install/) adopt it — and the
    install page's upgrade notes ("Coming from module N.x") are rewritten for the new release as
@@ -1659,19 +1662,33 @@ Tagging, later and separately:
 A tag on this repository is the release: the Terraform Registry publishes the version from its own
 webhook the moment the tag appears, and a published version cannot be withdrawn, only superseded.
 So the checks that can refuse a release have to run before the tag exists. `cut-release`
-(`.github/workflows/cut-release.yml`) creates the tag only after it finds that the commit is a
-full SHA on `main`, and `scripts/release_gate.py` finds that the most recent CI run from the
-commit's push to `main` concluded success, that the tag does not exist at any other commit, and
-that the commit's `MANIFEST.json` entry for the version names `masterly.azurecr.io/release/` images
-with a `digests.api` and `digests.frontend` (`sha256:` plus 64 lowercase hex); and that the
-commit's own manifest, changelog and README publish exactly this version.
+(`.github/workflows/cut-release.yml`) first checks the candidate's ring record with
+`scripts/release_gate.py`, offline: the record must verify as ES256 against a public key pinned in
+this repository, in `release/ring-keys.json` on `main` (alg exactly `ES256`, typ exactly
+`masterly-ring-record+jwt`, a `ring-signing-*` kid present in the pinned keyset, no `crit`; a key
+in the token's own header is never read), meet the ring-record schema, be at ring `stable`, not
+be withdrawn, and be for the candidate's X.Y.Z. The version and the commit to tag are the
+record's `version` and `module_commit`. Then it creates the tag only after it finds that the
+commit is on `main`, and the gate finds that the most recent CI run from the commit's push to
+`main` concluded success, that the tag does not exist at any other commit, and that the commit's
+`MANIFEST.json` entry for the version names `masterly.azurecr.io/release/` images with a
+`digests.api` and `digests.frontend` equal to the record's `api_digest` and `frontend_digest`;
+and that the commit's own manifest, changelog and README publish exactly this version. Each
+refusal names its cause: the ring, the withdrawal, the header or signature fault, the schema
+field, the candidate, or the role whose digest differs.
+
+The pinned keyset is the release's only trust anchor. It holds EC P-256 public keys keyed by kid,
+and the gate always reads `main`'s copy: it is never a dispatch input. Adding or rotating a ring
+key (for example `ring-signing-v1`, exported from the signing Key Vault) takes a reviewed pull
+request to `release/ring-keys.json`. Until that pull request merges, the keyset holds no ring key
+and every record is refused as an unknown kid, so no tag can be cut.
 
 Once the tag is at the commit, `cut-release` sends the `repository_dispatch` event
 `release-published` to `masterly-data/masterly-release-tests`, with `client_payload` holding
 `version` (`X.Y.Z`), `tag` (`vX.Y.Z`) and `commit` (the full SHA). It is sent by a second token of
 the release App, scoped to that repository with Contents: write only, and never when an earlier
-step failed. Dispatching the same version and commit again is safe: when the tag is already at
-that commit the run writes no tag and sends `release-published`, which is how a run that failed
+step failed. Dispatching the same candidate and record again is safe: when the tag is already at
+the record's commit the run writes no tag and sends `release-published`, which is how a run that failed
 after creating the tag is finished. A tag at another commit is refused, naming both commits.
 
 `cut-release` also refuses the tag until every default image of the stable and previous channels
@@ -1696,9 +1713,13 @@ Both checks read the registry with the repository-scoped ACR token `pull-ci-cut-
 `pull-product-images` scope map, which can pull the `release/` product repositories, `release/edge`
 among them, and nothing else. Pulling `release/edge` is also what lets cosign read the signature
 and attestation attached to its digest. The token cannot push or delete, and cannot read `license-issuer`, `telemetry-receiver` or
-`web-chat`. The token is held by the `release` Environment only, never as a repository or
-organization secret: its name in the Environment variable `RELEASE_ACR_TOKEN_NAME`, its password
-in the Environment secret `RELEASE_ACR_TOKEN_PASSWORD`. When either is unset the job fails naming
+`web-chat`. The `images` and `tag` jobs run in the `production` Environment, which is restricted
+to `main` and has a required reviewer, and `production` is the only place the release's four
+values live, never a repository or organization secret: the ACR token's name in the Environment
+variable `RELEASE_ACR_TOKEN_NAME` and its password in the Environment secret
+`RELEASE_ACR_TOKEN_PASSWORD`, and the release App's client ID in `RELEASE_APP_CLIENT_ID` and its
+private key in `RELEASE_APP_PRIVATE_KEY`. A workflow edited on another branch cannot reach them,
+and each publish waits for the reviewer's approval. When either token value is unset the job fails naming
 it, and no tag is created: the check is never skipped. Before anything reads the credential, the
 job refuses a run dispatched from any ref other than `main`. To run it yourself, against `main`'s
 manifest or a candidate's (the password is read without echo and never put on a command line):
