@@ -517,8 +517,8 @@ resource "azurerm_resource_group" "aca" {
     }
 
     precondition {
-      condition     = !local.api_published || length(var.ingress_allowed_cidrs) > 0
-      error_message = "api_ingress_external = true with an empty ingress_allowed_cidrs would publish /v1 to the whole internet: an empty list means UNRESTRICTED in Azure, not deny-all. The api holds no session of its own — it trusts a bearer token — so it is the surface least able to survive being open. Name the CIDRs that may reach it."
+      condition     = !local.api_published || (length(var.ingress_allowed_cidrs) > 0 && !local.allowlist_admits_everyone.ingress)
+      error_message = "api_ingress_external = true with an empty ingress_allowed_cidrs, or one that admits every address (0.0.0.0/0, or ranges that together cover the whole IPv4 space), would publish /v1 to the whole internet: an empty list means UNRESTRICTED in Azure, not deny-all. The api holds no session of its own — it trusts a bearer token — so it is the surface least able to survive being open. Name the CIDRs that may reach it."
     }
 
     # Licence refresh and fleet telemetry are separate features that share one input: the
@@ -1618,6 +1618,39 @@ locals {
   }
 }
 
+# Whether an allowlist admits every IPv4 address. The guards that require an allowlist
+# (identity_binding = "dev", builtin_auth_recovery_until, a published api and ca-edge) refuse an
+# empty list, which Azure reads as unrestricted, and they refuse a list that admits everyone for
+# the same reason: 0.0.0.0/0, or ranges that add up to the whole address space, such as
+# 0.0.0.0/1 with 128.0.0.0/1. Each IPv4 entry is reduced to its network (a bare address is a /32)
+# and dropped when another entry contains it, so what remains does not overlap and the sizes add
+# up exactly: duplicates and nested ranges never count twice. Both inputs accept IPv4 entries
+# only (their validations), so every entry is counted; the filter below only keeps an invalid
+# entry from adding a second error to the one its validation reports.
+locals {
+  allowlists = {
+    ingress = var.ingress_allowed_cidrs
+    edge    = local.edge_allowed_cidrs
+  }
+
+  allowlist_networks = {
+    for list, cidrs in local.allowlists : list => distinct([
+      for c in cidrs : cidrsubnet(strcontains(c, "/") ? c : "${c}/32", 0, 0)
+      if can(cidrnetmask(strcontains(c, "/") ? c : "${c}/32"))
+    ])
+  }
+
+  allowlist_admits_everyone = {
+    for list, networks in local.allowlist_networks : list => sum(concat([0], [
+      for a in networks : pow(2, 32 - tonumber(split("/", a)[1])) if !anytrue([
+        for b in networks : b != a
+        && tonumber(split("/", b)[1]) <= tonumber(split("/", a)[1])
+        && cidrsubnet("${cidrhost(a, 0)}/${split("/", b)[1]}", 0, 0) == b
+      ])
+    ])) >= pow(2, 32)
+  }
+}
+
 # --- The api (internal ingress: only the frontend's BFF reaches it) ---------------
 
 module "api" {
@@ -1913,8 +1946,9 @@ locals {
     # and /api/auth/login 500'd with empty bodies while the login PAGE still served.
     #
     # Derived rather than a second variable, because the explicit opt-in already exists one
-    # level up: identity_binding=dev is a deliberate choice AND is unrepresentable without a
-    # non-empty ingress_allowed_cidrs (see variables-core.tf). A separate flag would add no safety
+    # level up: identity_binding=dev is a deliberate choice AND is unrepresentable without an
+    # ingress_allowed_cidrs that is neither empty nor open to every address (see
+    # variables-core.tf). A separate flag would add no safety
     # this module does not already enforce, and its absence is a silent outage.
     var.identity_binding == "dev" ? { MASTERLY_ALLOW_DEV_BINDING = "true" } : {},
     # The same value the api and the workers get, for the catalog's Consume card (empty unless set).

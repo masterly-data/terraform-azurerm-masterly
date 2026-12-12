@@ -250,8 +250,9 @@ variable "builtin_auth_recovery_until" {
 
     - The time must be at most 60 minutes after the plan; a later time is refused.
     - It is refused without builtin_auth, and refused without a network restriction in front of
-      ca-frontend: a non-empty ingress_allowed_cidrs, frontend_ingress_external = false, or
-      aca_internal_load_balancer = true.
+      ca-frontend: an ingress_allowed_cidrs that is not empty and does not admit every address
+      (0.0.0.0/0, or ranges that together cover the whole IPv4 space), frontend_ingress_external
+      = false, or aca_internal_load_balancer = true.
     - With builtin_auth_api, it turns ca-api's gate off too, so that a caller reaches ca-api
       without an Entra token at the platform. Only the gates change: the other fields of both
       authentication configurations, and ca-api's ingress and environment, are as without this
@@ -277,8 +278,8 @@ variable "builtin_auth_recovery_until" {
   }
 
   validation {
-    condition     = var.builtin_auth_recovery_until == null || length(var.ingress_allowed_cidrs) > 0 || !var.frontend_ingress_external || var.aca_internal_load_balancer
-    error_message = "builtin_auth_recovery_until turns off ca-frontend's gate, which is refused while ca-frontend is open to the internet: set ingress_allowed_cidrs to the networks that need it, or use private ingress (frontend_ingress_external = false or aca_internal_load_balancer = true)."
+    condition     = var.builtin_auth_recovery_until == null || (length(var.ingress_allowed_cidrs) > 0 && !local.allowlist_admits_everyone.ingress) || !var.frontend_ingress_external || var.aca_internal_load_balancer
+    error_message = "builtin_auth_recovery_until turns off ca-frontend's gate, which is refused while ca-frontend is open to the internet: set ingress_allowed_cidrs to the networks that need it (not empty, and not a list that admits every address, such as 0.0.0.0/0), or use private ingress (frontend_ingress_external = false or aca_internal_load_balancer = true)."
   }
 
   validation {

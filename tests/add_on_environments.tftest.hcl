@@ -635,9 +635,9 @@ run "migrate_job_environment_refuses_the_extension_environment" {
 
 # --- Threat: the extension subnet reaches nothing of Masterly's ------------------------------------
 
-# Both add-ons on, on an internal install, where the front and snet-aca admit VirtualNetwork: the
-# endpoints subnet names the extension subnet in no rule at all, and no Masterly environment's
-# group admits it by its prefix or a range that covers it.
+# Both add-ons on, on an internal install with the apps on the front, where the front and snet-aca
+# admit VirtualNetwork: the endpoints subnet names the extension subnet in no rule at all, and no
+# Masterly environment's group admits it by its prefix or a range that covers it.
 run "extension_subnet_reaches_nothing_of_masterly" {
   command = plan
 
@@ -646,6 +646,9 @@ run "extension_subnet_reaches_nothing_of_masterly" {
     aca_internal_load_balancer = true
     split_processing           = true
     extensions                 = true
+    frontend_environment       = "front"
+    edge_environment           = "front"
+    api_environment            = "app"
   }
 
   assert {
@@ -750,6 +753,9 @@ run "extension_deny_on_a_public_install" {
   variables {
     ingress_allowed_cidrs = ["203.0.113.7/32"]
     extensions            = true
+    frontend_environment  = "front"
+    edge_environment      = "front"
+    api_environment       = "app"
   }
 
   assert {
@@ -774,6 +780,9 @@ run "no_extension_deny_without_extensions" {
     ingress_allowed_cidrs      = ["203.0.113.7/32"]
     aca_internal_load_balancer = true
     split_processing           = true
+    frontend_environment       = "front"
+    edge_environment           = "front"
+    api_environment            = "app"
   }
 
   assert {
