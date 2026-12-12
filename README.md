@@ -1409,12 +1409,13 @@ BFF calls the `api` server-side, so on its own the `api` sees a frontend replica
 limits in the `api` are keyed on the caller's address, and both would then lump every browser
 behind a replica together:
 
-- **The sign-in page's public reads.** Every sign-in page load asks the `api` for the
-  Organization the sign-in link names and for its sign-in logo, and the `api` limits these reads
-  per client. Keyed on the replica, all browsers would share one window, and past it the reads
-  are refused and the sign-in page shows without the Organization's logo. This applies on every
-  install, whether or not break-glass is armed, which is why the module sets the secret on every
-  install.
+- **The sign-in page's public reads.** Before anyone signs in, the sign-in page asks the `api`
+  for the Organization the install is bound to and for its sign-in logo, and once a person has
+  chosen an Organization, for that Organization's logo. The `api` limits these reads per client,
+  and a browser keeps each answer for five minutes. Keyed on the replica, all browsers would
+  share one window, and past it the reads are refused and the sign-in page shows without the
+  Organization's logo. This applies on every install, whether or not break-glass is armed, which
+  is why the module sets the secret on every install.
 - **A break-glass sign-in made in the GUI**, once `breakglass_secret_hash` is set. Its throttle
   and audit record are keyed on the address, so every GUI attempt would share one throttle
   window: a few wrong guesses from anyone would throttle the genuine break-glass sign-in through

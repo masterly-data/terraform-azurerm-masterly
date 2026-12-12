@@ -10,8 +10,9 @@ resource "random_password" "session_secret" {
 # own the api sees a frontend replica's address. Two limits in the api are keyed on that
 # address, and both would then lump every browser behind a replica together:
 #
-# - the sign-in page's public reads (the Organization a sign-in link names, and its sign-in
-#   logo), limited per client. Every sign-in page load makes them, whether or not break-glass is
+# - the sign-in page's public reads (the Organization the install is bound to, and the sign-in
+#   logo of that Organization or of the one a person has chosen), limited per client; a browser
+#   keeps each answer for five minutes. The sign-in page makes them whether or not break-glass is
 #   armed, which is why every install gets this secret. Keyed on the replica, all browsers share
 #   one window, and past it the sign-in page shows without the Organization's logo;
 # - a break-glass sign-in made in the GUI, once breakglass_secret_hash is set: every attempt
