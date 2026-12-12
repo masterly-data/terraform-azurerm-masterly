@@ -789,6 +789,16 @@ run "ca_bundle_reaches_the_backend_apps" {
     error_message = "The CA bundle mount must reach ca-workers too."
   }
 
+  # An init container with no cpu reaches Azure as cpu 0, which the Container Apps API refuses
+  # (ContainerAppInvalidCpuResource), so every init container the mount adds sets its own.
+  assert {
+    condition = alltrue([
+      for c in concat(module.api.init_containers, module.workers[0].init_containers) :
+      c.cpu == 0.25 && c.memory == "0.5Gi"
+    ]) && length(module.api.init_containers) == 1 && length(module.workers[0].init_containers) == 1
+    error_message = "Each CA bundle init container on ca-api and ca-workers must set cpu 0.25 and memory 0.5Gi: with none, the provider sends cpu 0 and Azure refuses the app."
+  }
+
   # And not the frontend, which makes none of these connections and reads no such setting.
   assert {
     condition     = !contains(module.frontend.env_names, "SSL_CERT_FILE")
