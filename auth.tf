@@ -27,8 +27,10 @@ resource "random_password" "session_secret" {
 # requires at startup. To rotate it, replace it (`terraform apply
 # -replace=random_password.bff_shared_secret`): one apply gives both apps the new value. Until
 # both run with the same value the api ignores the BFF's statement and attributes these calls to
-# the frontend replica, as it did before this secret existed; nothing fails because of the
-# mismatch itself, though a busy sign-in page can reach the shared limit in that time.
+# the frontend replica, as it did before this secret existed. Nothing is refused because the
+# values differ, but every browser behind a replica shares one window again in that time: on a
+# busy sign-in page the reads past it are refused and the page shows without the Organization's
+# logo, and GUI break-glass attempts share one throttle window.
 resource "random_password" "bff_shared_secret" {
   length  = 48
   special = false

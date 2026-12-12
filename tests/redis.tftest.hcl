@@ -390,6 +390,39 @@ run "redis_managed_reaches_the_app" {
   }
 }
 
+# The same wiring on the legacy offering. The descriptions of api_max_replicas, enable_redis and
+# enable_bff_dpop_key say the api's DPoP replay cache is shared through Redis on either
+# redis_offering, so api_max_replicas > 1 is as safe on "cache" as on "managed". The api picks
+# Redis for that cache from MASTERLY_SESSION_REGISTRY: an install on "cache" without it would run
+# each api replica on a replay cache of its own, and a proof replayed to another replica would be
+# accepted.
+run "redis_cache_reaches_the_app" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    enable_redis          = true
+    redis_offering        = "cache"
+    api_max_replicas      = 3
+    enable_workers        = true
+  }
+
+  assert {
+    condition     = output.redis_url_wired == true
+    error_message = "The legacy cache's URL must resolve to a non-empty value."
+  }
+
+  assert {
+    condition     = contains(module.api.env_names, "MASTERLY_SESSION_REGISTRY")
+    error_message = "The api must carry MASTERLY_SESSION_REGISTRY on redis_offering = \"cache\" as well: without it each api replica keeps a replay cache of its own."
+  }
+
+  assert {
+    condition     = contains(module.workers[0].env_names, "MASTERLY_SESSION_REGISTRY")
+    error_message = "The workers app must carry MASTERLY_SESSION_REGISTRY on redis_offering = \"cache\" as well."
+  }
+}
+
 # The aggregation on the evictions alert is the one value Learn's two pages disagree about, and
 # it was changed from the design during the build. Pinning it means a future edit has to justify
 # itself rather than quietly flip a signal that only fires in production.

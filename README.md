@@ -356,7 +356,7 @@ check, and a rebuilt app, both go by.
 | Redis (opt-in, ADR 0066 + ADR 0071) | The multi-replica session registry (`MASTERLY_SESSION_REGISTRY=redis`; the URL rides as a Container App secret, keyless on `redis_auth = "entra"` — [authentication](docs/data-plane.md#authentication-to-the-starter-server-and-redis)). `enable_redis = true` also requires **`redis_offering`**, which has no default: `"managed"` = **Azure Managed Redis** (`Microsoft.Cache/redisEnterprise`, `Balanced_B0` by default, private DNS zone `privatelink.redis.azure.net`) — creatable by any tenant, and the only choice that works if your organization has never run an Azure Cache for Redis instance; `"cache"` = **Azure Cache for Redis** (`Microsoft.Cache/redis`, Basic/Standard/Premium, zone `privatelink.redis.cache.windows.net`) — creation blocked for new customers since 1 April 2026, retired 30 September 2028, kept only so an existing instance is not destroyed. Either way: **public network access disabled**, reachable only via a **private endpoint** mirroring the starter Postgres. Unlocks `api_max_replicas > 1`. Budget tens of minutes for the first apply — Azure-side provisioning dominates. |
 | Registry private endpoint (opt-in) | `registry_private_endpoint`: a private endpoint to your registry (`acr_id`, `registry` subresource) on the private-endpoints subnet, with a `privatelink.azurecr.io` private DNS zone linked to the VNet, so the identity modes pull over the VNet. See [The registry over a private endpoint](#the-registry-over-a-private-endpoint). |
 | `ca-workers` (opt-in, ADR 0066) | The dedicated async-pipeline loop (`enable_workers`): same image, command `python -m masterly_app.workers`, no ingress; the api flips to `MASTERLY_INPROCESS_WORKER=false`. |
-| `ca-edge` (opt-in, public ingress, :8080) and `id-masterly-edge` UAMI | `edge`, **off by default**: the machine entry point for the Python SDK and MCP clients (ADR 0120 §2), an Envoy proxy the module configures. HTTPS-only behind `ingress_allowed_cidrs`, or `edge_ingress_allowed_cidrs` instead when that is set (the list it uses may be neither empty nor open to every address, such as `0.0.0.0/0`), it forwards `/v1` and `/mcp` to `ca-api` and answers every other path with 404, strips `x-jwt-payload` and `X-MS-CLIENT-PRINCIPAL*`, and refuses a declared body over `edge.max_request_body_bytes` with 413. Within `/v1` it renders the ca-serve read routes listed in `edge-serve-routes.json` (the backend's route contract at the release it names) as routes of their own, matched on method and path; they are **answered by `ca-api`** until `ca-serve`'s gate is recorded (`serve_gate_passed`), then by `ca-serve`, with `/v1`'s token requirement, and they count against the `/v1` limits either way. Applying a module version that changes them rolls a new `ca-edge` revision. It limits `/v1` and `/mcp` to `edge.rate_limit_per_token` (600 by default) requests per bearer token and `edge.rate_limit_per_client` (1800 by default) per client address in each `edge.rate_limit_interval_seconds` (60 by default), and answers a request over either with 429 and a `Retry-After` header. The limits are kept per replica, with no shared state, so the effective limit is the configured limit times the running replicas (1 to 3). With `edge.jwt_authn` unset (the default) it does **no authentication**: the `Authorization` header reaches `ca-api` unchanged, and `ca-api` checks it. With `edge.jwt_authn` set, it first validates the bearer token on `/v1` and `/mcp` against the install's one Entra tenant and the listed audiences, answering 401 itself (403 for a valid token for another audience), and fetches the tenant's signing keys from `login.microsoftonline.com` on 443. Its image defaults to `release/edge` on the install's registry, Masterly's unchanged copy of upstream's Envoy at the same digest (Docker Hub only when the apps have no registry block); see [Where the edge's image comes from](docs/networking.md#where-the-edges-image-comes-from). Its identity holds its image pull at most, and only for an image on the install's registry: AcrPull, or in the token mode Key Vault Secrets User on `registry-password` alone. See [The edge proxy](docs/networking.md#the-edge-proxy-ca-edge) |
+| `ca-edge` (opt-in, public ingress, :8080) and `id-masterly-edge` UAMI | `edge`, **off by default**: the machine entry point for the Python SDK and MCP clients (ADR 0120 §2), an Envoy proxy the module configures. HTTPS-only behind `ingress_allowed_cidrs` (which must not be empty), it forwards `/v1` and `/mcp` to `ca-api` and answers every other path with 404, strips `x-jwt-payload` and `X-MS-CLIENT-PRINCIPAL*`, and refuses a declared body over `edge.max_request_body_bytes` with 413. Within `/v1` it renders the ca-serve read routes listed in `edge-serve-routes.json` (the backend's route contract at the release it names) as routes of their own, matched on method and path; they are **answered by `ca-api`** until `ca-serve`'s gate is recorded (`serve_gate_passed`), then by `ca-serve`, with `/v1`'s token requirement, and they count against the `/v1` limits either way. Applying a module version that changes them rolls a new `ca-edge` revision. It limits `/v1` and `/mcp` to `edge.rate_limit_per_token` (600 by default) requests per bearer token and `edge.rate_limit_per_client` (1800 by default) per client address in each `edge.rate_limit_interval_seconds` (60 by default), and answers a request over either with 429 and a `Retry-After` header. The limits are kept per replica, with no shared state, so the effective limit is the configured limit times the running replicas (1 to 3). With `edge.jwt_authn` unset (the default) it does **no authentication**: the `Authorization` header reaches `ca-api` unchanged, and `ca-api` checks it. With `edge.jwt_authn` set, it first validates the bearer token on `/v1` and `/mcp` against the install's one Entra tenant and the listed audiences, answering 401 itself (403 for a valid token for another audience), and fetches the tenant's signing keys from `login.microsoftonline.com` on 443. Its image defaults to `release/edge` on the install's registry, Masterly's unchanged copy of upstream's Envoy at the same digest (Docker Hub only when the apps have no registry block); see [Where the edge's image comes from](docs/networking.md#where-the-edges-image-comes-from). Its identity holds its image pull at most, and only for an image on the install's registry: AcrPull, or in the token mode Key Vault Secrets User on `registry-password` alone. See [The edge proxy](docs/networking.md#the-edge-proxy-ca-edge) |
 | `ca-frontend` custom domain (opt-in) | `frontend_custom_domain`: `id-masterly-frontend-cert` UAMI, attached to the Container App Environment and to no app, with **Key Vault Secrets User** on your certificate's secret alone; the environment certificate, a versionless Key Vault reference read as that identity; and an SNI binding of your hostname on `ca-frontend`. See [ca-frontend on your own domain](docs/identity.md#ca-frontend-on-your-own-domain-frontend_custom_domain). |
 | `ca-frontend` custom domain, managed certificate (opt-in) | `frontend_custom_domain` with `managed_certificate = true`, on a public environment only (refused with `aca_internal_load_balancer = true`): your hostname on `ca-frontend`, a Container Apps managed certificate for it (`mcert-masterly-frontend`, issued and renewed by Azure, validated by a CNAME to `ca-frontend`, so a subdomain only) in the environment `ca-frontend` runs in, and the SNI binding of the one to the other. No certificate identity, no role assignment and no Key Vault. See [ca-frontend on your own domain](docs/networking.md#ca-frontend-on-your-own-domain). |
 | `ca-edge` custom domain (opt-in) | `edge_custom_domain`, with `edge` set and a hostname other than the frontend's: `id-masterly-edge-cert` UAMI, attached to the Container App Environment and to no app (never to `ca-edge`, whose own identity reads no secret), with **Key Vault Secrets User** on your certificate's secret alone; the environment certificate, a versionless Key Vault reference read as that identity; and an SNI binding of your hostname on `ca-edge`, which `edge_url` then names. See [ca-edge on your own domain](docs/networking.md#ca-edge-on-your-own-domain). |
@@ -1404,50 +1404,20 @@ listed key verifies sessions exactly as well as the one that signs them.
 
 ## The BFF shared secret
 
-Some calls do not reach the `api` from the browser. The browser asks the frontend's BFF, and the
-BFF calls the `api` server-side, so on its own the `api` sees a frontend replica's address. Two
-limits in the `api` are keyed on the caller's address, and both would then lump every browser
-behind a replica together:
-
-- **The sign-in page's public reads.** Before anyone signs in, the sign-in page asks the `api`
-  for the Organization the install is bound to and for its sign-in logo, and once a person has
-  chosen an Organization, for that Organization's logo. The `api` limits these reads per client,
-  and a browser keeps each answer for five minutes. Keyed on the replica, all browsers would
-  share one window, and past it the reads are refused and the sign-in page shows without the
-  Organization's logo. This applies on every install, whether or not break-glass is armed, which
-  is why the module sets the secret on every install.
-- **A break-glass sign-in made in the GUI**, once `breakglass_secret_hash` is set. Its throttle
-  and audit record are keyed on the address, so every GUI attempt would share one throttle
-  window: a few wrong guesses from anyone would throttle the genuine break-glass sign-in through
-  the GUI as well, and the audit record would name the replica rather than the person.
-
-The module generates a secret for this (`random_password.bff_shared_secret`) and sets it as
-`MASTERLY_BFF_SHARED_SECRET` on `ca-api` and `ca-frontend`, and on no other app, as a Container
-App secret (a Key Vault reference with `enable_key_vault`). The BFF states the browser's address
-and presents the secret; the `api` believes that address only on a request carrying the same
-value, so a caller who does not hold it cannot choose its own address, whether it reaches the
-`api` through the BFF or through `edge_url`.
-
-The break-glass use needs `api` image `v0.133.4` or later and `frontend` image `v0.139.0` or
-later. With an older image on either app the variable reaches the container and nothing reads
-it, and GUI attempts are throttled per frontend replica as before. The sign-in reads arrive with
-`api` image `v0.139.0` and `frontend` image `v0.152.0`, and carry the browser's address from
-those images on.
-
-To rotate it, replace it:
+The module generates a secret on every install (`random_password.bff_shared_secret`) and sets it
+as `MASTERLY_BFF_SHARED_SECRET` on `ca-api` and `ca-frontend`, and on no other app, as a Container
+App secret (a Key Vault reference with `enable_key_vault`). With it the `api` takes the browser's
+address from the frontend's BFF, so the sign-in page's public reads and a break-glass sign-in
+made in the GUI are limited per browser rather than per frontend replica. To rotate it, replace
+it:
 
 ```bash
 terraform apply -replace=random_password.bff_shared_secret
 ```
 
-One apply gives both apps the new value, but they do not start using it at the same moment:
-without the vault each app rolls to a new revision of its own, and with `enable_key_vault` each
-picks the value up from its versionless reference within about 30 minutes. While the two hold
-different values the `api` ignores the BFF's statement and attributes these calls to the
-frontend replica, as it did before this secret existed; nothing fails because of the mismatch
-itself, though a busy sign-in page can reach the shared limit in that time. There is no second
-step: unlike the session secret, nothing is signed with it, so nothing issued under the old value
-has to keep working.
+What it protects, the image versions that use it and what a rotation does while the two apps
+hold different values are in
+[docs/identity.md](docs/identity.md#the-bff-shared-secret-masterly_bff_shared_secret).
 
 ## State security — your tfstate holds secrets in plaintext
 

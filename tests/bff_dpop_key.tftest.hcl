@@ -188,8 +188,8 @@ run "bff_dpop_key_with_two_api_replicas_and_no_redis_is_refused" {
 }
 
 # The three descriptions say the replay cache is held in the install's Redis on either
-# redis_offering (the api picks Redis from MASTERLY_SESSION_REGISTRY, which both offerings set),
-# and name the in-memory cache's one-replica limit.
+# redis_offering (the api picks Redis from MASTERLY_SESSION_REGISTRY, which both offerings set:
+# redis.tftest.hcl asserts it on each), and name the in-memory cache's one-replica limit.
 run "the_replay_cache_target_is_named_in_the_descriptions" {
   command = plan
 
