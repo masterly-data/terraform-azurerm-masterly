@@ -276,8 +276,9 @@ the api's gate. The application still authenticates every caller as `identity_bi
 - **The module wires both ends of the token.** With the switch on, `ca-frontend` gets
   `MASTERLY_API_AUDIENCE` (`builtin_auth.client_id`) and `AZURE_CLIENT_ID` (its own identity's
   client id, so a token request is not ambiguous when `registry_identity_id` gives it a second
-  identity), and requests the token for that audience. `ca-api`, and `ca-workers`, which shares its
-  environment, get the trust the application verifies the token against (ADR 0119):
+  identity), and requests the token for that audience. `ca-api`, `ca-workers`, which shares its environment,
+  and each worker pool (`worker_pools`), whose env is `ca-api`'s, get the trust the application
+  verifies the token against (ADR 0119):
   `MASTERLY_WORKLOAD_ISSUER` (the gate's `https://login.microsoftonline.com/<tenant>/v2.0`),
   `MASTERLY_WORKLOAD_JWKS_URI` (`…/<tenant>/discovery/v2.0/keys`),
   `MASTERLY_WORKLOAD_API_AUDIENCE` (the same audience), `MASTERLY_WORKLOAD_FRONTEND_CLIENT_ID`,

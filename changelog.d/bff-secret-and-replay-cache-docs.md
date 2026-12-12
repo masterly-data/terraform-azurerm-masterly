@@ -12,3 +12,8 @@
   cache. With `enable_redis` the cache is held in the install's Redis on either `redis_offering`,
   so every `api` replica sees the same proofs, and `api_max_replicas > 1` with
   `redis_offering = "cache"` is as safe as with `"managed"`. No validation changes.
+- The `edge` description and the README's table of what the module creates now say that ca-edge
+  is published on `edge_ingress_allowed_cidrs` instead of the frontend's `ingress_allowed_cidrs`
+  when that input is set, as `edge_ingress_allowed_cidrs` already documented.
+- docs/identity.md names each worker pool (`worker_pools`) among the apps that receive the
+  workload-token trust: a pool's env is `ca-api`'s, trust included.
