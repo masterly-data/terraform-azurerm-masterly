@@ -16,3 +16,10 @@
   private ingress (`frontend_ingress_external = false` or `aca_internal_load_balancer = true`) for
   the recovery window, or an `edge_ingress_allowed_cidrs` of the SDK and MCP clients' networks for
   `ca-edge`.
+- **Breaking for an allowlist with an IPv6 entry.** `ingress_allowed_cidrs` now takes IPv4
+  addresses and CIDRs only, as `edge_ingress_allowed_cidrs` already did, and
+  `edge_ingress_allowed_cidrs` no longer lets a bare IPv6 address through. The provider passes
+  an IPv6 address or range to Azure, `::/0` included, and the check above counts IPv4 entries
+  only, so an IPv6 entry could not be weighed. A bare IPv4 address is still one host.
+  Migration: an install whose lists hold IPv4 entries only plans no change. Remove any IPv6
+  entry from either list.

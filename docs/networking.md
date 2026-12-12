@@ -963,10 +963,11 @@ Each subnet the module builds carries its own NSG, with the platform rows only:
 
 No allow rule on them names `VirtualNetwork` or `Internet`, and no NSG of front, app, workers,
 core or outbound names `snet-extension` as the source of an allow rule. On an internal install
-(`aca_internal_load_balancer = true`) `snet-front` and `snet-aca` admit `VirtualNetwork` on the
-ingress ports, which covers `snet-extension` as it covers every caller on the VNet. So with
-`extensions` on, both carry `deny-from-extension-subnet` at priority 100, the lowest Azure
-accepts, and `allow-app-ingress` moves from 100 to 105 behind it: the extension environment
+(`aca_internal_load_balancer = true`) `snet-aca`, and `snet-front` once `ca-frontend` and
+`ca-edge` run there, admit `VirtualNetwork` on the ingress ports, which covers `snet-extension`
+as it covers every caller on the VNet. So with `extensions` on, both carry
+`deny-from-extension-subnet` at priority 100, the lowest Azure accepts, and `allow-app-ingress`,
+where the group has it, moves from 100 to 105 behind it: the extension environment
 reaches neither `ca-frontend`, `ca-edge` nor `ca-api`, whatever `ingress_allowed_cidrs` says.
 Without `extensions` neither rule changes. The deny is there on a public install too, where it
 changes nothing today.
@@ -1018,10 +1019,13 @@ With `front_subnet_id`, `app_subnet_id` and `workers_subnet_id` set, those three
 yours too, and the baseline each should carry is the tables in
 [The environment subnets](#the-environment-subnets), with your own ranges in place of ours:
 
-- **front**: inbound TCP 80, 443, 31080 and 31443 from whoever reaches the front, which is
-  `VirtualNetwork` or your Application Gateway's subnet on an internal environment and `Internet`
-  on a public one; `AzureLoadBalancer` on TCP 30000-32767; any traffic within the subnet; deny
-  everything else.
+- **front**: `AzureLoadBalancer` on TCP 30000-32767; any traffic within the subnet; deny
+  everything else. Once `ca-frontend` and `ca-edge` run there (`frontend_environment = "front"`,
+  step 3 of [Retiring the runtime environment](#retiring-the-runtime-environment)), also
+  inbound TCP 80, 443, 31080 and 31443 from whoever reaches the front, which is `VirtualNetwork`
+  or your Application Gateway's subnet on an internal environment and `Internet` on a public one.
+  Before then the front environment holds no app, and `ingress_allowed_cidrs`, a restriction on
+  each app, narrows nothing on it: admit no caller.
 - **app**: inbound TCP 443 and 31443 from the front subnet's range only; `AzureLoadBalancer` on
   TCP 30000-32767; any traffic within the subnet; deny everything else. Never `VirtualNetwork`.
 - **workers**: `AzureLoadBalancer` on TCP 30000-32767; any traffic within the subnet; deny
@@ -1211,12 +1215,15 @@ a test install first, and read every plan before you apply it.
      takes traffic from inside the VNet only. Give them the new `edge_url`, or keep your
      hostname, whose record now points at the front environment. The edge forwards to
      `https://ca-api.<app default_domain>` and verifies its certificate.
-   - **The front subnet's one rule, on an injected network.** With `ca-frontend` on the front
+   - **The front subnet's rules, on an injected network.** With `ca-frontend` on the front
      environment and the Key Vault private endpoint in use, the hub must add one rule before this
      apply: admit the front subnet to the Key Vault private endpoint, TCP 443, to the endpoint's
      own address (/32) only (ADR 0120 amendment, 2026-11-16). Add nothing wider: no other port,
      no other private endpoint, no Postgres, Redis or Service Bus, and not the whole
-     private-endpoint subnet. On a network the module builds, the module adds that rule itself
+     private-endpoint subnet. The front subnet's own group then needs its caller rule, which
+     it had no reason to carry while the front held no app: TCP 80, 443, 31080 and 31443 from
+     whoever reaches the front ([Topology 3](#topology-3-what-your-own-subnets-should-carry)).
+     On a network the module builds, the module adds both rules itself
      ([Network security baseline](#network-security-baseline)).
    - **`egress_firewall`.** The plan refuses `egress_firewall` with the apps moved, as it does in
      step 2 for `ca-workers` and `caj-migrate`, while `aca-<name_prefix>` runs. Its route table is

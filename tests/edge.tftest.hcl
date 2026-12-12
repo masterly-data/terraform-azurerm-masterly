@@ -228,6 +228,47 @@ run "edge_accepts_its_own_broad_allowlist_that_leaves_addresses_out" {
   }
 }
 
+# A bare IPv6 address is read as its /32, which no IPv4 mask fits: refused, as an IPv6 range is.
+run "edge_allowlist_refuses_a_bare_ipv6_address" {
+  command = plan
+
+  variables {
+    edge                       = {}
+    ingress_allowed_cidrs      = ["198.51.100.0/24"]
+    edge_ingress_allowed_cidrs = ["2001:db8::1"]
+  }
+
+  expect_failures = [var.edge_ingress_allowed_cidrs]
+}
+
+run "edge_allowlist_refuses_an_ipv6_range" {
+  command = plan
+
+  variables {
+    edge                       = {}
+    ingress_allowed_cidrs      = ["198.51.100.0/24"]
+    edge_ingress_allowed_cidrs = ["::/0"]
+  }
+
+  expect_failures = [var.edge_ingress_allowed_cidrs]
+}
+
+# A bare IPv4 address is one host, and is still accepted.
+run "edge_allowlist_accepts_a_bare_ipv4_address" {
+  command = plan
+
+  variables {
+    edge                       = {}
+    ingress_allowed_cidrs      = ["198.51.100.0/24"]
+    edge_ingress_allowed_cidrs = ["203.0.113.7"]
+  }
+
+  assert {
+    condition     = tolist([for r in azurerm_container_app.edge[0].ingress[0].ip_security_restriction : r.ip_address_range]) == tolist(["203.0.113.7"])
+    error_message = "A bare IPv4 address in edge_ingress_allowed_cidrs must be accepted and reach ca-edge's IP restrictions as given."
+  }
+}
+
 run "edge_allowlist_entry_that_is_not_an_address_is_refused" {
   command = plan
 

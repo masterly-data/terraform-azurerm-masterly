@@ -1624,8 +1624,9 @@ locals {
 # the same reason: 0.0.0.0/0, or ranges that add up to the whole address space, such as
 # 0.0.0.0/1 with 128.0.0.0/1. Each IPv4 entry is reduced to its network (a bare address is a /32)
 # and dropped when another entry contains it, so what remains does not overlap and the sizes add
-# up exactly: duplicates and nested ranges never count twice. An entry that is not an IPv4
-# address or CIDR counts for nothing here.
+# up exactly: duplicates and nested ranges never count twice. Both inputs accept IPv4 entries
+# only (their validations), so every entry is counted; the filter below only keeps an invalid
+# entry from adding a second error to the one its validation reports.
 locals {
   allowlists = {
     ingress = var.ingress_allowed_cidrs

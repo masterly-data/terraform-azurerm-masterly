@@ -104,12 +104,15 @@ variable "edge_ingress_allowed_cidrs" {
     directly from your own networks. Routing the edge through such a proxy instead makes its
     per-client rate limit count the proxy's addresses. An empty list is refused for the same
     reason as an empty ingress_allowed_cidrs: it means unrestricted in Azure. So is a list that
-    admits every address: 0.0.0.0/0, or ranges that together cover the whole IPv4 space.
+    admits every address: 0.0.0.0/0, or ranges that together cover the whole IPv4 space. Each
+    entry must be an IPv4 address (one host) or CIDR; IPv6 entries are refused.
   EOT
 
   validation {
-    condition     = var.edge_ingress_allowed_cidrs == null ? true : alltrue([for c in var.edge_ingress_allowed_cidrs : can(cidrnetmask(c)) || can(cidrhost("${c}/32", 0))])
-    error_message = "Every edge_ingress_allowed_cidrs entry must be an IPv4 address or CIDR, such as 203.0.113.7/32."
+    # The same test as ingress_allowed_cidrs'. A bare address is read as its /32, so a bare IPv6
+    # address, which no IPv4 mask fits, is refused with the IPv6 ranges.
+    condition     = var.edge_ingress_allowed_cidrs == null ? true : alltrue([for c in var.edge_ingress_allowed_cidrs : can(cidrnetmask(strcontains(c, "/") ? c : "${c}/32"))])
+    error_message = "Every edge_ingress_allowed_cidrs entry must be an IPv4 address or CIDR, such as 203.0.113.7/32. IPv6 entries are not accepted."
   }
 }
 

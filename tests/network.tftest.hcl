@@ -1659,6 +1659,52 @@ run "external_api_without_an_allowlist_is_rejected" {
   expect_failures = [azurerm_resource_group.aca]
 }
 
+# Threat: an entry the covering-list check cannot weigh. The provider passes an IPv6 range to
+# Azure, ::/0 included, so ingress_allowed_cidrs takes IPv4 entries only.
+run "ingress_allowlist_refuses_an_ipv6_range" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["203.0.113.7/32", "::/0"]
+  }
+
+  expect_failures = [var.ingress_allowed_cidrs]
+}
+
+run "ingress_allowlist_refuses_a_bare_ipv6_address" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["2001:db8::1"]
+  }
+
+  expect_failures = [var.ingress_allowed_cidrs]
+}
+
+run "ingress_allowlist_refuses_an_entry_that_is_not_an_address" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["not-a-cidr"]
+  }
+
+  expect_failures = [var.ingress_allowed_cidrs]
+}
+
+# A bare IPv4 address is one host, and is accepted as given.
+run "ingress_allowlist_accepts_a_bare_ipv4_address" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["203.0.113.7", "198.51.100.0/24"]
+  }
+
+  assert {
+    condition     = module.frontend.ingress_allowed_ip_ranges == ["203.0.113.7", "198.51.100.0/24"]
+    error_message = "A bare IPv4 address and a CIDR must both be accepted, and reach ca-frontend's IP restrictions as given."
+  }
+}
+
 # An ignored request must not apply the published-api CIDR guard to an internal api.
 run "edge_ignores_external_api_request_without_an_api_allowlist" {
   command = plan

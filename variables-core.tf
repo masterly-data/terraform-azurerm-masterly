@@ -246,7 +246,14 @@ variable "acr_id" {
 variable "ingress_allowed_cidrs" {
   type        = list(string)
   default     = []
-  description = "CIDRs allowed to reach the frontend's public ingress. Empty = unrestricted (ACA semantics). Where an allowlist is required (identity_binding = \"dev\", builtin_auth_recovery_until on a public ca-frontend, api_ingress_external, and edge unless edge_ingress_allowed_cidrs is set), an empty list is refused, and so is a list that admits every address: 0.0.0.0/0, or ranges that together cover the whole IPv4 space, such as 0.0.0.0/1 with 128.0.0.0/1. The demo install pins this to the operator's IP until real authentication lands."
+  description = "CIDRs allowed to reach the frontend's public ingress. Empty = unrestricted (ACA semantics). Where an allowlist is required (identity_binding = \"dev\", builtin_auth_recovery_until on a public ca-frontend, api_ingress_external, and edge unless edge_ingress_allowed_cidrs is set), an empty list is refused, and so is a list that admits every address: 0.0.0.0/0, or ranges that together cover the whole IPv4 space, such as 0.0.0.0/1 with 128.0.0.0/1. Each entry must be an IPv4 address (one host) or CIDR, such as 203.0.113.7/32. The demo install pins this to the operator's IP until real authentication lands."
+
+  # IPv4 only, the entries allowlist_admits_everyone (main.tf) can count. The provider would
+  # also pass an IPv6 address or range to Azure, ::/0 included, which that check cannot weigh.
+  validation {
+    condition     = var.ingress_allowed_cidrs == null ? true : alltrue([for c in var.ingress_allowed_cidrs : can(cidrnetmask(strcontains(c, "/") ? c : "${c}/32"))])
+    error_message = "Every ingress_allowed_cidrs entry must be an IPv4 address or CIDR, such as 203.0.113.7/32. IPv6 entries are not accepted."
+  }
 }
 
 # --- Identity (ADR 0024) ------------------------------------------------------------
