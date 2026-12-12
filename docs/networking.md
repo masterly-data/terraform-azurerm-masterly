@@ -1483,7 +1483,10 @@ ADR 0120 §2), on every forwarded route: `/v1`, the ca-serve routes under it, an
   is answered `403`.
   For the API it is the value `ca-api` checks, `oidc_audience` (by default `oidc_client_id`). It
   must not be empty, and no entry may be empty, so a token the tenant issued for another resource,
-  Microsoft Graph for example, is refused with `403`.
+  Microsoft Graph for example, is refused with `403`. With `trusted_issuer` set, leave it out:
+  the edge then accepts exactly `oidc_audience` and `trusted_issuer.mcp.audience`, the audiences
+  `ca-api` trusts your tenant's tokens for. A list given as well must name those two, in any
+  order and case, or the plan is refused. Without `trusted_issuer` the list is required.
 - **The signing keys.** `ca-edge` fetches them itself from `login.microsoftonline.com` on **443**
   over TLS it verifies (the image's CA bundle, and a certificate that must name that host), when
   it starts and every 10 minutes after. That host is in

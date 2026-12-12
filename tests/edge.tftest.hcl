@@ -2151,6 +2151,19 @@ run "edge_jwt_authn_audiences_come_from_the_input" {
   }
 }
 
+# Only trusted_issuer can supply the audiences; without it, an edge.jwt_authn with none is refused.
+run "edge_jwt_authn_without_audiences_needs_trusted_issuer" {
+  command = plan
+
+  variables {
+    edge                  = { jwt_authn = {} }
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    oidc_tenant_id        = "11111111-2222-3333-4444-555555555555"
+  }
+
+  expect_failures = [var.edge]
+}
+
 run "edge_jwt_authn_with_no_audiences_is_refused" {
   command = plan
 

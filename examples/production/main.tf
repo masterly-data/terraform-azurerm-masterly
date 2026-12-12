@@ -132,7 +132,8 @@ module "masterly" {
   # Create its DNS records first, as docs/networking.md describes ("ca-edge on your own domain").
   #
   # With builtin_auth_api = true, ca-api refuses the caller's token ca-edge forwards. Set
-  # edge = { jwt_authn = { audiences = [...] }, workload_token = true } in the same apply:
+  # edge = { jwt_authn = { audiences = [...] }, workload_token = true } in the same apply
+  # (jwt_authn = {} with trusted_issuer set, which supplies the audiences):
   # ca-edge then validates the caller's token, moves it to X-Masterly-Credential and sends its
   # own workload-identity token to ca-api. It needs an api release that reads
   # X-Masterly-Credential (docs/identity.md, "ca-edge's workload token").

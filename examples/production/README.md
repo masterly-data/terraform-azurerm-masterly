@@ -115,8 +115,9 @@ trusted_issuer = {
 }
 ```
 
-It needs api `v0.139.0` or later. Service accounts created on an older api stop working at the
-apply that sets it; read
+It needs api `v0.139.0` or later. With `edge.jwt_authn`, leave its `audiences` out: `ca-edge`
+then accepts the REST API's and `mcp.audience`, the two `ca-api` trusts. Service accounts created
+on an older api stop working at the apply that sets it; read
 [docs/identity.md](../../docs/identity.md#trusted-issuer-trusted_issuer) first.
 
 ## One apply without one, too

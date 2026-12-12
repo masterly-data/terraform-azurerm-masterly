@@ -602,8 +602,10 @@ for each of its two resources, the REST API and the MCP server. It needs `identi
     v2.0 access tokens carry it in `aud`, never the `api://` URI. The api reads no entry without an
     MCP part, so the module asks for it even if you do not use MCP.
 - **With `edge.jwt_authn`.** `ca-edge` answers `403` to a token whose `aud` it does not list,
-  before `ca-api` sees it. A check warns when `edge.jwt_authn.audiences` lacks the REST API's
-  audience or `mcp.audience`.
+  before `ca-api` sees it. With `trusted_issuer` set it lists exactly the two audiences `ca-api`
+  trusts your tenant's tokens for, `oidc_audience` and `mcp.audience`, so the two can never
+  disagree. Leave `edge.jwt_authn.audiences` out (`edge = { jwt_authn = {} }`). If you set it as
+  well, it must name the same two, in any order and case, or the plan is refused.
 
 **A service account's client.** For each integration, register an Entra application of its own
 (not the install's sign-in client, which the api refuses as a service account's client). Under

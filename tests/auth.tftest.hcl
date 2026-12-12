@@ -656,9 +656,35 @@ run "trusted_issuer_refuses_an_api_image_below_its_floor" {
   expect_failures = [azurerm_resource_group.aca]
 }
 
-# ca-edge answers 403 to a token whose aud it does not list, before ca-api sees it: an edge that
-# lists only the API's audience would refuse every MCP token the trusted issuer grants.
-run "trusted_issuer_warns_when_the_edge_lacks_an_audience" {
+# One list feeds both validators (ADR 0117): with trusted_issuer set, ca-edge accepts the audiences
+# ca-api trusts the tenant's tokens for, and edge.jwt_authn.audiences may be left out.
+run "trusted_issuer_supplies_the_edge_audiences" {
+  command = plan
+
+  variables {
+    identity_binding      = "oidc"
+    oidc_tenant_id        = "11111111-2222-3333-4444-555555555555"
+    oidc_client_id        = "bff-client-id"
+    oidc_client_secret    = "s3cret"
+    oidc_redirect_uri     = "https://app.example.com/api/auth/callback"
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    api_image             = "masterly.azurecr.io/release/api:v0.139.0"
+    edge                  = { jwt_authn = {} }
+    trusted_issuer = {
+      api = { scope = "Masterly.Access", app_role = "Masterly.Service" }
+      mcp = { audience = "66666666-7777-8888-9999-000000000000", scope = "Mcp.Access", app_role = "Mcp.Service" }
+    }
+  }
+
+  assert {
+    condition     = one(values(one([for f in local.edge_envoy_config.static_resources.listeners[0].filter_chains[0].filters[0].typed_config.http_filters : f.typed_config if f.name == "envoy.filters.http.jwt_authn"]).providers)).audiences == tolist(["bff-client-id", "66666666-7777-8888-9999-000000000000"])
+    error_message = "With trusted_issuer set, ca-edge's audiences must be oidc_audience and trusted_issuer.mcp.audience, exactly."
+  }
+}
+
+# Threat: an edge that lists only the API's audience would answer 403 to every MCP token the
+# trusted issuer grants, before ca-api sees it. A list that differs is refused, not ignored.
+run "trusted_issuer_refuses_an_edge_audience_list_that_lacks_one" {
   command = plan
 
   variables {
@@ -676,11 +702,33 @@ run "trusted_issuer_warns_when_the_edge_lacks_an_audience" {
     }
   }
 
-  expect_failures = [check.trusted_issuer_audiences_pass_the_edge]
+  expect_failures = [azurerm_container_app.edge]
 }
 
-# GUIDs compare without case, as Entra does not care how they are written.
-run "trusted_issuer_plans_quietly_when_the_edge_lists_both_audiences" {
+# Threat: an extra audience, Microsoft Graph's here, would let the tenant's tokens for another
+# resource through the edge.
+run "trusted_issuer_refuses_an_edge_audience_list_with_another" {
+  command = plan
+
+  variables {
+    identity_binding      = "oidc"
+    oidc_tenant_id        = "11111111-2222-3333-4444-555555555555"
+    oidc_client_id        = "bff-client-id"
+    oidc_client_secret    = "s3cret"
+    oidc_redirect_uri     = "https://app.example.com/api/auth/callback"
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    api_image             = "masterly.azurecr.io/release/api:v0.139.0"
+    edge                  = { jwt_authn = { audiences = ["bff-client-id", "66666666-7777-8888-9999-000000000000", "00000003-0000-0000-c000-000000000000"] } }
+    trusted_issuer = {
+      api = { scope = "Masterly.Access", app_role = "Masterly.Service" }
+      mcp = { audience = "66666666-7777-8888-9999-000000000000", scope = "Mcp.Access", app_role = "Mcp.Service" }
+    }
+  }
+
+  expect_failures = [azurerm_container_app.edge]
+}
+
+run "trusted_issuer_takes_an_edge_audience_list_that_names_the_same_two" {
   command = plan
 
   variables {
@@ -701,6 +749,11 @@ run "trusted_issuer_plans_quietly_when_the_edge_lists_both_audiences" {
 
   assert {
     condition     = contains(keys(local.api_env), "MASTERLY_TRUSTED_ISSUERS")
-    error_message = "With the edge listing both audiences the trusted issuer must plan, and be written, without a warning."
+    error_message = "With the edge listing both audiences the trusted issuer must plan, and be written."
+  }
+
+  assert {
+    condition     = one(values(one([for f in local.edge_envoy_config.static_resources.listeners[0].filter_chains[0].filters[0].typed_config.http_filters : f.typed_config if f.name == "envoy.filters.http.jwt_authn"]).providers)).audiences == tolist(["aaaaaaaa-2222-3333-4444-555555555555", "66666666-7777-8888-9999-00000000000a"])
+    error_message = "ca-edge must use the audiences trusted_issuer gives, not the list's own spelling."
   }
 }

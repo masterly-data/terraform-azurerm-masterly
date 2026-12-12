@@ -192,6 +192,11 @@ locals {
   oidc_entra_tenant            = try(regex("^https://login\\.microsoftonline\\.com/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})/v2\\.0$", local.oidc_allowed_issuers)[0], null)
   oidc_entra_expected_jwks_uri = local.oidc_entra_tenant == null ? null : "https://login.microsoftonline.com/${local.oidc_entra_tenant}/discovery/v2.0/keys"
 
+  # The audiences ca-api trusts the tenant's tokens for, the REST API's and the MCP server's.
+  # ca-edge's jwt_authn takes them too (edge.tf), so one list feeds both validators (ADR 0117).
+  # Null with trusted_issuer unset.
+  trusted_issuer_audiences = var.trusted_issuer == null ? null : [local.oidc_audience, var.trusted_issuer.mcp.audience]
+
   # MASTERLY_TRUSTED_ISSUERS (main.tf, identity_env): with trusted_issuer set, one entry for that
   # tenant, in the shape the api reads: the issuer and its signing keys, then the audience, the
   # delegated scope and the app role a token must carry for each resource, the REST API and the
@@ -231,19 +236,4 @@ locals {
   breakglass_owner_email = var.breakglass_owner_email != null ? var.breakglass_owner_email : (
     nonsensitive(var.breakglass_secret_hash != null) ? var.initial_owner_email : null
   )
-}
-
-# ca-edge refuses a token whose aud is not in edge.jwt_authn.audiences with 403 before ca-api sees
-# it, so with both set a trusted issuer's token for the API or the MCP server passes only if the
-# edge lists that resource's audience too. A warning rather than a refusal: an install may route
-# one resource around the edge on purpose. A conditional, not `&&`, so that var.edge is not read
-# when the edge is off.
-check "trusted_issuer_audiences_pass_the_edge" {
-  assert {
-    condition = var.trusted_issuer != null && local.edge_jwt_authn_enabled ? alltrue([
-      for audience in [local.oidc_audience, var.trusted_issuer.mcp.audience] :
-      contains([for a in local.edge_jwt_authn_audiences : lower(a)], lower(audience))
-    ]) : true
-    error_message = "trusted_issuer trusts your tenant's tokens for the API (audience oidc_audience) and the MCP server (trusted_issuer.mcp.audience), but edge.jwt_authn.audiences does not list both: ca-edge answers 403 to a token for a resource whose audience it does not list, before ca-api sees it. Add the missing audience to edge.jwt_authn.audiences."
-  }
 }

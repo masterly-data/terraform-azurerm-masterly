@@ -139,12 +139,12 @@ variable "edge" {
     rate_limit_per_client       = optional(number)
     rate_limit_interval_seconds = optional(number)
     jwt_authn = optional(object({
-      audiences = list(string)
+      audiences = optional(list(string))
     }))
     workload_token = optional(bool)
   })
   default     = null
-  description = "Run ca-edge, the machine entry point for the Python SDK and MCP clients: edge = {} for its defaults. Null (the default) creates nothing. Needs ingress_allowed_cidrs. jwt_authn = { audiences = [...] } makes ca-edge validate the caller's token before it forwards. workload_token = true makes it send its own workload-identity token to ca-api and the caller's in X-Masterly-Credential: it needs jwt_authn, builtin_auth and builtin_auth_api = true, and an api release that reads X-Masterly-Credential."
+  description = "Run ca-edge, the machine entry point for the Python SDK and MCP clients: edge = {} for its defaults. Null (the default) creates nothing. Needs ingress_allowed_cidrs. jwt_authn = { audiences = [...] } makes ca-edge validate the caller's token before it forwards; with trusted_issuer set, jwt_authn = {} takes the audiences from it. workload_token = true makes it send its own workload-identity token to ca-api and the caller's in X-Masterly-Credential: it needs jwt_authn, builtin_auth and builtin_auth_api = true, and an api release that reads X-Masterly-Credential."
 }
 
 variable "edge_custom_domain" {
