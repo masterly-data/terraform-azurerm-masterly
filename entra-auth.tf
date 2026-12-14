@@ -130,7 +130,12 @@ locals {
   # What an existing resource records; null when there is none (or the input was set, and no
   # lookup ran). Untagged means it was created before this module recorded it: password / key.
   recorded_database_auth = length(local.existing_postgres) > 0 ? try(local.existing_postgres[0].tags[local.auth_tag], "password") : null
-  recorded_redis_auth    = length(local.existing_redis) > 0 ? try(local.existing_redis[0].tags[local.auth_tag], "key") : null
+  # The cache's record is read strictly: this module writes only "entra" or "key", and any other
+  # value is read as "key", so a production plan stops and asks for redis_auth (redis.tf) rather
+  # than turning access keys on by itself.
+  recorded_redis_auth = length(local.existing_redis) > 0 ? (
+    try(local.existing_redis[0].tags[local.auth_tag], "key") == "entra" ? "entra" : "key"
+  ) : null
   recorded_admin_password = (
     length(local.existing_postgres) > 0 ? try(local.existing_postgres[0].tags[local.admin_password_tag], "generated") : null
   )
