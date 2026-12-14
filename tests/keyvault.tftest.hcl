@@ -769,7 +769,9 @@ run "key_vault_without_a_workers_process_is_refused_with_a_digest_only_image" {
     worker_pools          = {}
   }
 
-  expect_failures = [var.enable_workers]
+  # The floor logic only warns on a digest-only image (identity.tf, api_image_version_is_known);
+  # the refusal is enable_workers' error, which does not depend on that check.
+  expect_failures = [var.enable_workers, check.api_image_version_is_known]
 }
 
 # The shape that passes: ca-workers owns the loop, ca-api is off it and on the vault's store. The

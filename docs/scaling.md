@@ -8,7 +8,8 @@ limits imply.
 `ca-api` defaults to a **single replica** — with the in-memory session registry a second
 replica would drop sessions. `enable_redis` switches sessions to the redis registry and
 unlocks `api_max_replicas > 1` (the module refuses the combination scale-out-without-Redis
-at plan time). `enable_workers` moves the async-pipeline loop to its own `ca-workers` app.
+at plan time). `enable_workers` moves the async-pipeline loop to its own `ca-workers` app; it, or
+`worker_pools`, is required with `enable_key_vault`.
 `frontend_max_replicas` (default 3, at least `frontend_min_replicas`) caps the frontend, which
 Container Apps scales on HTTP load.
 
@@ -16,8 +17,9 @@ Container Apps scales on HTTP load.
 posture for evaluation installs (the demo runs it): Container Apps stops the replicas when
 idle and the default HTTP scale rule wakes them on the next request. The costs: cold-start
 latency on the first request, in-memory sessions drop when the last api replica stops
-(unless `enable_redis`), and the api's in-process worker loop only polls while a replica is
-up — async jobs stall until the next request. Refused in `mode=production`. The workers
+(unless `enable_redis`), and, without the Key Vault and workers (the one shape where the api
+runs the loop), the api's in-process worker loop only polls while a replica is up — async jobs
+stall until the next request. Refused in `mode=production`. The workers
 floor (`workers_min_replicas`) stays >= 1 by design: nothing HTTP-wakes an ingress-less
 polling loop. `mode=production` refuses 0 there too.
 
@@ -91,7 +93,8 @@ What a pool is:
   at its `min_replicas`, as `ca-workers` does on the polling binding.
 - **In place of `ca-workers`.** The pools own the job loop: `ca-api` gets
   `MASTERLY_INPROCESS_WORKER = "false"`, as with `enable_workers`, and `mode = "production"`
-  accepts a non-empty `worker_pools` in place of `enable_workers = true`.
+  accepts a non-empty `worker_pools` in place of `enable_workers = true`, as does
+  `enable_key_vault`, which needs a workers process.
 - **The same env and secrets as `ca-workers`**, with the pool's own identity's client id as
   `AZURE_CLIENT_ID`, except that only `core` carries the install credential (see the table
   below). Each pool resolves every Key Vault reference, and pulls its image (unless

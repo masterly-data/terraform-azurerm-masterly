@@ -296,7 +296,7 @@ on the starter server has. `ca-api` runs as `id-<prefix>-apps` on every shape:
 | `"start"` on `"password"` | `id-<prefix>-workers` | That identity's | The shared `database-url`, through that identity's vault reference, or as a value secret without the vault |
 | BYO-DB, `"start"` or `"job"` | `id-<prefix>-workers` | That identity's | The shared `database-url`, through that identity's vault reference, or as a value secret without the vault |
 | `"start"` on `"entra"` on the starter server | `id-<prefix>-apps`, unchanged | `id-<prefix>-apps`' | The shared `database-url`, whose user is that identity |
-| `enable_workers = false` | No `ca-workers`; `ca-api` runs the loop | — | — |
+| `enable_workers = false` | No `ca-workers`; the worker pools run the loop, or `ca-api` does (only with `enable_key_vault = false`) | — | — |
 
 `"start"` on `"entra"` is unchanged because the shared URL's user there is the `id-<prefix>-apps`
 role, and its token is minted for `AZURE_CLIENT_ID`. On every shape where `ca-workers` runs as
