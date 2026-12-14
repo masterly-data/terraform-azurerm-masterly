@@ -430,6 +430,144 @@ run "production_existing_key_cache_is_refused" {
   expect_failures = [azurerm_managed_redis.this]
 }
 
+# The cache's tag is read strictly: this module writes only "entra" or "key", and any other value,
+# a changed case included, is read as "key". So production asks for an explicit redis_auth, on
+# either offering, rather than turning access keys on by itself.
+run "production_cache_tag_other_than_entra_is_refused" {
+  command = plan
+
+  variables {
+    mode                  = "production"
+    identity_binding      = "oidc"
+    oidc_allowed_issuers  = "https://login.microsoftonline.com/aaa/v2.0"
+    oidc_audience         = "api-client-id"
+    oidc_jwks_uri         = "https://login.microsoftonline.com/organizations/discovery/v2.0/keys"
+    oidc_client_id        = "bff-client-id"
+    oidc_client_secret    = "s3cret"
+    oidc_authority        = "https://login.microsoftonline.com/organizations/v2.0"
+    oidc_redirect_uri     = "https://app.example.com/api/auth/callback"
+    license_token         = "eyJ.fake.jwt"
+    license_public_jwk    = "{\"kty\":\"EC\"}"
+    initial_owner_email   = "owner@example.com"
+    enable_key_vault      = true
+    enable_redis          = true
+    redis_offering        = "managed"
+    enable_workers        = true
+    api_max_replicas      = 2
+    external_database_url = "postgresql+asyncpg://masterly:pw@pg.example.com:5432/postgres?ssl=require"
+    migrations            = "job"
+
+    # A refusal under test, not the sign-in gate: builtin_auth meets production's gate rule
+    # without the opt-out's warning.
+    builtin_auth_opt_out = null
+    builtin_auth = {
+      tenant_id = "11111111-1111-1111-1111-111111111111"
+      client_id = "22222222-2222-2222-2222-222222222222"
+    }
+    builtin_auth_client_secret = "test-only-not-a-secret"
+  }
+
+  override_data {
+    target = data.azurerm_resources.existing_redis
+    values = {
+      resources = [{
+        id                  = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-data/providers/Microsoft.Cache/redisEnterprise/redis-masterly-abc123"
+        name                = "redis-masterly-abc123"
+        resource_group_name = "rg-masterly-data"
+        type                = "Microsoft.Cache/redisEnterprise"
+        location            = "swedencentral"
+        tags                = { "install-id" = "test", "org-id" = "org_test", "masterly-auth" = "Entra" }
+      }]
+    }
+  }
+
+  expect_failures = [azurerm_managed_redis.this]
+}
+
+run "production_legacy_cache_tag_other_than_entra_is_refused" {
+  command = plan
+
+  variables {
+    mode                  = "production"
+    identity_binding      = "oidc"
+    oidc_allowed_issuers  = "https://login.microsoftonline.com/aaa/v2.0"
+    oidc_audience         = "api-client-id"
+    oidc_jwks_uri         = "https://login.microsoftonline.com/organizations/discovery/v2.0/keys"
+    oidc_client_id        = "bff-client-id"
+    oidc_client_secret    = "s3cret"
+    oidc_authority        = "https://login.microsoftonline.com/organizations/v2.0"
+    oidc_redirect_uri     = "https://app.example.com/api/auth/callback"
+    license_token         = "eyJ.fake.jwt"
+    license_public_jwk    = "{\"kty\":\"EC\"}"
+    initial_owner_email   = "owner@example.com"
+    enable_key_vault      = true
+    enable_redis          = true
+    redis_offering        = "cache"
+    enable_workers        = true
+    api_max_replicas      = 2
+    external_database_url = "postgresql+asyncpg://masterly:pw@pg.example.com:5432/postgres?ssl=require"
+    migrations            = "job"
+
+    builtin_auth_opt_out = null
+    builtin_auth = {
+      tenant_id = "11111111-1111-1111-1111-111111111111"
+      client_id = "22222222-2222-2222-2222-222222222222"
+    }
+    builtin_auth_client_secret = "test-only-not-a-secret"
+  }
+
+  override_data {
+    target = data.azurerm_resources.existing_redis
+    values = {
+      resources = [{
+        id                  = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-data/providers/Microsoft.Cache/Redis/redis-masterly-abc123"
+        name                = "redis-masterly-abc123"
+        resource_group_name = "rg-masterly-data"
+        type                = "Microsoft.Cache/Redis"
+        location            = "swedencentral"
+        tags                = { "install-id" = "test", "org-id" = "org_test", "masterly-auth" = "none" }
+      }]
+    }
+  }
+
+  expect_failures = [azurerm_redis_cache.this]
+}
+
+# Outside production there is no refusal: a cache whose tag holds another value is on its key,
+# as before, and the next apply records it as "key".
+run "demo_cache_tag_other_than_entra_reads_as_key" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    enable_redis          = true
+    redis_offering        = "managed"
+  }
+
+  override_data {
+    target = data.azurerm_resources.existing_redis
+    values = {
+      resources = [{
+        id                  = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-data/providers/Microsoft.Cache/redisEnterprise/redis-masterly-abc123"
+        name                = "redis-masterly-abc123"
+        resource_group_name = "rg-masterly-data"
+        type                = "Microsoft.Cache/redisEnterprise"
+        location            = "swedencentral"
+        tags                = { "install-id" = "test", "masterly-auth" = "none" }
+      }]
+    }
+  }
+
+  assert {
+    condition = (
+      output.redis_auth == "key" &&
+      azurerm_managed_redis.this[0].tags["masterly-auth"] == "key" &&
+      azurerm_managed_redis.this[0].default_database[0].access_keys_authentication_enabled == true
+    )
+    error_message = "A cache tag other than \"entra\" must be read as \"key\", and recorded as \"key\" on the next apply."
+  }
+}
+
 # An existing server this module already switched (tagged "entra") stays on Entra with the input
 # unset — the gate must not fire on the second plan of the install it created — while a lookup
 # that only finds ANOTHER install's server (different resource group) is ignored.
