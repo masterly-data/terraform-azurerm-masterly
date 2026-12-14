@@ -45,13 +45,15 @@ variables {
 }
 
 # Key Vault (ADR 0066): enabled provisions the vault + the app secrets role and grant and flips
-# the api's secret-store env; default provisions nothing.
+# the api's secret-store env; default provisions nothing. The vault needs a workers process
+# (workers.tf, enable_workers), so ca-workers runs beside it.
 run "key_vault_enabled_provisions_vault_and_grant" {
   command = plan
 
   variables {
     ingress_allowed_cidrs = ["203.0.113.7/32"]
     enable_key_vault      = true
+    enable_workers        = true
   }
 
   assert {
@@ -81,12 +83,13 @@ run "key_vault_enabled_provisions_vault_and_grant" {
   }
 
   # Diagnostics default off outside production: no settings, no saturation or load alerts. The
-  # availability alerts do not depend on diagnostics and exist in every mode.
+  # availability alerts do not depend on diagnostics and exist in every mode: one each for ca-api,
+  # ca-frontend and ca-workers.
   assert {
     condition = (
       length(azurerm_monitor_diagnostic_setting.key_vault) == 0 &&
       length(azurerm_monitor_metric_alert.app_5xx) == 0 &&
-      length(azurerm_monitor_metric_alert.app_unavailable) == 2 &&
+      length(azurerm_monitor_metric_alert.app_unavailable) == 3 &&
       length(azurerm_monitor_metric_alert.postgres_unavailable) == 1 &&
       length(azurerm_monitor_scheduled_query_rules_alert_v2.postgres_silent) == 0 &&
       length(azurerm_monitor_scheduled_query_rules_alert_v2.app_not_ready) == 1 &&
@@ -246,6 +249,7 @@ run "the_frontend_reads_its_own_secrets_and_only_reads" {
   variables {
     ingress_allowed_cidrs = ["203.0.113.7/32"]
     enable_key_vault      = true
+    enable_workers        = true
     identity_binding      = "oidc"
     oidc_allowed_issuers  = "https://login.microsoftonline.com/aaa/v2.0"
     oidc_audience         = "api-client-id"
@@ -447,6 +451,7 @@ run "key_vault_grants_can_be_pinned_to_explicit_principals" {
   variables {
     ingress_allowed_cidrs                = ["203.0.113.7/32"]
     enable_key_vault                     = true
+    enable_workers                       = true
     key_vault_secret_operator_object_ids = ["11111111-1111-1111-1111-111111111111"]
     key_vault_secret_reader_object_ids   = ["22222222-2222-2222-2222-222222222222"]
   }
@@ -632,6 +637,7 @@ run "demo_key_vault_plans_the_secrets_without_an_endpoint" {
 
   variables {
     enable_key_vault      = true
+    enable_workers        = true
     ingress_allowed_cidrs = ["203.0.113.7/32"]
   }
 
@@ -676,6 +682,174 @@ run "key_vault_default_off" {
   assert {
     condition     = length(azurerm_key_vault.this) == 0
     error_message = "The default must provision no Key Vault (dev/demo run the in-process store)."
+  }
+}
+
+# --- The Key Vault needs a workers process (workers.tf, enable_workers) ----------------------
+# Threat: an install with the vault and the job loop in ca-api. The audit checkpoint signer and
+# the expired audit event sweep run in the workers process only, so that install signs no audit
+# checkpoint and deletes no expired audit event, and an api release that refuses the pair does not
+# start. The plan refuses it in every mode and for every api image (owner's decision, 2026-12-14),
+# so the refusal is run on the evaluation shape (identity_binding = "dev"), on oidc, on an image
+# tagged above every floor and on a digest-only image, whose version the floor logic cannot read.
+# Production's own refusal is main.tftest.hcl's production_without_workers_is_rejected.
+run "key_vault_without_a_workers_process_is_refused" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    enable_key_vault      = true
+    enable_workers        = false
+    worker_pools          = {}
+  }
+
+  expect_failures = [var.enable_workers]
+}
+
+run "key_vault_without_a_workers_process_is_refused_on_oidc" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    enable_key_vault      = true
+    enable_workers        = false
+    worker_pools          = {}
+    identity_binding      = "oidc"
+    oidc_allowed_issuers  = "https://login.microsoftonline.com/aaa/v2.0"
+    oidc_audience         = "api-client-id"
+    oidc_jwks_uri         = "https://login.microsoftonline.com/organizations/discovery/v2.0/keys"
+    oidc_client_id        = "bff-client-id"
+    oidc_client_secret    = "s3cret"
+    oidc_authority        = "https://login.microsoftonline.com/organizations/v2.0"
+    oidc_redirect_uri     = "https://app.example.com/api/auth/callback"
+  }
+
+  expect_failures = [var.enable_workers]
+}
+
+# mode accepts "demo" and "production" only: the same plan with mode = "dev" is refused by mode's
+# own guard, which Terraform reports before enable_workers' guards (they read var.mode). The dev
+# evaluation shape is identity_binding = "dev" in demo, refused above by enable_workers.
+run "key_vault_without_a_workers_process_with_mode_dev_is_refused" {
+  command = plan
+
+  variables {
+    mode                  = "dev"
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    enable_key_vault      = true
+    enable_workers        = false
+    worker_pools          = {}
+  }
+
+  expect_failures = [var.mode]
+}
+
+run "key_vault_without_a_workers_process_is_refused_above_every_image_floor" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    api_image             = "masterly.azurecr.io/release/api:v0.1000.0"
+    enable_key_vault      = true
+    enable_workers        = false
+    worker_pools          = {}
+  }
+
+  expect_failures = [var.enable_workers]
+}
+
+run "key_vault_without_a_workers_process_is_refused_with_a_digest_only_image" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    api_image             = "mirror.example.com/masterly/api@sha256:00b0c775ff83cd4b1d0a9c79e9290d3166f471b5576f43e4272ab0d031a9ed04"
+    enable_key_vault      = true
+    enable_workers        = false
+    worker_pools          = {}
+  }
+
+  expect_failures = [var.enable_workers]
+}
+
+# The shape that passes: ca-workers owns the loop, ca-api is off it and on the vault's store. The
+# source assert proves the refusal reads no image version: a guard gated on the image floor would
+# let a digest-only image, or an api older than its own refusal, plan the shape.
+run "key_vault_with_ca_workers_takes_ca_api_off_the_loop" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    enable_key_vault      = true
+    enable_workers        = true
+  }
+
+  assert {
+    condition = (
+      length(module.workers) == 1 &&
+      module.api.env_value_sha256["MASTERLY_INPROCESS_WORKER"] == sha256("false") &&
+      module.api.env_value_sha256["MASTERLY_SECRET_STORE"] == sha256("keyvault")
+    )
+    error_message = "With the vault and ca-workers, ca-workers must plan and ca-api's env must set MASTERLY_INPROCESS_WORKER=false and MASTERLY_SECRET_STORE=keyvault."
+  }
+
+  assert {
+    condition = (
+      strcontains(regex("(?s)\\nvariable \"enable_workers\" \\{.*?\\n\\}\\n", file("${path.module}/workers.tf")), "!var.enable_key_vault || var.enable_workers || length(var.worker_pools) > 0") &&
+      !strcontains(regex("(?s)\\nvariable \"enable_workers\" \\{.*?\\n\\}\\n", file("${path.module}/workers.tf")), "api_image")
+    )
+    error_message = "enable_workers must refuse the vault without a workers process, and none of its validations may read the api image or its floor: the refusal holds for every image."
+  }
+}
+
+# Threat (over-reach): the in-process loop stays valid without the vault, on both identity
+# bindings. ca-api runs the loop and the in-process secret store, and no ca-workers is planned.
+run "in_process_loop_without_the_vault_plans" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    enable_key_vault      = false
+    enable_workers        = false
+    worker_pools          = {}
+  }
+
+  assert {
+    condition = (
+      length(azurerm_key_vault.this) == 0 &&
+      length(module.workers) == 0 &&
+      !contains(module.api.env_names, "MASTERLY_INPROCESS_WORKER") &&
+      !contains(module.api.env_names, "MASTERLY_SECRET_STORE")
+    )
+    error_message = "Without the vault and without workers, ca-api must run the in-process loop and store: no vault, no ca-workers, and neither MASTERLY_INPROCESS_WORKER nor MASTERLY_SECRET_STORE set."
+  }
+}
+
+run "in_process_loop_without_the_vault_plans_on_oidc" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    enable_key_vault      = false
+    enable_workers        = false
+    worker_pools          = {}
+    identity_binding      = "oidc"
+    oidc_allowed_issuers  = "https://login.microsoftonline.com/aaa/v2.0"
+    oidc_audience         = "api-client-id"
+    oidc_jwks_uri         = "https://login.microsoftonline.com/organizations/discovery/v2.0/keys"
+    oidc_client_id        = "bff-client-id"
+    oidc_client_secret    = "s3cret"
+    oidc_authority        = "https://login.microsoftonline.com/organizations/v2.0"
+    oidc_redirect_uri     = "https://app.example.com/api/auth/callback"
+  }
+
+  assert {
+    condition = (
+      length(azurerm_key_vault.this) == 0 &&
+      length(module.workers) == 0 &&
+      !contains(module.api.env_names, "MASTERLY_INPROCESS_WORKER")
+    )
+    error_message = "Without the vault and without workers on oidc, ca-api must run the in-process loop and no ca-workers may be planned."
   }
 }
 

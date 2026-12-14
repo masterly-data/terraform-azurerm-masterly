@@ -2628,6 +2628,7 @@ run "edge_reads_the_registry_token_from_the_vault" {
     acr_login_server      = null
     registry_token        = { username = "00000000-0000-0000-0000-000000000001", password = "test-only" }
     enable_key_vault      = true
+    enable_workers        = true
   }
 
   override_module {

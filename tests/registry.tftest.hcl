@@ -117,6 +117,7 @@ run "registry_managed_identity_mode_pulls_with_the_app_identities" {
     frontend_image           = null
     acr_login_server         = null
     enable_key_vault         = true
+    enable_workers           = true
     registry_credential_mode = "managed_identity"
     acr_id                   = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-shared/providers/Microsoft.ContainerRegistry/registries/masterly"
   }

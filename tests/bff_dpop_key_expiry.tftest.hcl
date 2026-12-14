@@ -153,6 +153,7 @@ run "slot_a_current_keeps_slot_b_during_the_overlap" {
 
   variables {
     enable_key_vault = true
+    enable_workers   = true
   }
 
   assert {
@@ -224,6 +225,7 @@ run "close_a_then_b_rotation_keeps_a_as_previous" {
 
   variables {
     enable_key_vault = true
+    enable_workers   = true
   }
 
   assert {
@@ -306,6 +308,7 @@ run "close_b_then_a_rotation_keeps_b_as_previous" {
 
   variables {
     enable_key_vault = true
+    enable_workers   = true
   }
 
   assert {

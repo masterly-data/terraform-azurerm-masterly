@@ -70,6 +70,7 @@ run "bff_dpop_key_is_off_by_default" {
   variables {
     ingress_allowed_cidrs = ["203.0.113.7/32"]
     enable_key_vault      = true
+    enable_workers        = true
   }
 
   assert {
@@ -296,6 +297,7 @@ run "rotation_before_a_rotation" {
   variables {
     ingress_allowed_cidrs = ["203.0.113.7/32"]
     enable_key_vault      = true
+    enable_workers        = true
     enable_bff_dpop_key   = true
   }
 
@@ -377,6 +379,7 @@ run "rotation_during_the_overlap" {
   variables {
     ingress_allowed_cidrs = ["203.0.113.7/32"]
     enable_key_vault      = true
+    enable_workers        = true
     enable_bff_dpop_key   = true
   }
 
@@ -458,6 +461,7 @@ run "rotation_after_the_overlap" {
   variables {
     ingress_allowed_cidrs = ["203.0.113.7/32"]
     enable_key_vault      = true
+    enable_workers        = true
     enable_bff_dpop_key   = true
   }
 

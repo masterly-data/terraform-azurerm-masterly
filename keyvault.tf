@@ -1,5 +1,6 @@
 # The install's Key Vault (ADR 0066 increment 2) — the durable secret-store binding.
-# Opt-in (default off; dev/demo run the in-process store): when enabled, this provisions a
+# Opt-in (default off; dev/demo run the in-process store), and only with a workers process,
+# ca-workers or the worker pools (workers.tf, enable_workers): when enabled, this provisions a
 # per-install vault (RBAC mode, no access policies) and grants the apps identity a custom
 # data-plane role that reads, writes and deletes secrets and nothing more (app_secrets, below),
 # plus key read for the erasure keys of ADR 0081 (the grants below say why those are vault-scoped),
@@ -22,7 +23,7 @@
 variable "enable_key_vault" {
   type        = bool
   default     = false
-  description = "Provision a per-install Key Vault and run the apps on the keyvault secret-store binding (ADR 0066). Required for mode=production; off = the in-process store (dev/demo — sealed secrets are lost on restart)."
+  description = "Provision a per-install Key Vault and run the apps on the keyvault secret-store binding (ADR 0066); it needs a workers process, ca-workers (enable_workers = true) or the worker pools (worker_pools). Required for mode=production. The audit checkpoint signer and the expired audit event sweep run in the workers process only, so the plan refuses enable_key_vault = true with enable_workers = false and worker_pools = {}, in every mode and for every api image. Off = the in-process store (dev/demo — sealed secrets are lost on restart), the only store with which the api may run the job loop in-process."
 }
 
 variable "key_vault_soft_delete_retention_days" {
@@ -483,8 +484,9 @@ resource "azurerm_role_assignment" "audit_kv_head_reader" {
 
 # The core pool's signing keys grant, as on the main vault: the apps identity where ca-workers runs
 # as it, which gives ca-api the five actions on this vault too (the README names that shape), and
-# ca-workers' own identity where it has one. With enable_workers off the checkpoint signer runs in
-# ca-api, which gets no signing grant here, as on the main vault.
+# ca-workers' own identity where it has one. The vault is refused without a workers process
+# (enable_workers' validations), so the checkpoint signer never runs in ca-api's in-process loop,
+# and ca-api's own identity gets no signing grant here unless ca-workers runs as it.
 resource "azurerm_role_assignment" "audit_kv_signing_keys" {
   count = var.enable_key_vault && var.enable_workers && !local.workers_own_identity ? 1 : 0
 
@@ -540,9 +542,9 @@ resource "azurerm_private_endpoint" "key_vault_audit" {
 # - delivery writer: setSecret and delete, for ca-api's identity, which stores and removes a target's
 #   credentials. It carries no readMetadata, so it cannot list which targets exist, and no read.
 # - delivery reader: getSecret alone, for the integration pool's identity, for ca-workers' own
-#   identity, and for ca-api's identity only where the job loop runs as it (in-process, or ca-workers
-#   on the shared identity). With worker pools, or ca-workers on its own identity, ca-api's identity
-#   holds the writer alone.
+#   identity, and for ca-api's identity only where the job loop runs as it (ca-workers on the shared
+#   identity). With worker pools, or ca-workers on its own identity, ca-api's identity holds the
+#   writer alone.
 #
 # No other principal or built-in role is granted, so nothing gets purge, backup or restore on this
 # vault through these grants. Terraform writes no data-plane object here, so the deployer and the
@@ -619,8 +621,10 @@ resource "azurerm_role_assignment" "delivery_kv_writer" {
   principal_id       = module.apps_identity.principal_id
 }
 
-# Where delivery jobs run as the apps identity: the in-process loop (enable_workers off and no
-# pools), or ca-workers on the shared identity. enable_workers and worker_pools are exclusive.
+# Where delivery jobs run as the apps identity: ca-workers on the shared identity (migrations =
+# "start" with database_auth = "entra" on the starter server, workers.tf, workers_own_identity).
+# With the vault on, a workers process always runs (enable_workers' validations), and
+# enable_workers and worker_pools are exclusive.
 resource "azurerm_role_assignment" "delivery_kv_reader" {
   count = var.enable_key_vault && !local.workers_own_identity && !local.worker_pools_enabled ? 1 : 0
 

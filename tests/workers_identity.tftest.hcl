@@ -947,9 +947,12 @@ run "job_without_workers_is_refused_on_production" {
 run "job_without_workers_is_refused_on_demo" {
   command = plan
 
+  # Without the vault, so that the refusal under test is the only one: the vault without a workers
+  # process is refused on its own (workers.tf, enable_workers; keyvault.tftest.hcl).
   variables {
     mode             = "demo"
     migrations       = "job"
+    enable_key_vault = false
     enable_workers   = false
     api_max_replicas = 1
     redis_offering   = "managed"

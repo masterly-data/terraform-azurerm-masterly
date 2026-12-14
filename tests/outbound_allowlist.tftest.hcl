@@ -969,6 +969,7 @@ run "outbound_allowlist_key_vault_only_when_enabled" {
   variables {
     ingress_allowed_cidrs = ["203.0.113.7/32"]
     enable_key_vault      = true
+    enable_workers        = true
   }
 
   assert {

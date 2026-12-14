@@ -232,6 +232,30 @@ run "worker_pools_in_production_without_ca_workers" {
   }
 }
 
+# The vault needs a workers process (workers.tf, enable_workers), and the pools are one: demo with
+# the vault, the pools and no ca-workers plans, and ca-api is off the job loop and on the vault's
+# store. Threat (over-reach): a guard that read enable_workers alone would refuse this shape.
+run "worker_pools_with_the_vault_and_without_ca_workers_plan_in_demo" {
+  command = plan
+
+  variables {
+    mode           = "demo"
+    migrations     = "start"
+    enable_workers = false
+  }
+
+  assert {
+    condition = (
+      length(module.workers) == 0 &&
+      length(module.worker_pool) == 2 &&
+      length(azurerm_key_vault.this) == 1 &&
+      module.api.env_value_sha256["MASTERLY_INPROCESS_WORKER"] == sha256("false") &&
+      module.api.env_value_sha256["MASTERLY_SECRET_STORE"] == sha256("keyvault")
+    )
+    error_message = "In demo with the vault and both pools, no ca-workers may be planned, both pools must be, and ca-api must have MASTERLY_INPROCESS_WORKER = \"false\" and MASTERLY_SECRET_STORE = \"keyvault\"."
+  }
+}
+
 # ADR 0120 §6: only core carries the install credential, as licence refresh and the fleet snapshot
 # run there. Planned with all four install-credential inputs, which the preconditions require
 # together.

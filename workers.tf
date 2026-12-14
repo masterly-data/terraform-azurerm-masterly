@@ -1,12 +1,14 @@
 # The dedicated workers app (ADR 0066 increment 3): the async-pipeline consume loop as its
 # own Container App — same image and env contract as the api, command overridden to
 # `python -m masterly_app.workers`, no ingress, no probes. Enabling it flips the api off
-# the in-process loop (MASTERLY_INPROCESS_WORKER=false), so exactly one side owns it.
+# the in-process loop (MASTERLY_INPROCESS_WORKER=false), so exactly one side owns it. The
+# in-process loop is the dev/demo shape without the Key Vault: with the vault, ca-workers or the
+# worker pools must run (enable_workers' validations).
 
 variable "enable_workers" {
   type        = bool
   default     = false
-  description = "Run the dedicated workers Container App and take the api off the in-process worker loop (ADR 0066). Off = the api runs the loop in-process (the single-process dev/demo shape, ADR 0012). Required by mode=production, unless worker_pools runs the loop instead — the api scales for request load, the pipeline for job load, independently."
+  description = "Run the dedicated workers Container App and take the api off the in-process worker loop (ADR 0066); required with enable_key_vault = true and by mode=production, unless worker_pools runs the loop instead. Off = the api runs the loop in-process: the single-process dev/demo shape (ADR 0012), with the Key Vault off only. The audit checkpoint signer and the expired audit event sweep run in the workers process only, so the plan refuses enable_key_vault = true with enable_workers = false and worker_pools = {}, in every mode and for every api image. In production the api scales for request load, the pipeline for job load, independently."
 
   # Production runs the pipeline in its own app (ADR 0066): with a multi-replica api the
   # in-process loop would run on every replica; the dedicated workers app, or the worker pools'
@@ -21,6 +23,17 @@ variable "enable_workers" {
   validation {
     condition     = !var.enable_workers || length(var.worker_pools) == 0
     error_message = "enable_workers = true cannot be used with worker_pools: the pools take the job loop over from ca-workers, and both would run it. Set enable_workers = false, or worker_pools = {}."
+  }
+
+  # The Key Vault store needs a workers process: the audit checkpoint signer and the expired
+  # audit event sweep run there, never in ca-api's in-process loop, and an api release that
+  # refuses MASTERLY_INPROCESS_WORKER=true with MASTERLY_SECRET_STORE=keyvault does not start in
+  # this shape. Refused in every mode and for every api image (the owner's decision, 2026-12-14),
+  # so the condition reads no image version: an older api signed no audit checkpoint in this
+  # shape either, and a digest-only image has no version to read.
+  validation {
+    condition     = !var.enable_key_vault || var.enable_workers || length(var.worker_pools) > 0
+    error_message = "enable_key_vault = true needs a workers process: set enable_workers = true (or a non-empty worker_pools), or set enable_key_vault = false. With enable_workers = false and worker_pools = {} the api would run the job loop in-process, where the audit checkpoint signer and the expired audit event sweep do not run."
   }
 }
 

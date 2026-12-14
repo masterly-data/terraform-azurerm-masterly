@@ -813,12 +813,14 @@ run "audit_vault_demo_is_public_and_allowlisted_for_api_and_workers" {
   }
 }
 
-# --- Demo without workers: ca-api's two reads, and no signing grant ------------------------------
+# --- Demo without workers: refused ----------------------------------------------------------------
 
-# With enable_workers off the core loop runs in ca-api, which main gives no signing grant either;
-# the card mirrors that, so the audit vault carries ca-api's keys/read and getSecret alone.
-run "audit_vault_without_workers_grants_only_the_api_reads" {
-  command = apply
+# With enable_workers off and no worker pools the loop would run in ca-api, where the audit
+# checkpoint signer does not run: no identity would sign a checkpoint on the audit vault. The plan
+# refuses the vault without a workers process (workers.tf, enable_workers), so no install has an
+# audit vault without a signer.
+run "audit_vault_without_workers_is_refused" {
+  command = plan
 
   variables {
     mode               = "demo"
@@ -827,15 +829,5 @@ run "audit_vault_without_workers_grants_only_the_api_reads" {
     enable_service_bus = false
   }
 
-  assert {
-    condition = (
-      length(azurerm_key_vault.audit) == 1 &&
-      length(azurerm_role_assignment.audit_kv_signing_keys) == 0 &&
-      length(azurerm_role_assignment.audit_kv_signing_keys_workers) == 0 &&
-      azurerm_role_assignment.audit_kv_signing_key_reader[0].principal_id == "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa" &&
-      azurerm_role_assignment.audit_kv_head_reader[0].principal_id == "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa" &&
-      local.api_env["MASTERLY_AUDIT_KEYVAULT_URL"] == "https://kva-masterly-a1b2c3.vault.azure.net/"
-    )
-    error_message = "Without workers the audit vault must carry ca-api's two read grants and no signing keys grant, and ca-api's env must carry the audit vault's URI."
-  }
+  expect_failures = [var.enable_workers]
 }
