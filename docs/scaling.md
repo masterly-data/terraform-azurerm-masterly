@@ -93,8 +93,8 @@ What a pool is:
   at its `min_replicas`, as `ca-workers` does on the polling binding.
 - **In place of `ca-workers`.** The pools own the job loop: `ca-api` gets
   `MASTERLY_INPROCESS_WORKER = "false"`, as with `enable_workers`, and `mode = "production"`
-  accepts a non-empty `worker_pools` in place of `enable_workers = true`, as does
-  `enable_key_vault`, which needs a workers process.
+  accepts a non-empty `worker_pools` in place of `enable_workers = true`. `enable_key_vault`
+  needs a workers process too, and the pools count as one.
 - **The same env and secrets as `ca-workers`**, with the pool's own identity's client id as
   `AZURE_CLIENT_ID`, except that only `core` carries the install credential (see the table
   below). Each pool resolves every Key Vault reference, and pulls its image (unless

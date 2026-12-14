@@ -763,9 +763,9 @@ On the delivery vault `id-<prefix>-apps` holds the delivery secrets writer role:
 identity that runs delivery jobs holds the delivery secrets reader role, `getSecret` alone: with
 `worker_pools`, the integration pool's identity, and the core pool's nothing; with `ca-workers` on
 its own identity, `id-<prefix>-workers`; and `id-<prefix>-apps` only where the job loop runs as it
-(`ca-workers` on the apps identity; the vault is refused without a workers process). No other principal
-and no built-in role is granted there, so nothing gets purge, backup or restore on it through these
-grants. The module sets its URI on `ca-api`, `ca-workers` and the worker pools as
+(`ca-workers` on the apps identity; the vault is refused without a workers process). No other
+principal and no built-in role is granted there, so nothing gets purge, backup or restore on it
+through these grants. The module sets its URI on `ca-api`, `ca-workers` and the worker pools as
 `MASTERLY_DELIVERY_KEYVAULT_URL` (a URL, not a grant: the core pool carries it and holds no role
 there) and publishes the output `delivery_key_vault_uri`. Terraform writes nothing into it, so
 `key_vault_deployer_ip_rules` does not open it: in production its public endpoint stays off.
