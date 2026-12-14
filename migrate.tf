@@ -6,7 +6,8 @@
 # then roll the apps to the same digest. The schedule picks up pending provisioning runs.
 # Overlapping executions require the backend migration lock. See docs/data-plane.md, "The migrate job".
 # The identity is attached only to the job: AcrPull and secret-scoped Secrets User, never
-# vault-wide or other data-plane grants. The privileged BYO DSN stays in the ACA job secret.
+# vault-wide or other data-plane grants. The privileged BYO DSN stays in the ACA job secret, as
+# do the job's DSNs on database_auth = "entra" (keyvault.tf, migrate_vault_secret_names).
 
 variable "migrations" {
   type        = string

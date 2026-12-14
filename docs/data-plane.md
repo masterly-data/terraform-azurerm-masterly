@@ -257,7 +257,12 @@ vault-backed secrets and explicitly named per-Environment BYO-DB DSNs. It has no
 crypto role, and no Service Bus, Redis or ACS access. The job carries its database URL (the migrate identity's role
 on `"entra"`, `masterly_admin` on `"password"`), the direct URL with `postgres_pgbouncer`, how
 to authenticate, and the CA bundle when one is set. Its secrets have their own names
-(`migrate-database-url`, `migrate-database-direct-url`), which no Container App carries.
+(`migrate-database-url`, `migrate-database-direct-url`), which no Container App carries. On
+`"entra"` those two URLs carry no password, and the job holds them as values of its own, never as
+references to the install vault: `ca-api` and `ca-workers` can write secrets there, and the URL
+names the host the job presents the administrator's token to, so only this module sets it. On
+`"password"`, where the URL carries `masterly_admin`'s password, they stay vault secrets
+(`install-migrate-database-url`, `install-migrate-database-direct-url`).
 
 **The app roles.** On the starter server (not on BYO-DB, where the database is yours), the job
 also creates two DML-only login roles, `masterly_api` for `ca-api` and `masterly_workers` for

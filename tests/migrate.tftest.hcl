@@ -390,6 +390,57 @@ run "migrate_job_gets_the_direct_url_with_pgbouncer" {
   expect_failures = [check.builtin_auth_opted_out_in_production]
 }
 
+# On entra the job's URLs carry no password but name the host it presents the server's only Entra
+# administrator's token to. ca-api and ca-workers can write the install vault, so the URLs are the
+# job's own values, never a vault reference; on "password" (this file's default, the runs above)
+# they stay vault secrets.
+run "migrate_job_holds_its_entra_urls_outside_the_vault" {
+  command = plan
+
+  variables {
+    database_auth      = "entra"
+    postgres_pgbouncer = true
+  }
+
+  assert {
+    condition = (
+      tolist(local.migrate_secret_names) == tolist(["migrate-database-url", "migrate-database-direct-url", "license-token"]) &&
+      tolist(local.migrate_vault_secret_names) == tolist(["license-token"]) &&
+      toset(keys(local.migrate_vault_secret_refs)) == toset(["license-token"]) &&
+      toset(keys(local.migrate_value_secrets)) == toset(["migrate-database-url", "migrate-database-direct-url"]) &&
+      toset(keys(azurerm_role_assignment.kv_secrets_user_migrate)) == toset(["license-token"]) &&
+      !contains(keys(azurerm_key_vault_secret.install), "migrate-database-url") &&
+      !contains(keys(azurerm_key_vault_secret.install), "migrate-database-direct-url") &&
+      !contains(output.vault_backed_secret_names, "migrate-database-url") &&
+      !contains(output.vault_backed_secret_names, "migrate-database-direct-url")
+    )
+    error_message = "On entra the migrate job's URLs must be values of its own: no install vault secret, no Key Vault grant and no vault reference for either."
+  }
+
+  # The job's secrets: both URLs as values, with no vault reference (the licence's, still one, is
+  # known only after apply).
+  assert {
+    condition = (
+      sort([for s in azurerm_container_app_job.migrate[0].secret : s.name]) == tolist(["license-token", "migrate-database-direct-url", "migrate-database-url"]) &&
+      alltrue([for s in azurerm_container_app_job.migrate[0].secret : s.key_vault_secret_id == null && s.identity == null if contains(["migrate-database-url", "migrate-database-direct-url"], s.name)]) &&
+      one([for e in azurerm_container_app_job.migrate[0].template[0].container[0].env : e.secret_name if e.name == "MASTERLY_DATABASE_URL"]) == "migrate-database-url" &&
+      one([for e in azurerm_container_app_job.migrate[0].template[0].container[0].env : e.secret_name if e.name == "MASTERLY_DATABASE_DIRECT_URL"]) == "migrate-database-direct-url"
+    )
+    error_message = "On entra caj-migrate must carry migrate-database-url and migrate-database-direct-url as values, with MASTERLY_DATABASE_URL and MASTERLY_DATABASE_DIRECT_URL still naming them."
+  }
+
+  # What the values are: the migrate role's URLs, with no password in either.
+  assert {
+    condition = (
+      startswith(nonsensitive(local.migrate_value_secrets["migrate-database-url"]), "postgresql+asyncpg://id-masterly-migrate@") &&
+      startswith(nonsensitive(local.migrate_value_secrets["migrate-database-direct-url"]), "postgresql+asyncpg://id-masterly-migrate@")
+    )
+    error_message = "On entra the job's URL values must name the migrate role and carry no password."
+  }
+
+  expect_failures = [check.builtin_auth_opted_out_in_production]
+}
+
 run "external_database_url_alone_reaches_the_migrate_job_too" {
   command = plan
 
@@ -730,7 +781,8 @@ run "migrate_app_roles_on_entra_name_their_identities" {
       [for ra in azurerm_role_assignment.kv_secrets_user_frontend : ra.principal_id == module.frontend_identity.principal_id && ra.role_definition_name == "Key Vault Secrets User"],
       [toset(keys(azurerm_role_assignment.kv_secrets_user_frontend)) == toset(local.frontend_secret_names)],
       [azurerm_role_assignment.acr_pull_migrate[0].principal_id == module.migrate_identity[0].principal_id],
-      [toset(keys(azurerm_role_assignment.kv_secrets_user_migrate)) == toset(["migrate-database-url", "license-token"])],
+      # On entra the job's URLs are its own values, so its one vault grant is the licence's.
+      [toset(keys(azurerm_role_assignment.kv_secrets_user_migrate)) == toset(["license-token"])],
       [for ra in azurerm_role_assignment.kv_secrets_user_migrate : ra.principal_id == module.migrate_identity[0].principal_id && ra.role_definition_name == "Key Vault Secrets User"],
     ))
     error_message = "The shared grants must stay on the apps identity, without its Receiver, scaler grant or Entra administrator; no workers grant may name the frontend, migrate or apps identity; the frontend and migrate grants must be as on main."
@@ -1666,12 +1718,12 @@ run "migrate_job_preserves_the_existing_install" {
       length(azurerm_postgresql_flexible_server_active_directory_administrator.migrate) == 1 &&
       length(terraform_data.migrate_image) == 1 && length(azapi_resource_action.migrate_start) == 1 &&
       length(azurerm_role_assignment.acr_pull_migrate) == 0 && length(azurerm_role_assignment.kv_byo_database_reader_migrate) == 0 &&
-      toset(keys(azurerm_role_assignment.kv_secrets_user_migrate)) == toset(["migrate-database-url", "license-token"]) &&
-      toset(keys(azurerm_key_vault_secret.install)) == setunion(toset(run.before_migrate_job_uses_previous_defaults.vault_backed_secret_names), toset(["migrate-database-url", "api-database-url", "workers-database-url"])) &&
+      toset(keys(azurerm_role_assignment.kv_secrets_user_migrate)) == toset(["license-token"]) &&
+      toset(keys(azurerm_key_vault_secret.install)) == setunion(toset(run.before_migrate_job_uses_previous_defaults.vault_backed_secret_names), toset(["api-database-url", "workers-database-url"])) &&
       azurerm_container_app_job.migrate[0].container_app_environment_id == run.before_migrate_job_uses_previous_defaults.aca_environment_id &&
       local.api_env["MASTERLY_MIGRATIONS"] == "job" && contains(module.workers[0].env_names, "MASTERLY_MIGRATIONS")
     )
-    error_message = "The upgrade must add only the dedicated migration job/identity and their administrator, start action, secret and scoped grant, each backend app's own DSN secret, and opt the existing serving apps into job mode."
+    error_message = "The upgrade must add only the dedicated migration job/identity and their administrator, start action and scoped licence grant (on entra the job's URLs are its own values, no vault secret), each backend app's own DSN secret, and opt the existing serving apps into job mode."
   }
 
   # The upgrade adds id-<prefix>-workers and its backend grants beside the shared ones, which

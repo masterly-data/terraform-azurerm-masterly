@@ -828,7 +828,8 @@ resource "azurerm_role_assignment" "kv_secrets_user_edge" {
 }
 
 # The job reads its vault-backed secrets individually, never as Officer or at vault scope.
-# external_database_admin_url stays in the ACA job secret and gets no Key Vault grant.
+# external_database_admin_url, and the job's DSNs on database_auth = "entra", stay in the ACA job
+# secret and get no Key Vault grant (migrate_vault_secret_names, below).
 resource "azurerm_role_assignment" "kv_secrets_user_migrate" {
   for_each = var.enable_key_vault ? toset(local.migrate_vault_secret_names) : toset([])
 
@@ -914,10 +915,13 @@ resource "azurerm_role_assignment" "kv_secrets_reader" {
 }
 
 locals {
-  # The apps can read this vault. Keep the privileged BYO DSN only in the ACA job secret.
+  # The apps can read and write this vault. Keep the privileged BYO DSN only in the ACA job secret.
   # Declassify its presence, never its value, so these names can drive resource for_each.
+  # On database_auth = "entra" the job's DSNs stay there too: they carry no password, but they name
+  # the host the job presents the starter server's only Entra administrator's token to, so only
+  # this module sets them, never a newer vault version that ca-api or ca-workers could write.
   migrate_vault_secret_names = [for name in local.migrate_secret_names : name
-    if !(nonsensitive(var.external_database_admin_url != null) && contains(["migrate-database-url", "migrate-database-direct-url"], name))
+    if !((nonsensitive(var.external_database_admin_url != null) || nonsensitive(local.database_entra)) && contains(["migrate-database-url", "migrate-database-direct-url"], name))
   ]
   # With the app roles each backend app reads its own DSN secrets, and no app's env names the
   # shared ones, which stay here so that an upgrade does not delete what running revisions reference.
