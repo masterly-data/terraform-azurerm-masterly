@@ -223,11 +223,11 @@ jfield() { # jfield <json> <key> — the member when it is a string, else empty
 # jws_verify <token> <typ> <kid prefix> <refuse crit: yes|no>
 # Succeeds only when the header check passes, the key named by kid is in $RING_KEYS and the
 # ES256 signature verifies. Then JWS_PAYLOAD (JSON text) and JWS_KID are set. On failure
-# JWS_WHY names the step, never a token's content. The key comes from the keys file by kid
-# alone, never from a jwk, jku or x5c in the token.
+# JWS_WHY names the step, never a token's content other than a plain kid. The key comes from
+# the keys file by kid alone, never from a jwk, jku or x5c in the token.
 jws_verify() {
   local tok="$1" want_typ="$2" kid_prefix="$3" no_crit="$4"
-  local dots h rest p s hdr v kid line x y xh yh r sg body
+  local dots h rest p s hdr v kid shown line x y xh yh r sg body
   JWS_WHY=""; JWS_PAYLOAD=""; JWS_KID=""
 
   dots=${tok//[^.]/}
@@ -250,7 +250,14 @@ jws_verify() {
   fi
 
   line=$(jq -r --arg kid "$kid" '[(.keys // [])[]? | select(type == "object" and .kid == $kid and .kty == "EC" and .crv == "P-256" and (.x | type) == "string" and (.y | type) == "string")] | if length == 1 then "\(.[0].x) \(.[0].y)" else "" end' "$RING_KEYS" 2>/dev/null) || line=""
-  [[ -n "$line" ]] || { JWS_WHY="no key with kid $kid in the keys file"; return 1; }
+  if [[ -z "$line" ]]; then
+    # This kid is the token's own text and nothing has verified it. It is named only when it
+    # is 1 to 64 of A-Z a-z 0-9 . _ - (spelled out, so no locale widens a range), so a forged
+    # token cannot write a newline or a control sequence into what the operator reads.
+    shown="(not shown)"
+    if [[ "$kid" =~ ^[ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-]{1,64}$ ]]; then shown="$kid"; fi
+    JWS_WHY="no key with kid $shown in the keys file"; return 1
+  fi
   read -r x y <<<"$line"
   xh=$(b64url_hex "$x") || { JWS_WHY="the key is malformed"; return 1; }
   yh=$(b64url_hex "$y") || { JWS_WHY="the key is malformed"; return 1; }

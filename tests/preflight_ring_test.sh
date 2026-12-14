@@ -21,7 +21,9 @@
 #   9. a licence with no record means canary;
 #  10. a missing openssl or jq FAILs and is never skipped;
 #  11. the licence never reaches output or the argv of a child process;
-#  12. --ring-only needs no Azure arguments and calls neither az nor curl.
+#  12. --ring-only needs no Azure arguments and calls neither az nor curl;
+#  13. a kid that no key matches is named only when it is plain (1 to 64 of A-Z a-z 0-9 . _ -),
+#      so a forged token cannot put a newline or a control character into the output.
 #
 # `--selftest` breaks copies of the script in the ways a regression would, and insists this
 # suite fails on each; run it before the suite.
@@ -222,8 +224,18 @@ no_leak() { # no_leak <label> <licence token> — it is nowhere in the last run'
   ok "$1"
 }
 
+no_ctl() { # no_ctl <label> — the last run's output holds no control character but the newline
+  local hex
+  hex=$(printf '%s' "$out" | tr -d '\n' | bin_hex)
+  if grep -qE '^(..)*(0[0-9a-f]|1[0-9a-f]|7f)' <<<"$hex"; then
+    bad "$1: a control character reached the output"
+  else
+    ok "$1"
+  fi
+}
+
 check_suite() { # check_suite <script> — every case; non-zero if any assertion failed
-  local script="$1" t rb
+  local script="$1" t rb long_kid_hdr
   local L_STABLE L_BETA L_CANARY L_NONE R_STABLE R_BETA
   failures=0
   L_STABLE=$(mktok lic "$HDR_LIC" "$(licpay stable)")
@@ -275,6 +287,27 @@ check_suite() { # check_suite <script> — every case; non-zero if any assertion
     "$L_STABLE" "$(mktok lic '{"alg":"ES256","typ":"masterly-ring-record+jwt","kid":"license-signing-v1"}' "$(rec stable)")"
   ring_case "$script" "a crit header" FAIL "counts as canary" \
     "$L_STABLE" "$(mktok ring '{"alg":"ES256","typ":"masterly-ring-record+jwt","kid":"ring-signing-v1","crit":["exp"],"exp":1}' "$(rec stable)")"
+
+  echo "-- a kid no key matches is named only when it is plain"
+  # The injected text is harmless if a failing case shows it: a forged line, and an SGR reset.
+  ring_case "$script" "a plain unknown record kid is named" FAIL "no key with kid ring-signing-v9 in the keys file" \
+    "$L_STABLE" "$(mktok other '{"alg":"ES256","typ":"masterly-ring-record+jwt","kid":"ring-signing-v9"}' "$(rec stable)")"
+  ring_case "$script" "a record kid holding a newline and a forged PASS line is not shown" FAIL \
+    "no key with kid [(]not shown[)] in the keys file" "$L_STABLE" \
+    "$(mktok ring '{"alg":"ES256","typ":"masterly-ring-record+jwt","kid":"ring-signing-x\n  PASS    release ring: forged"}' "$(rec stable)")"
+  no_ctl "the newline in that kid is not in the output"
+  ring_case "$script" "a record kid holding an escape sequence is not shown" FAIL \
+    "no key with kid [(]not shown[)] in the keys file" "$L_STABLE" \
+    "$(mktok ring '{"alg":"ES256","typ":"masterly-ring-record+jwt","kid":"ring-signing-x\u001b[0m"}' "$(rec stable)")"
+  no_ctl "the escape sequence in that kid is not in the output"
+  ring_case "$script" "a licence kid holding an escape sequence is not shown" FAIL \
+    "licence is unverifiable [(]no key with kid [(]not shown[)] in the keys file" \
+    "$(mktok lic '{"alg":"ES256","typ":"JWT","kid":"license-signing-x\u001b[0m"}' "$(licpay stable)")" "$R_STABLE"
+  no_ctl "the escape sequence in that licence kid is not in the output"
+  long_kid_hdr=$(jq -cn --arg k "ring-signing-$(printf '%052d' 0)" \
+    '{alg: "ES256", typ: "masterly-ring-record+jwt", kid: $k}')
+  ring_case "$script" "a plain record kid of 65 characters is not shown" FAIL \
+    "no key with kid [(]not shown[)] in the keys file" "$L_STABLE" "$(mktok ring "$long_kid_hdr" "$(rec stable)")"
 
   echo "-- a record for another build"
   MC="$OTHER_COMMIT"
@@ -390,6 +423,7 @@ selftest() {
     'the binding check on module_commit is removed'
     'the binding check on version is removed'
     'an unverifiable record is read as stable'
+    'a kid no key matches is shown whatever it holds'
   )
   local exprs=(
     's/if (( have >= need )); then/if (( have < need )); then/'
@@ -398,6 +432,7 @@ selftest() {
     's/elif \[\[ "\$rec_commit" != "\$BUILD_COMMIT" ]]; then/elif false; then/'
     's/elif \[\[ "\$rec_version" != "\$latest" ]]; then/elif false; then/'
     's/^  rec_ring="canary"$/  rec_ring="stable"/'
+    's/shown="(not shown)"/shown="$kid"/'
   )
   local gones=(
     'if (( have >= need )); then'
@@ -406,6 +441,7 @@ selftest() {
     'elif [[ "$rec_commit" != "$BUILD_COMMIT" ]]; then'
     'elif [[ "$rec_version" != "$latest" ]]; then'
     '  rec_ring="canary"'
+    'shown="(not shown)"'
   )
   for n in "${!exprs[@]}"; do
     total=$((total + 1))
