@@ -332,6 +332,7 @@ run "no_workers_is_unchanged_on_password" {
       length(azurerm_managed_redis_access_policy_assignment.apps) == 1 &&
       length(azurerm_managed_redis_access_policy_assignment.workers) + length(azurerm_redis_cache_access_policy_assignment.workers) == 0 &&
       module.api.user_assigned_identity_ids == tolist([module.apps_identity.id]) &&
+      length(module.api.secret_ref_identity_ids) == 0 &&
       local.api_env["AZURE_CLIENT_ID"] == "aaaaaaaa-aaaa-aaaa-aaaa-cccccccccccc" &&
       local.workers_env == local.api_env &&
       local.api_env_secret_refs["MASTERLY_DATABASE_URL"] == "database-url" &&

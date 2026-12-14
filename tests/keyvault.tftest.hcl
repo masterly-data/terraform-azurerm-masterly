@@ -697,6 +697,7 @@ run "key_vault_without_a_workers_process_is_refused" {
   command = plan
 
   variables {
+    mode                  = "demo"
     ingress_allowed_cidrs = ["203.0.113.7/32"]
     enable_key_vault      = true
     enable_workers        = false
@@ -710,6 +711,7 @@ run "key_vault_without_a_workers_process_is_refused_on_oidc" {
   command = plan
 
   variables {
+    mode                  = "demo"
     ingress_allowed_cidrs = ["203.0.113.7/32"]
     enable_key_vault      = true
     enable_workers        = false
@@ -727,27 +729,27 @@ run "key_vault_without_a_workers_process_is_refused_on_oidc" {
   expect_failures = [var.enable_workers]
 }
 
-# mode accepts "demo" and "production" only: the same plan with mode = "dev" is refused by mode's
-# own guard, which Terraform reports before enable_workers' guards (they read var.mode). The dev
-# evaluation shape is identity_binding = "dev" in demo, refused above by enable_workers.
-run "key_vault_without_a_workers_process_with_mode_dev_is_refused" {
+# The development identity binding is still mode = "demo" and needs the same workers process.
+run "key_vault_without_a_workers_process_with_dev_identity_is_refused" {
   command = plan
 
   variables {
-    mode                  = "dev"
+    mode                  = "demo"
+    identity_binding      = "dev"
     ingress_allowed_cidrs = ["203.0.113.7/32"]
     enable_key_vault      = true
     enable_workers        = false
     worker_pools          = {}
   }
 
-  expect_failures = [var.mode]
+  expect_failures = [var.enable_workers]
 }
 
 run "key_vault_without_a_workers_process_is_refused_above_every_image_floor" {
   command = plan
 
   variables {
+    mode                  = "demo"
     ingress_allowed_cidrs = ["203.0.113.7/32"]
     api_image             = "masterly.azurecr.io/release/api:v0.1000.0"
     enable_key_vault      = true
@@ -762,6 +764,7 @@ run "key_vault_without_a_workers_process_is_refused_with_a_digest_only_image" {
   command = plan
 
   variables {
+    mode                  = "demo"
     ingress_allowed_cidrs = ["203.0.113.7/32"]
     api_image             = "mirror.example.com/masterly/api@sha256:00b0c775ff83cd4b1d0a9c79e9290d3166f471b5576f43e4272ab0d031a9ed04"
     enable_key_vault      = true
@@ -810,6 +813,7 @@ run "in_process_loop_without_the_vault_plans" {
   command = plan
 
   variables {
+    mode                  = "demo"
     ingress_allowed_cidrs = ["203.0.113.7/32"]
     enable_key_vault      = false
     enable_workers        = false
@@ -831,6 +835,7 @@ run "in_process_loop_without_the_vault_plans_on_oidc" {
   command = plan
 
   variables {
+    mode                  = "demo"
     ingress_allowed_cidrs = ["203.0.113.7/32"]
     enable_key_vault      = false
     enable_workers        = false

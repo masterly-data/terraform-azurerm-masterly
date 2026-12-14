@@ -510,6 +510,40 @@ run "delivery_vault_shared_identity_gives_ca_api_writer_and_reader" {
   }
 }
 
+# --- Delivery jobs on the apps identity in demo --------------------------------------------------
+
+# Demo uses the same shared-identity reader grant with migrations at start and Entra database auth.
+run "delivery_vault_demo_shared_identity_gives_ca_api_writer_and_reader" {
+  command = apply
+
+  variables {
+    mode               = "demo"
+    migrations         = "start"
+    database_auth      = "entra"
+    enable_workers     = true
+    enable_service_bus = false
+    worker_pools       = {}
+  }
+
+  assert {
+    condition = (
+      length(module.workers) == 1 &&
+      !local.workers_own_identity &&
+      length(module.workers_identity) == 0 &&
+      !local.worker_pools_enabled &&
+      toset([
+        for ra in concat(azurerm_role_assignment.delivery_kv_writer, azurerm_role_assignment.delivery_kv_reader, azurerm_role_assignment.delivery_kv_reader_workers) :
+        "${ra.scope}|${ra.principal_id}|${ra.role_definition_id}"
+        ]) == toset([
+        "${azurerm_key_vault.delivery[0].id}|aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa|${azurerm_role_definition.delivery_writer[0].role_definition_resource_id}",
+        "${azurerm_key_vault.delivery[0].id}|aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa|${azurerm_role_definition.delivery_reader[0].role_definition_resource_id}",
+      ]) &&
+      local.api_env["MASTERLY_DELIVERY_KEYVAULT_URL"] == "https://kvd-masterly-a1b2c3.vault.azure.net/"
+    )
+    error_message = "With ca-workers on the apps identity in demo, id-<prefix>-apps must hold the delivery writer and reader roles on the delivery vault, and ca-api's env must carry its URI."
+  }
+}
+
 # --- The in-process loop: refused ----------------------------------------------------------------
 
 # With enable_workers off and no pools the job loop would run in ca-api. The plan refuses that shape
@@ -523,6 +557,7 @@ run "delivery_vault_in_process_is_refused" {
     migrations         = "start"
     enable_workers     = false
     enable_service_bus = false
+    worker_pools       = {}
   }
 
   expect_failures = [var.enable_workers]
