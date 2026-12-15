@@ -318,7 +318,7 @@ Entra administrator for it (on `"entra"`, `id-<prefix>-migrate` is the server's 
 Service Bus Data Receiver or jobs-queue Data Owner for it: `ca-workers` receives and scales as
 `id-<prefix>-workers`, which holds both. It keeps AcrPull, the app secrets role and the signing key
 reader role on the vault (no Crypto Officer: see
-[docs/identity.md](identity.md#workload-identities-one-per-role-adr-0120-6)), Service Bus Data Sender, ACS Email Owner and its Redis data access policy. The Receiver
+[docs/identity.md](identity.md#workload-identities-one-per-role-adr-0120-6)), Service Bus Data Sender, the email sender role on the ACS resource and its Redis data access policy. The Receiver
 and the queue's Data Owner go only where `ca-workers` runs as its own identity, so nothing that
 still receives as `id-<prefix>-apps` loses them. Terraform removes the three only after it has
 created the migrate administrator and updated `ca-api` and `ca-workers`: both apps depend on them,

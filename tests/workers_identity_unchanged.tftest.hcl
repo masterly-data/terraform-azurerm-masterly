@@ -176,7 +176,7 @@ run "start_on_entra_is_unchanged_on_managed_redis" {
       "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa|${azurerm_servicebus_namespace.this[0].id}|Azure Service Bus Data Sender|(assigned by name)",
       "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa|${azurerm_servicebus_namespace.this[0].id}|Azure Service Bus Data Receiver|(assigned by name)",
       "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa|${azurerm_servicebus_queue.jobs[0].id}|Azure Service Bus Data Owner|(assigned by name)",
-      "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa|/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-aca/providers/Microsoft.Communication/communicationServices/acs-masterly|Communication and Email Service Owner|(assigned by name)",
+      "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa|/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-aca/providers/Microsoft.Communication/communicationServices/acs-masterly|(assigned by id)|${azurerm_role_definition.acs_email_sender[0].role_definition_resource_id}",
       "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa|${azurerm_key_vault.this[0].id}|(assigned by id)|${azurerm_role_definition.app_secrets[0].role_definition_resource_id}",
       "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa|${azurerm_key_vault.this[0].id}|(assigned by id)|${azurerm_role_definition.signing_key_reader[0].role_definition_resource_id}",
       "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa|${azurerm_key_vault.this[0].id}|(assigned by id)|${azurerm_role_definition.signing_keys[0].role_definition_resource_id}",
@@ -264,7 +264,7 @@ run "start_on_entra_is_unchanged_on_azure_cache_for_redis" {
       "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa|Azure Service Bus Data Sender|(assigned by name)",
       "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa|Azure Service Bus Data Receiver|(assigned by name)",
       "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa|Azure Service Bus Data Owner|(assigned by name)",
-      "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa|Communication and Email Service Owner|(assigned by name)",
+      "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa|(assigned by id)|${azurerm_role_definition.acs_email_sender[0].role_definition_resource_id}",
       "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa|(assigned by id)|${azurerm_role_definition.app_secrets[0].role_definition_resource_id}",
       "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa|(assigned by id)|${azurerm_role_definition.signing_key_reader[0].role_definition_resource_id}",
       "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa|(assigned by id)|${azurerm_role_definition.signing_keys[0].role_definition_resource_id}",
@@ -314,7 +314,7 @@ run "no_workers_is_unchanged_on_password" {
       "ffffffff-ffff-ffff-ffff-ffffffffffff|AcrPull|(assigned by name)",
       "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa|Azure Service Bus Data Sender|(assigned by name)",
       "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa|Azure Service Bus Data Receiver|(assigned by name)",
-      "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa|Communication and Email Service Owner|(assigned by name)",
+      "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa|(assigned by id)|${azurerm_role_definition.acs_email_sender[0].role_definition_resource_id}",
     ])
     error_message = "Without ca-workers the apps identity must keep Sender, Receiver and every other backend grant, with no queue Data Owner and no workers grant."
   }
@@ -431,10 +431,21 @@ run "no_vault_moves_ca_workers_on_password" {
       "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb|Azure Service Bus Data Sender",
       "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb|Azure Service Bus Data Receiver",
       "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb|Azure Service Bus Data Owner",
-      "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa|Communication and Email Service Owner",
-      "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb|Communication and Email Service Owner",
+      "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa|(assigned by id)",
+      "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb|(assigned by id)",
     ])
     error_message = "Without the vault ca-workers' own identity must hold its pull, Service Bus send and receive, the queue's Data Owner and ACS, and ca-api's identity Sender alone among the queue roles."
+  }
+
+  # The two grants by id are the email sender role (email.tf), and no other.
+  assert {
+    condition = toset([
+      for ra in concat(azurerm_role_assignment.acs_email_sender, azurerm_role_assignment.acs_email_sender_workers) : "${ra.principal_id}|${ra.role_definition_id}"
+      ]) == toset([
+      "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa|${azurerm_role_definition.acs_email_sender[0].role_definition_resource_id}",
+      "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb|${azurerm_role_definition.acs_email_sender[0].role_definition_resource_id}",
+    ])
+    error_message = "Without the vault ca-api's and ca-workers' identities must each send email with the install's email sender role."
   }
 
   assert {

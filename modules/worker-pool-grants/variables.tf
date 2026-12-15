@@ -62,7 +62,13 @@ variable "audit_key_vault_id" {
 
 variable "acs_email" {
   type        = bool
-  description = "Grant Communication and Email Service Owner on communication_service_id. The root sets it for the integration pool alone, with email_acs_enabled."
+  description = "Grant the install's email sender role on communication_service_id. The root sets it for the integration pool alone, with email_acs_enabled."
+}
+
+variable "acs_email_sender_role_definition_id" {
+  type        = string
+  default     = null
+  description = "Role definition resource id of the install's email sender role (azurerm_role_definition.acs_email_sender). Read only with acs_email."
 }
 
 variable "communication_service_id" {

@@ -48,13 +48,14 @@ resource "azurerm_role_assignment" "audit_kv_signing_keys" {
   principal_id       = var.principal_id
 }
 
-# The integration pool sends email, as acs_email_sender_workers (email.tf).
+# The integration pool sends email with the install's email sender role, as
+# acs_email_sender_workers (email.tf): no access keys, key rotation or delete.
 resource "azurerm_role_assignment" "acs_email_sender" {
   count = var.acs_email ? 1 : 0
 
-  scope                = var.communication_service_id
-  role_definition_name = "Communication and Email Service Owner"
-  principal_id         = var.principal_id
+  scope              = var.communication_service_id
+  role_definition_id = var.acs_email_sender_role_definition_id
+  principal_id       = var.principal_id
 }
 
 # The integration pool reads delivery-target secrets, as delivery_kv_reader_workers (keyvault.tf):

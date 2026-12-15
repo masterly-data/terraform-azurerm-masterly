@@ -258,7 +258,7 @@ run "workers_identity_gains_only_what_the_apps_identity_held_on_managed_redis" {
       azurerm_role_assignment.kv_signing_keys_workers[0].scope == azurerm_key_vault.this[0].id &&
       azurerm_role_assignment.acr_pull_workers[0].scope == var.acr_id &&
       azurerm_role_assignment.acs_email_sender_workers[0].scope == "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-aca/providers/Microsoft.Communication/communicationServices/acs-masterly" &&
-      azurerm_role_assignment.acs_email_sender_workers[0].role_definition_name == "Communication and Email Service Owner" &&
+      azurerm_role_assignment.acs_email_sender_workers[0].role_definition_id == azurerm_role_definition.acs_email_sender[0].role_definition_resource_id &&
       azurerm_role_assignment.sb_sender_workers[0].scope == azurerm_servicebus_namespace.this[0].id &&
       azurerm_role_assignment.sb_receiver_workers[0].scope == azurerm_servicebus_namespace.this[0].id &&
       azurerm_role_assignment.sb_scaler_workers[0].scope == azurerm_servicebus_queue.jobs[0].id &&
