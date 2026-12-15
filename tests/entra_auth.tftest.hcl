@@ -568,6 +568,151 @@ run "demo_cache_tag_other_than_entra_reads_as_key" {
   }
 }
 
+# The server's tag is read strictly too: this module writes only "entra" or "password", and any
+# other value, a changed case included, is read as "password". So production asks for an
+# explicit database_auth rather than turning password authentication on by itself.
+run "production_server_tag_other_than_entra_is_refused" {
+  command = plan
+
+  variables {
+    mode                           = "production"
+    ingress_allowed_cidrs          = ["203.0.113.7/32"]
+    identity_binding               = "oidc"
+    oidc_allowed_issuers           = "https://login.microsoftonline.com/aaa/v2.0"
+    oidc_audience                  = "api-client-id"
+    oidc_jwks_uri                  = "https://login.microsoftonline.com/organizations/discovery/v2.0/keys"
+    oidc_client_id                 = "bff-client-id"
+    oidc_client_secret             = "s3cret"
+    oidc_authority                 = "https://login.microsoftonline.com/organizations/v2.0"
+    oidc_redirect_uri              = "https://app.example.com/api/auth/callback"
+    license_token                  = "eyJ.fake.jwt"
+    license_public_jwk             = "{\"kty\":\"EC\"}"
+    initial_owner_email            = "owner@example.com"
+    enable_key_vault               = true
+    enable_redis                   = true
+    redis_offering                 = "managed"
+    redis_auth                     = "entra"
+    enable_workers                 = true
+    api_max_replicas               = 2
+    postgres_sku_name              = "GP_Standard_D2ds_v5"
+    postgres_zone_redundant_ha     = true
+    postgres_backup_retention_days = 14
+    migrations                     = "job"
+
+    # A refusal under test, not the sign-in gate: builtin_auth meets production's gate rule
+    # without the opt-out's warning.
+    builtin_auth_opt_out = null
+    builtin_auth = {
+      tenant_id = "11111111-1111-1111-1111-111111111111"
+      client_id = "22222222-2222-2222-2222-222222222222"
+    }
+    builtin_auth_client_secret = "test-only-not-a-secret"
+  }
+
+  override_data {
+    target = data.azurerm_resources.existing_postgres
+    values = {
+      resources = [{
+        id                  = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-data/providers/Microsoft.DBforPostgreSQL/flexibleServers/psql-masterly-abc123"
+        name                = "psql-masterly-abc123"
+        resource_group_name = "rg-masterly-data"
+        type                = "Microsoft.DBforPostgreSQL/flexibleServers"
+        location            = "swedencentral"
+        tags                = { "install-id" = "test", "org-id" = "org_test", "masterly-auth" = "Entra" }
+      }]
+    }
+  }
+
+  expect_failures = [azurerm_postgresql_flexible_server.this]
+}
+
+run "production_unknown_server_tag_is_refused" {
+  command = plan
+
+  variables {
+    mode                           = "production"
+    ingress_allowed_cidrs          = ["203.0.113.7/32"]
+    identity_binding               = "oidc"
+    oidc_allowed_issuers           = "https://login.microsoftonline.com/aaa/v2.0"
+    oidc_audience                  = "api-client-id"
+    oidc_jwks_uri                  = "https://login.microsoftonline.com/organizations/discovery/v2.0/keys"
+    oidc_client_id                 = "bff-client-id"
+    oidc_client_secret             = "s3cret"
+    oidc_authority                 = "https://login.microsoftonline.com/organizations/v2.0"
+    oidc_redirect_uri              = "https://app.example.com/api/auth/callback"
+    license_token                  = "eyJ.fake.jwt"
+    license_public_jwk             = "{\"kty\":\"EC\"}"
+    initial_owner_email            = "owner@example.com"
+    enable_key_vault               = true
+    enable_redis                   = true
+    redis_offering                 = "managed"
+    redis_auth                     = "entra"
+    enable_workers                 = true
+    api_max_replicas               = 2
+    postgres_sku_name              = "GP_Standard_D2ds_v5"
+    postgres_zone_redundant_ha     = true
+    postgres_backup_retention_days = 14
+    migrations                     = "job"
+
+    builtin_auth_opt_out = null
+    builtin_auth = {
+      tenant_id = "11111111-1111-1111-1111-111111111111"
+      client_id = "22222222-2222-2222-2222-222222222222"
+    }
+    builtin_auth_client_secret = "test-only-not-a-secret"
+  }
+
+  override_data {
+    target = data.azurerm_resources.existing_postgres
+    values = {
+      resources = [{
+        id                  = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-data/providers/Microsoft.DBforPostgreSQL/flexibleServers/psql-masterly-abc123"
+        name                = "psql-masterly-abc123"
+        resource_group_name = "rg-masterly-data"
+        type                = "Microsoft.DBforPostgreSQL/flexibleServers"
+        location            = "swedencentral"
+        tags                = { "install-id" = "test", "org-id" = "org_test", "masterly-auth" = "none" }
+      }]
+    }
+  }
+
+  expect_failures = [azurerm_postgresql_flexible_server.this]
+}
+
+# Outside production there is no refusal: a server whose tag holds another value is on its
+# password, as before, and the next apply records it as "password".
+run "demo_server_tag_other_than_entra_reads_as_password" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+  }
+
+  override_data {
+    target = data.azurerm_resources.existing_postgres
+    values = {
+      resources = [{
+        id                  = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-data/providers/Microsoft.DBforPostgreSQL/flexibleServers/psql-masterly-abc123"
+        name                = "psql-masterly-abc123"
+        resource_group_name = "rg-masterly-data"
+        type                = "Microsoft.DBforPostgreSQL/flexibleServers"
+        location            = "swedencentral"
+        tags                = { "install-id" = "test", "masterly-auth" = "Entra" }
+      }]
+    }
+  }
+
+  assert {
+    condition = (
+      output.database_auth == "password" &&
+      azurerm_postgresql_flexible_server.this[0].tags["masterly-auth"] == "password" &&
+      azurerm_postgresql_flexible_server.this[0].authentication[0].password_auth_enabled == true &&
+      azurerm_postgresql_flexible_server.this[0].authentication[0].active_directory_auth_enabled == false
+    )
+    error_message = "A server tag other than \"entra\" must be read as \"password\", and recorded as \"password\" on the next apply."
+  }
+}
+
 # An existing server this module already switched (tagged "entra") stays on Entra with the input
 # unset — the gate must not fire on the second plan of the install it created — while a lookup
 # that only finds ANOTHER install's server (different resource group) is ignored.

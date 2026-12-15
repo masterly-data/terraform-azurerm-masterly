@@ -119,8 +119,8 @@ server or cache already uses:
 To know what exists, the module lists the subscription's flexible servers (and caches of the
 active `redis_offering`) at plan time and reads the `masterly-auth` tag it puts on its own. A
 server or cache created by an earlier version of this module has no such tag and is read as
-using its password or key. A cache whose tag holds any value other than `"entra"` is read as
-using its key too. An explicit value always wins, and setting it skips the lookup —
+using its password or key. A server or cache whose tag holds any value other than `"entra"` is
+read as using its password or key too. An explicit value always wins, and setting it skips the lookup —
 except `database_auth = "entra"`, which still reads the server's `masterly-admin-password` tag
 (below). The listing is a read at subscription scope, which the Contributor or Owner role at
 subscription scope that [Preflight](../README.md#preflight) checks for already includes.
