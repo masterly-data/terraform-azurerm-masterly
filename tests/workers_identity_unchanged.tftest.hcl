@@ -1,6 +1,7 @@
 # The install shapes on which ca-workers stays on the apps identity (workers.tf,
 # workers_own_identity): migrations = "start" with database_auth = "entra" on the starter server,
-# and an install without ca-workers. tests/workers_identity.tftest.hcl covers the shapes where it
+# and an install without ca-workers (demo without the vault: the vault needs a workers process).
+# tests/workers_identity.tftest.hcl covers the shapes where it
 # moves. An install without the vault kept ca-workers on the apps identity through 0.26.0; the last
 # three runs here assert that it now moves there too.
 #
@@ -287,12 +288,14 @@ run "start_on_entra_is_unchanged_on_azure_cache_for_redis" {
   }
 }
 
-# No ca-workers: the api runs the loop in-process, which only demo allows (workers.tf).
+# No ca-workers: the api runs the loop in-process, which only demo without the vault allows
+# (workers.tf: the vault needs a workers process, and production needs ca-workers or the pools).
 run "no_workers_is_unchanged_on_password" {
   command = apply
 
   variables {
     mode             = "demo"
+    enable_key_vault = false
     enable_workers   = false
     api_max_replicas = 1
     database_auth    = "password"
@@ -312,22 +315,14 @@ run "no_workers_is_unchanged_on_password" {
       "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa|Azure Service Bus Data Sender|(assigned by name)",
       "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa|Azure Service Bus Data Receiver|(assigned by name)",
       "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa|Communication and Email Service Owner|(assigned by name)",
-      "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa|(assigned by id)|${azurerm_role_definition.app_secrets[0].role_definition_resource_id}",
-      "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa|(assigned by id)|${azurerm_role_definition.signing_key_reader[0].role_definition_resource_id}",
     ])
     error_message = "Without ca-workers the apps identity must keep Sender, Receiver and every other backend grant, with no queue Data Owner and no workers grant."
   }
 
-  # ca-api runs the loop in-process, so the apps identity holds both delivery roles.
+  # Without the vault there is no delivery vault, so no identity holds a delivery role.
   assert {
-    condition = toset([
-      for ra in concat(azurerm_role_assignment.delivery_kv_writer, azurerm_role_assignment.delivery_kv_reader, azurerm_role_assignment.delivery_kv_reader_workers) :
-      "${ra.principal_id}|${ra.scope}|${ra.role_definition_id}"
-      ]) == toset([
-      "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa|/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-data/providers/Microsoft.KeyVault/vaults/kvd-masterly-test|/subscriptions/00000000-0000-0000-0000-000000000000/providers/Microsoft.Authorization/roleDefinitions/a99a5ec1-0000-4000-8000-000000000005",
-      "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa|/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-data/providers/Microsoft.KeyVault/vaults/kvd-masterly-test|/subscriptions/00000000-0000-0000-0000-000000000000/providers/Microsoft.Authorization/roleDefinitions/a99a5ec1-0000-4000-8000-000000000006",
-    ])
-    error_message = "Without ca-workers the apps identity must hold the delivery writer and reader on the delivery vault."
+    condition     = length(azurerm_role_assignment.delivery_kv_writer) + length(azurerm_role_assignment.delivery_kv_reader) + length(azurerm_role_assignment.delivery_kv_reader_workers) == 0
+    error_message = "Without the vault no delivery vault role may be granted."
   }
 
   assert {
@@ -337,11 +332,12 @@ run "no_workers_is_unchanged_on_password" {
       length(azurerm_managed_redis_access_policy_assignment.apps) == 1 &&
       length(azurerm_managed_redis_access_policy_assignment.workers) + length(azurerm_redis_cache_access_policy_assignment.workers) == 0 &&
       module.api.user_assigned_identity_ids == tolist([module.apps_identity.id]) &&
-      module.api.secret_ref_identity_ids == tolist([module.apps_identity.id]) &&
+      length(module.api.secret_ref_identity_ids) == 0 &&
       local.api_env["AZURE_CLIENT_ID"] == "aaaaaaaa-aaaa-aaaa-aaaa-cccccccccccc" &&
       local.workers_env == local.api_env &&
       local.api_env_secret_refs["MASTERLY_DATABASE_URL"] == "database-url" &&
-      module.api.vault_backed_secret_names == tolist(["bff-shared-secret", "database-url", "license-token", "redis-url", "session-secret"])
+      length(module.api.vault_backed_secret_names) == 0 &&
+      sort(module.api.value_secret_names) == tolist(["bff-shared-secret", "database-url", "license-token", "redis-url", "session-secret"])
     )
     error_message = "Without ca-workers on password there must be no workers identity or DSN, and ca-api must stay on the apps identity and database-url."
   }
@@ -352,6 +348,7 @@ run "no_workers_is_unchanged_on_entra" {
 
   variables {
     mode             = "demo"
+    enable_key_vault = false
     enable_workers   = false
     api_max_replicas = 1
     database_auth    = "entra"
@@ -381,6 +378,7 @@ run "no_workers_is_unchanged_on_byo_database" {
 
   variables {
     mode                  = "demo"
+    enable_key_vault      = false
     enable_workers        = false
     api_max_replicas      = 1
     external_database_url = "postgresql+asyncpg://masterly:pw@pg.example.com:5432/postgres?ssl=require"

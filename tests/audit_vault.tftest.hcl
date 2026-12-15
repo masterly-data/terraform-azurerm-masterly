@@ -813,11 +813,10 @@ run "audit_vault_demo_is_public_and_allowlisted_for_api_and_workers" {
   }
 }
 
-# --- Demo without workers: ca-api's two reads, and no signing grant ------------------------------
+# --- Demo with pools: ca-api's two reads, and no dedicated-worker signing grant --------------------
 
-# With enable_workers off the core loop runs in ca-api, which main gives no signing grant either;
-# the card mirrors that, so the audit vault carries ca-api's keys/read and getSecret alone.
-run "audit_vault_without_workers_grants_only_the_api_reads" {
+# The core pool owns signing when ca-workers is off; ca-api keeps only its two read grants.
+run "audit_vault_with_pools_grants_only_the_api_reads_to_apps" {
   command = apply
 
   variables {
@@ -825,6 +824,10 @@ run "audit_vault_without_workers_grants_only_the_api_reads" {
     migrations         = "start"
     enable_workers     = false
     enable_service_bus = false
+    database_auth      = "password"
+    worker_pools = {
+      core = { min_replicas = 1, max_replicas = 1, cpu = 0.5, memory = "1Gi" }
+    }
   }
 
   assert {
@@ -836,6 +839,40 @@ run "audit_vault_without_workers_grants_only_the_api_reads" {
       azurerm_role_assignment.audit_kv_head_reader[0].principal_id == "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa" &&
       local.api_env["MASTERLY_AUDIT_KEYVAULT_URL"] == "https://kva-masterly-a1b2c3.vault.azure.net/"
     )
-    error_message = "Without workers the audit vault must carry ca-api's two read grants and no signing keys grant, and ca-api's env must carry the audit vault's URI."
+    error_message = "With pools instead of ca-workers, the audit vault must carry ca-api's two read grants and no signing keys grant for the apps or dedicated workers identity, and ca-api's env must carry the audit vault's URI."
   }
+
+  assert {
+    condition = (
+      length(module.workers) == 0 &&
+      length(module.worker_pool) == 1 &&
+      toset([
+        for ra in module.worker_pool_grants["core"].role_assignments :
+        "${ra.scope}|${ra.principal_id}|${ra.role_definition_id}" if ra.scope == azurerm_key_vault.audit[0].id
+        ]) == toset([
+        "${azurerm_key_vault.audit[0].id}|${module.worker_pool_identity["core"].principal_id}|${azurerm_role_definition.signing_keys[0].role_definition_resource_id}",
+      ])
+    )
+    error_message = "Without ca-workers, the core pool must run and hold exactly the signing keys role on the audit vault."
+  }
+}
+
+# --- Demo without workers: refused ----------------------------------------------------------------
+
+# With enable_workers off and no worker pools the loop would run in ca-api, where the audit
+# checkpoint signer does not run: no identity would sign a checkpoint on the audit vault. The plan
+# refuses the vault without a workers process (workers.tf, enable_workers), so no install has an
+# audit vault without a signer.
+run "audit_vault_without_workers_is_refused" {
+  command = plan
+
+  variables {
+    mode               = "demo"
+    migrations         = "start"
+    enable_workers     = false
+    enable_service_bus = false
+    worker_pools       = {}
+  }
+
+  expect_failures = [var.enable_workers]
 }

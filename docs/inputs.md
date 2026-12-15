@@ -362,7 +362,7 @@ In `keyvault.tf`.
 
 | Input | Type | Default | Description |
 |---|---|---|---|
-| `enable_key_vault` | `bool` | `false` | Provision a per-install Key Vault and run the apps on the keyvault secret-store binding (ADR 0066). |
+| `enable_key_vault` | `bool` | `false` | Provision a per-install Key Vault and run the apps on the keyvault secret-store binding (ADR 0066); it needs a workers process, ca-workers (enable_workers = true) or the worker pools (worker_pools). |
 | `key_vault_soft_delete_retention_days` | `number` | `90` | Soft-delete retention window for the install's Key Vault (7-90 days). |
 | `key_vault_private_dns_zone_id` | `string` | `null` | Resource ID of an existing privatelink.vaultcore.azure.net private DNS zone (hub-and-spoke landing zones that centralize private DNS and deny zone creation in spokes). |
 | `key_vault_secret_operator_object_ids` | `list(string)` | `[]` | Entra object IDs granted Key Vault Secrets Officer on the install vault — the data-plane write Terraform needs to seed the app secrets. |
@@ -407,7 +407,7 @@ In `workers.tf`.
 
 | Input | Type | Default | Description |
 |---|---|---|---|
-| `enable_workers` | `bool` | `false` | Run the dedicated workers Container App and take the api off the in-process worker loop (ADR 0066). |
+| `enable_workers` | `bool` | `false` | Run the dedicated workers Container App and take the api off the in-process worker loop (ADR 0066); required with enable_key_vault = true and by mode=production, unless worker_pools runs the loop instead. |
 | `workers_environment` | `string` | `"runtime"` | Which Container Apps environment ca-workers runs in. |
 | `workers_min_replicas` | `number` | `null` | Minimum workers replicas (keep >= 1: the loop polls; scale-to-zero would stall the pipeline on the polling binding). |
 | `workers_max_replicas` | `number` | `1` | Maximum workers replicas. |
