@@ -292,6 +292,34 @@ run "app_secrets_role_on_ca_workers_own_identity" {
     error_message = "ca-api's identity must hold the signing key reader role and ca-workers' own the signing keys role, and neither Crypto Officer."
   }
 
+  # Threat: ca-workers' vault-scope grants reach another identity's install-* secret: ca-frontend's
+  # OIDC client secret, BFF shared secret or DPoP keys, ca-api's, or the migrate job's DSNs and the
+  # app roles' passwords. Each grant's condition names exactly ca-workers' own install-* secrets for
+  # getSecret, refuses setSecret on any install-* name, and the app secrets role's refuses delete.
+  assert {
+    condition = alltrue([
+      for ra in [azurerm_role_assignment.kv_app_secrets_workers[0], azurerm_role_assignment.kv_signing_keys_workers[0]] :
+      ra.condition_version == "2.0" &&
+      sort(flatten(regexall("StringEquals 'install-([a-z0-9-]+)'", ra.condition))) == sort(local.backend_secret_names) &&
+      strcontains(ra.condition, "@Resource[Microsoft.KeyVault/vaults/secrets:name] StringNotStartsWith 'install-'") &&
+      strcontains(ra.condition, "!(ActionMatches{'Microsoft.KeyVault/vaults/secrets/setSecret/action'})\n OR\n @Request[Microsoft.KeyVault/vaults/secrets:name] StringNotStartsWith 'install-'")
+    ])
+    error_message = "ca-workers' vault grants must each carry a version 2.0 condition that reads only ca-workers' own install-* secrets and writes no install-* secret."
+  }
+
+  assert {
+    condition = (
+      strcontains(azurerm_role_assignment.kv_app_secrets_workers[0].condition, "!(ActionMatches{'Microsoft.KeyVault/vaults/secrets/delete'})\n OR\n @Resource[Microsoft.KeyVault/vaults/secrets:name] StringNotStartsWith 'install-'") &&
+      !strcontains(azurerm_role_assignment.kv_signing_keys_workers[0].condition, "secrets/delete") &&
+      length(setintersection(
+        toset(flatten(regexall("StringEquals 'install-([a-z0-9-]+)'", azurerm_role_assignment.kv_app_secrets_workers[0].condition))),
+        toset(concat(local.frontend_secret_names, ["bff-shared-secret", "migrate-database-url", "migrate-database-direct-url", "api-database-url", "api-database-direct-url", "migrate-api-role-password", "migrate-workers-role-password"])),
+      )) == length(setintersection(toset(local.backend_secret_names), toset(local.frontend_secret_names))) &&
+      azurerm_role_assignment.kv_app_secrets[0].condition == null
+    )
+    error_message = "The app secrets role's condition on ca-workers must refuse delete on install-* names and admit none of ca-frontend's, ca-api's or the migrate job's secrets; the signing keys role, which holds no delete, must name none; ca-api's grant carries no condition."
+  }
+
   expect_failures = [check.builtin_auth_opted_out_in_production]
 }
 

@@ -32,6 +32,17 @@ variable "key_vault_id" {
   description = "Resource id of the install's main Key Vault, the scope of Key Vault Secrets User and of the main vault's signing keys grant."
 }
 
+variable "secrets_user_condition" {
+  type        = string
+  description = "The role assignment condition (version 2.0) on the pool's Key Vault Secrets User grant: getSecret only outside install-* or on the pool's own install-* secrets."
+}
+
+variable "signing_keys_condition" {
+  type        = string
+  default     = null
+  description = "The role assignment condition (version 2.0) on the core pool's signing keys grant on the main vault. Required when signing_keys is true."
+}
+
 variable "signing_keys" {
   type        = bool
   description = "Grant the signing keys role on the main vault and on the audit vault. The root sets it for the core pool alone."

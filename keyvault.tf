@@ -368,13 +368,17 @@ resource "azurerm_role_assignment" "kv_signing_keys" {
 
 # The app secrets role for ca-workers' own identity, when it runs as it (identity.tf,
 # workers_identity): ca-workers seals material as the api does. Renamed and replaced as
-# kv_app_secrets is, for the same reason.
+# kv_app_secrets is, for the same reason. The grant is on the vault, because the names it seals are
+# made at runtime, so a condition keeps it off the module's own install-* secrets other than
+# ca-workers' own (install_secret_conditions, below).
 resource "azurerm_role_assignment" "kv_app_secrets_workers" {
   count = local.workers_own_identity && var.enable_key_vault ? 1 : 0
 
   scope              = azurerm_key_vault.this[0].id
   role_definition_id = azurerm_role_definition.app_secrets[0].role_definition_resource_id
   principal_id       = module.workers_identity[0].principal_id
+  condition          = local.install_secret_conditions["workers_app_secrets"]
+  condition_version  = "2.0"
 }
 
 moved {
@@ -393,6 +397,80 @@ resource "azurerm_role_assignment" "kv_signing_keys_workers" {
   scope              = azurerm_key_vault.this[0].id
   role_definition_id = azurerm_role_definition.signing_keys[0].role_definition_resource_id
   principal_id       = module.workers_identity[0].principal_id
+  condition          = local.install_secret_conditions["workers_signing_keys"]
+  condition_version  = "2.0"
+}
+
+# --- ca-workers and the pools never reach another principal's install-* secret ------------------
+#
+# The vault-scope grants above and in modules/worker-pool-grants carry getSecret (and setSecret and
+# delete, where the role has them) on every secret in the vault. The vault also holds the module's
+# install-* secrets: ca-frontend's (the OIDC client secret, the BFF shared secret, the DPoP key
+# slots), ca-api's, and the migrate job's DSNs and the app roles' passwords. ca-workers and the pools
+# carry none of those (backend_secret_names, main.tf), so each of these grants carries a role
+# assignment condition (Azure ABAC for Key Vault, which covers secret data actions):
+#
+#   getSecret  only on a name outside install-*, or on one of the principal's own install-* secrets,
+#              which its Container App resolves as that identity;
+#   setSecret  never on an install-* name (the request's name, so a new secret is covered too);
+#   delete     never on an install-* name.
+#
+# A clause names only the actions its role holds. Key actions match no clause, so the signing keys
+# role keeps its key create, read and sign. readMetadata (list) is not conditioned: a condition on
+# it refuses list calls, and it returns names, never values. The application seals its own material
+# under <slug>-<ulid> and reads no install-* name, so nothing it does at runtime is refused.
+# Key Vault names are lower-case, and the condition compares lower-case values.
+locals {
+  # Each principal's own install-* names: ca-workers' (backend_secret_names, main.tf) and each worker
+  # pool's (worker_pools_secret_names). The pools are keyed pool-<name>.
+  install_secret_own_names = merge(
+    { workers = local.backend_secret_names },
+    { for pool in keys(local.worker_pools_planned) : "pool-${pool}" => local.worker_pools_secret_names[pool] },
+  )
+
+  install_secret_read_clause = {
+    for key, names in local.install_secret_own_names : key => join("\n", concat(
+      [
+        "(",
+        " !(ActionMatches{'Microsoft.KeyVault/vaults/secrets/getSecret/action'})",
+        " OR",
+        " @Resource[Microsoft.KeyVault/vaults/secrets:name] StringNotStartsWith 'install-'",
+      ],
+      flatten([for name in sort(names) : [" OR", " @Resource[Microsoft.KeyVault/vaults/secrets:name] StringEquals 'install-${lower(name)}'"]]),
+      [")"],
+    ))
+  }
+
+  install_secret_write_clause = join("\n", [
+    "(",
+    " !(ActionMatches{'Microsoft.KeyVault/vaults/secrets/setSecret/action'})",
+    " OR",
+    " @Request[Microsoft.KeyVault/vaults/secrets:name] StringNotStartsWith 'install-'",
+    ")",
+  ])
+
+  install_secret_delete_clause = join("\n", [
+    "(",
+    " !(ActionMatches{'Microsoft.KeyVault/vaults/secrets/delete'})",
+    " OR",
+    " @Resource[Microsoft.KeyVault/vaults/secrets:name] StringNotStartsWith 'install-'",
+    ")",
+  ])
+
+  # One condition per grant, holding a clause for each secret action its role carries: the app
+  # secrets role getSecret, setSecret and delete; the signing keys role getSecret and setSecret; Key
+  # Vault Secrets User getSecret alone.
+  install_secret_conditions = {
+    workers_app_secrets  = join("\nAND\n", [local.install_secret_read_clause["workers"], local.install_secret_write_clause, local.install_secret_delete_clause])
+    workers_signing_keys = join("\nAND\n", [local.install_secret_read_clause["workers"], local.install_secret_write_clause])
+  }
+
+  worker_pool_install_secret_conditions = {
+    for pool in keys(local.worker_pools_planned) : pool => {
+      secrets_user = local.install_secret_read_clause["pool-${pool}"]
+      signing_keys = join("\nAND\n", [local.install_secret_read_clause["pool-${pool}"], local.install_secret_write_clause])
+    }
+  }
 }
 
 # --- The audit vault: the audit checkpoint key and head alone (ADR 0033 §10, ADR 0120 §6) -------
@@ -730,9 +808,11 @@ resource "azurerm_private_endpoint" "key_vault" {
 # apps without an apply. Pinning the version would have put the copy back, one indirection
 # further away.
 #
-# The apps identity (and ca-workers' own, when it has one) already holds the app secrets role on
-# this vault (above) for its own sealed material, so it can read these too. That is the same trust
-# boundary, not a widening: the values are handed to those apps as environment either way.
+# The apps identity already holds the app secrets role on this vault (above) for its own sealed
+# material, so it can read these too. ca-workers' own identity and the worker pools' hold
+# vault-scope grants as well, but a condition limits their reads to their own install-* secrets and
+# refuses them any write or delete on an install-* name (install_secret_conditions, above), so they
+# reach none of ca-frontend's, ca-api's or the migrate job's.
 
 resource "azurerm_key_vault_secret" "install" {
   for_each = var.enable_key_vault ? toset(local.install_secret_names) : toset([])

@@ -412,9 +412,11 @@ module "worker_pool_grants" {
   acr_pull = local.acr_pull_own_identities
   acr_id   = var.acr_id
 
-  key_vault_id = azurerm_key_vault.this[0].id
+  key_vault_id           = azurerm_key_vault.this[0].id
+  secrets_user_condition = local.worker_pool_install_secret_conditions[each.key].secrets_user
 
   signing_keys                    = each.key == "core"
+  signing_keys_condition          = each.key == "core" ? local.worker_pool_install_secret_conditions[each.key].signing_keys : null
   signing_keys_role_definition_id = each.key == "core" ? azurerm_role_definition.signing_keys[0].role_definition_resource_id : null
   audit_key_vault_id              = each.key == "core" ? azurerm_key_vault.audit[0].id : null
 

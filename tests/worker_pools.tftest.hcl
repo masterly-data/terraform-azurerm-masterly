@@ -430,6 +430,49 @@ run "worker_pools_without_optional_grants" {
   }
 }
 
+# Threat: a pool's vault-scope Secrets User (and core's signing keys role) reads another identity's
+# install-* secret: ca-frontend's, ca-api's, the migrate job's, or, for integration, the install
+# credential's telemetry-client-secret. Each condition names exactly the pool's own install-* names.
+run "worker_pools_vault_grants_read_only_their_own_install_secrets" {
+  command         = plan
+  expect_failures = [check.builtin_auth_opted_out_in_production]
+
+  variables {
+    license_issuer_url      = "https://cp.masterlydata.com/v1/licenses/refresh"
+    telemetry_url           = "https://cp.masterlydata.com"
+    telemetry_client_id     = "sa_01TEST"
+    telemetry_client_secret = "s3cret"
+  }
+
+  # The main vault's grants are the conditioned ones: Key Vault Secrets User on every pool, and core's
+  # signing keys role. The audit and delivery vaults' grants hold no install-* secret and no condition.
+  assert {
+    condition = (
+      length([for ra in module.worker_pool_grants["core"].role_assignments : ra if ra.condition != null]) == 2 &&
+      length([for ra in module.worker_pool_grants["integration"].role_assignments : ra if ra.condition != null]) == 1 &&
+      alltrue(flatten([
+        for pool, grants in module.worker_pool_grants : [
+          for ra in grants.role_assignments : (
+            ra.condition_version == "2.0" &&
+            sort(flatten(regexall("StringEquals 'install-([a-z0-9-]+)'", ra.condition))) == sort(local.worker_pools_secret_names[pool])
+          ) if ra.condition != null
+        ]
+      ]))
+    )
+    error_message = "Every pool's Secrets User and core's signing keys grant must carry a version 2.0 condition naming exactly the pool's own install-* secrets."
+  }
+
+  assert {
+    condition = (
+      !contains(local.worker_pools_secret_names["integration"], local.install_credential_secret_name) &&
+      contains(local.worker_pools_secret_names["core"], local.install_credential_secret_name) &&
+      length([for ra in module.worker_pool_grants["core"].role_assignments : ra if strcontains(coalesce(ra.condition, "-"), "secrets/setSecret/action")]) == 1 &&
+      length([for ra in module.worker_pool_grants["integration"].role_assignments : ra if strcontains(coalesce(ra.condition, "-"), "secrets/setSecret/action")]) == 0
+    )
+    error_message = "integration's condition must not admit the install credential's secret while core's does, and only core's signing keys grant, which holds setSecret, refuses install-* writes."
+  }
+}
+
 # A supplied pull identity suppresses pool AcrPull grants even when acr_id is set.
 run "worker_pools_shared_registry_identity" {
   command         = plan

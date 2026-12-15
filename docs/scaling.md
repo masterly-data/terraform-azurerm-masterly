@@ -142,10 +142,9 @@ follow in MAS-4692.
 
 **Only `core` carries the install credential (ADR 0120 §6).** Licence refresh and the fleet
 snapshot run there, so `integration` gets neither the credential's env nor its Key Vault
-reference. The residual: `integration`'s Key Vault Secrets User reaches the whole main vault, as
-the runtime-sealed secrets need, so a compromised `integration` can still read
-`telemetry-client-secret` by name. That stays until the install's federated credential (ADR 0020)
-replaces the secret.
+reference. Its Key Vault Secrets User is on the whole main vault, as the runtime-sealed secrets
+need, but a role assignment condition limits it to the pool's own `install-*` secrets, so it
+cannot read `install-telemetry-client-secret` either.
 
 **No per-pool alerts yet.** The workers alerts (`diagnostics.tf`) watch `ca-workers`; with pools
 in its place, no alert watches a pool's replicas or memory.
