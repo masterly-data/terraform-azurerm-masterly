@@ -16,22 +16,28 @@ resource "azurerm_role_assignment" "acr_pull" {
 }
 
 # Read on the main vault, where the pool resolves its Key Vault references as its own identity.
-# No write: unlike ca-workers, a pool holds no app secrets role.
+# No write: unlike ca-workers, a pool holds no app secrets role. The condition keeps the read off the
+# module's install-* secrets other than the pool's own (install_secret_conditions, keyvault.tf).
 resource "azurerm_role_assignment" "kv_secrets_user" {
   scope                = var.key_vault_id
   role_definition_name = "Key Vault Secrets User"
   principal_id         = var.principal_id
+  condition            = var.secrets_user_condition
+  condition_version    = "2.0"
 }
 
 # The core pool's signing keys grants, as kv_signing_keys_workers and audit_kv_signing_keys_workers
 # (keyvault.tf). On the main vault this role reaches every key and secret in it, setSecret included,
-# until the erasure names move to a vault of their own.
+# until the erasure names move to a vault of their own, except the install-* secrets other than the
+# pool's own, which its condition keeps it off.
 resource "azurerm_role_assignment" "kv_signing_keys" {
   count = var.signing_keys ? 1 : 0
 
   scope              = var.key_vault_id
   role_definition_id = var.signing_keys_role_definition_id
   principal_id       = var.principal_id
+  condition          = var.signing_keys_condition
+  condition_version  = "2.0"
 }
 
 resource "azurerm_role_assignment" "audit_kv_signing_keys" {

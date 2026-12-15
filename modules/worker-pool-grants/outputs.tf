@@ -15,9 +15,11 @@ output "role_assignments" {
       role_definition_name = ra.role_definition_name
       role_definition_id   = ra.role_definition_id
       principal_id         = ra.principal_id
+      condition            = ra.condition
+      condition_version    = ra.condition_version
     }
   ]
-  description = "The pool identity's role assignments: scope, role definition name and id, and principal."
+  description = "The pool identity's role assignments: scope, role definition name and id, principal, and condition."
 }
 
 output "redis_access_policy_object_ids" {
