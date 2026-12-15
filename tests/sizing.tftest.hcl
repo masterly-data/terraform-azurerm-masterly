@@ -554,7 +554,7 @@ run "polling_binding_adds_no_cpu_rule" {
   }
 
   assert {
-    condition     = length(module.workers[0].scale.custom_scale_rules) == 0 && length(azurerm_role_assignment.sb_scaler) == 0
+    condition     = length(module.workers[0].scale.custom_scale_rules) == 0 && length(azurerm_role_assignment.sb_scaler) == 0 && length(azurerm_role_assignment.sb_scaler_workers) == 0
     error_message = "The polling binding must plan no scale rule, CPU included, and no queue grant."
   }
 }

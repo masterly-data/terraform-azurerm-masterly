@@ -9,7 +9,7 @@ group heading, and on the Terraform Registry. **Required** means the input has n
 Production (`mode = "production"`) refuses a plan until more inputs are set: the plan names
 each one that is missing.
 
-160 inputs in 30 groups.
+162 inputs in 30 groups.
 
 ## Groups
 
@@ -42,7 +42,7 @@ each one that is missing.
 - [Migrations](#migrations) (3)
 - [Redis](#redis) (6)
 - [Registry private endpoint](#registry-private-endpoint) (1)
-- [Workers](#workers) (6)
+- [Workers](#workers) (8)
 
 ## Core
 
