@@ -97,6 +97,7 @@ manifest lists it under `ca-workers` and `ca-workers-${each.key}` too:
 `ca-api` only with `builtin_auth_api` (so while `MASTERLY_L1_TOKEN_REQUIRED` is on) and while
 `builtin_auth_recovery_until` is open
 ([identity](identity.md#recovery-fallback-turning-the-gates-off-builtin_auth_recovery_until)).
+The api reads it from v0.146.0; an older api image does not.
 `ca-workers` and every worker pool copy the api's env with that name filtered out
 (`workers_env` and `worker_pools_env` in `main.tf`), but the generator reads the `.tf` text and
 does not follow the filter, so it lists the name wherever `local.api_env` is copied.

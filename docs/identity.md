@@ -314,12 +314,13 @@ the api's gate. The application still authenticates every caller as `identity_bi
   `ca-frontend`'s, so that under an Entra outage a caller reaches `ca-api` with the application's
   own authentication alone in front of it (ADR 0117, amended 2026-11-02).
   `MASTERLY_L1_TOKEN_REQUIRED` stays `"true"`, and the api is told the window's expiry: its
-  environment gains `MASTERLY_BUILTIN_AUTH_RECOVERY_UNTIL`, the input as given, so that until then
-  the application serves a verified session's request that carries no workload token instead of
-  refusing it (ADR 0119). The rest of the api's configuration, its ingress and the rest of its
-  environment stay as they are. Every write to the api's auth configuration raises the
-  activity-log alert `alert-<prefix>-api-auth-config-write`, which exists whenever the switch is
-  on. See
+  environment gains `MASTERLY_BUILTIN_AUTH_RECOVERY_UNTIL`, the input as given. This needs ca-api
+  v0.146.0 or later: from that release, until that time, the application serves a verified
+  session's request that carries no workload token instead of refusing it (ADR 0119); an older
+  api image does not read the variable and still refuses those requests. The rest of the api's
+  configuration, its ingress and the rest of its environment stay as they are. Every write to the
+  api's auth configuration raises the activity-log alert `alert-<prefix>-api-auth-config-write`,
+  which exists whenever the switch is on. See
   [Recovery fallback](#recovery-fallback-turning-the-gates-off-builtin_auth_recovery_until).
 - **A hand-made configuration is imported once.** An install that configured built-in auth on
   `ca-api` by hand imports it in the first apply that sets `builtin_auth_api`, as for the frontend
@@ -506,12 +507,19 @@ application's own sign-in, including its break-glass path. Set it to an RFC 3339
   they are. With `edge`, ca-api stays internal in the aca environment.
 - **The api is told the window's expiry, and nothing else is.** With `builtin_auth_api`, `ca-api`'s
   environment carries `MASTERLY_BUILTIN_AUTH_RECOVERY_UNTIL`, set to `builtin_auth_recovery_until`
-  verbatim, only while `MASTERLY_L1_TOKEN_REQUIRED` is on and the window is open: the application
-  reads it on each request and, until that time, serves a verified session's request that carries
-  no workload token instead of refusing it (ADR 0117 item 5, ADR 0119); its own authentication
-  stays in front. Without `builtin_auth_api`, or at the first plan after the time, it is not set.
+  verbatim, only while `MASTERLY_L1_TOKEN_REQUIRED` is on and the window is open (ADR 0117 item 5,
+  ADR 0119). Without `builtin_auth_api`, or at the first plan after the time, it is not set.
   `ca-workers` and the worker pools never carry it. Opening, extending and closing the window each
   change `ca-api`'s environment, so each starts a new `ca-api` revision.
+- **Release dependency: api `v0.146.0` or later.** With `builtin_auth_api`, the fallback needs
+  ca-api v0.146.0 or later (MAS-5664). The module only supplies the expiry. From that release the
+  application reads it on each request and, until that time, serves a verified session's request
+  that carries no workload token instead of refusing it; its own authentication stays in front.
+  An older api image does not read the variable: there the application still refuses those
+  requests while the window is open, the break-glass and BFF sessions among them, so the window
+  lets nobody in. Module 0.28.0's default api image is `v0.144.0`, which is older. On an install
+  that runs `builtin_auth_api` with an api image below `v0.146.0`, upgrade `ca-api` before you
+  need the fallback: an outage is too late to find out.
 - **Restored at the next plan, not at the time itself.** Terraform does not run on its own: the
   gates come back at the first plan and apply after the time has passed. Run that apply as soon
   as the window ends. A plan that still sets a passed time turns the gates back on and warns

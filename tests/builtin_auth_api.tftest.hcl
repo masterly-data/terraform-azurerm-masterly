@@ -1488,6 +1488,35 @@ run "builtin_auth_recovery_keeps_the_window_off_the_worker_pools" {
   }
 }
 
+# The module only supplies the expiry: what the application does with it needs an api release that
+# reads it, ca-api v0.146.0 or later (MAS-5664), and module 0.28.0's default api image is older.
+# On an older image the window opens the gate and the application still refuses. So each text that
+# says what the application does during the window names that release before it says so, and says
+# that an older image does not read the variable: the input's description, the header of
+# builtin-auth.tf, the two bullets of docs/identity.md, and the changelog entry (the fragment, or
+# CHANGELOG.md once a release has folded it in).
+run "builtin_auth_recovery_documentation_names_the_api_release" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for text in [
+        for raw in [
+          try(regex("(?s)variable \"builtin_auth_recovery_until\" \\{.*?\\n\\}", file("${path.module}/variables-builtin-auth.tf")), ""),
+          try(regex("(?s)# builtin_auth_recovery_until is the recovery fallback.*?\n#\n", file("${path.module}/builtin-auth.tf")), ""),
+          try(regex("(?s)\\*\\*The recovery fallback turns it off too\\.\\*\\*(.*?)\\[Recovery fallback\\]", file("${path.module}/docs/identity.md"))[0], ""),
+          try(regex("(?s)#### Recovery fallback: turning the gates off(.*?)\nThe configuration is written with", file("${path.module}/docs/identity.md"))[0], ""),
+          try(regex("(?s)now tells `ca-api` the recovery\\s+window's expiry.*?docs/runtime-env\\.md", join("\n", concat([file("${path.module}/CHANGELOG.md")], [for fragment in fileset(path.module, "changelog.d/*.md") : file("${path.module}/${fragment}")]))), ""),
+        ] : replace(raw, "/[\\s#]+/", " ")
+      ] :
+      strcontains(text, "ca-api v0.146.0 or later") &&
+      strcontains(lower(text), "older api image does not read") &&
+      length(split("v0.146.0 or later", text)[0]) < length(split("serves a verified session", text)[0])
+    ])
+    error_message = "The builtin_auth_recovery_until description, the header of builtin-auth.tf, both recovery-fallback bullets of docs/identity.md and the changelog entry must each say the fallback needs ca-api v0.146.0 or later, before any statement that the application serves a verified session's request, and that an older api image does not read the variable."
+  }
+}
+
 # Without builtin_auth_api the window turns off ca-frontend's gate alone, as before: there is no
 # ca-api configuration to turn off, and no ca-api alert.
 run "builtin_auth_recovery_without_builtin_auth_api_turns_off_the_frontend_only" {
