@@ -25,7 +25,7 @@ inventing one now would be exactly the retyped-value failure the manifest exists
 
 ## [Unreleased]
 
-## [0.28.0] - 2026-12-09
+## [0.28.0] - 2026-12-15
 
 ### Added
 
@@ -83,6 +83,23 @@ inventing one now would be exactly the retyped-value failure the manifest exists
   install that records it, the next apply rolls a new `ca-frontend` revision as well as the new
   `ca-edge` revision. To roll back, pin the previous module version and apply. With an explicit
   `serve_image`, you can instead unset `serve_gate_passed` beside it.
+- `workers_scale_messages_per_replica` (default `1`, a whole number >= 1): the number of waiting jobs-queue messages each `ca-workers` replica is sized for, on the Service Bus binding.
+- `workers_scale_cpu_percent` (default `70`, `null` or a whole number from 1 to 100): the average CPU utilisation above which `ca-workers` adds a replica. `null` adds no CPU rule. The rule needs no identity or grant, and the Service Bus grant stays scoped to the jobs queue.
+- `trusted_issuer`: trust your Entra tenant's access tokens, so service accounts can be bound to
+  your own Entra clients and the MCP server accepts tokens for its own registration. Set, it writes
+  `MASTERLY_TRUSTED_ISSUERS` on `ca-api` and `ca-workers` with one entry: the issuer and signing
+  keys `oidc_allowed_issuers` and `oidc_jwks_uri` give (refused unless they are a single tenant and
+  that tenant's own keys, as `oidc_tenant_id` sets them), the REST API's audience `oidc_audience`,
+  and the scopes, app roles and MCP audience you give. `api.scope` is optional: left out, the
+  entry's scope is empty and no person's token from your tenant passes. It needs
+  `identity_binding = "oidc"` and api v0.139.0 or later, which the plan checks. Null (the default)
+  writes nothing, and the install plans as before. From api v0.139.0, with
+  `identity_binding = "oidc"`, no service account can be created without it.
+  **Before you set it on an install with service accounts created on an api older than
+  v0.139.0:** those accounts name no issuer, and every call they make is refused with `401` from
+  the apply on. Their client ids cannot be bound again: register a new client for each, create its
+  service account after the apply, and revoke the old one. docs/identity.md ("Trusted issuer")
+  has the steps.
 
 ### Changed
 
@@ -177,6 +194,41 @@ inventing one now would be exactly the retyped-value failure the manifest exists
     `release/frontend`, or set `edge.image` to keep the current image;
   - with Masterly's registry in an identity mode and no `acr_id`, grant AcrPull to
     `edge_identity_principal_id`, as for the other apps' identities.
+- `ca-workers` on the Service Bus binding now targets 1 waiting message per replica (it was 5) and adds a CPU rule at 70%. One message can carry up to 5,000 records, so the cost is in records per message, and a target of 5 never scaled out for a few large ingest batches. The jobs-queue rule stays first and is still what wakes a replica from `workers_min_replicas = 0`.
+- Upgrade note: an existing Service Bus install with `workers_max_replicas` above its minimum scales out sooner after this upgrade and may cost more. To keep the old behaviour, set `workers_scale_messages_per_replica = 5` and `workers_scale_cpu_percent = null`. The polling binding and installs at the default `workers_max_replicas = 1` are unaffected.
+- **Breaking for an install with the Key Vault and no workers process.** The plan refuses
+  `enable_key_vault = true` with neither `enable_workers` nor `worker_pools`
+  (`enable_workers = false` and `worker_pools = {}`), in every `mode` and for every api image. The
+  error is on `enable_workers` and names the fix. In that shape `ca-api` runs the job loop
+  in-process, where the audit checkpoint signer and the expired audit event sweep do not run, so
+  the install signs no audit checkpoint and deletes no expired audit event. From the api release
+  that refuses `MASTERLY_INPROCESS_WORKER=true` with `MASTERLY_SECRET_STORE=keyvault` at startup,
+  `ca-api` does not start in that shape either. The owner's 2026-12-14 decision is: "every image,
+  no new ADR". The plan reads no image version for it, so an
+  older api or a digest-only `api_image` is refused too. The in-process loop stays valid with
+  `enable_key_vault = false`, in demo.
+  **Before you upgrade an install in that shape:** set `enable_workers = true` and apply on the
+  module version you run now, then upgrade. That apply creates `ca-workers` and its grants, and
+  starts a `ca-api` revision with `MASTERLY_INPROCESS_WORKER=false`. A non-empty `worker_pools`
+  works as well. An install with `enable_workers = true`, with a non-empty `worker_pools`, or with
+  the vault off plans no change.
+- **`cut-release` tags only a candidate whose signed ring record is Stable.** Its inputs are now
+  `candidate` (`vX.Y.Z-rc.N`) and `ring_record` (the candidate's latest ring record, a compact
+  JWS), with the optional `summary`; the `version` and `commit` inputs are gone, and the version
+  and the commit to tag are read from the record. `scripts/release_gate.py` verifies the record
+  offline, as ES256 with `openssl`, against a public key pinned in `release/ring-keys.json` on
+  `main` (alg, typ, kid and crit checked first; a key in the token's header is never read), checks
+  it against the ring-record schema, and refuses a record that is not at ring `stable`, is
+  withdrawn, is for another version than the candidate, or names other image digests than the
+  commit's `MANIFEST.json` entry. The pinned keyset holds no key yet, so every record is refused
+  until a reviewed pull request adds the ring-signing key. The release jobs move to the
+  `production` Environment. No change to the module itself.
+- `edge.jwt_authn.audiences` is optional when `trusted_issuer` is set: `ca-edge` then accepts
+  exactly the audiences `ca-api` trusts your tenant's tokens for, `oidc_audience` and
+  `trusted_issuer.mcp.audience`, so the edge and the api cannot disagree. A list given as well
+  must name the same two, in any order and case, or the plan is refused. Without
+  `trusted_issuer` it is required, as before, and nothing changes for an install that does not
+  set `trusted_issuer`.
 
 ### Fixed
 
@@ -191,6 +243,7 @@ inventing one now would be exactly the retyped-value failure the manifest exists
   `azurerm_role_assignment.kv_secrets_user_migrate["license-token"]`, Key Vault Secrets User for
   the migrate identity on that one secret. Nothing is replaced, and the job does not run again for
   this change.
+- An install with `ca_bundle_pem` set could not be applied with `migrations = "job"`: the CA bundle's init container set no CPU or memory, the provider sent CPU 0, and Azure refused `caj-migrate` with `ContainerAppInvalidCpuResource`. The init containers on `caj-migrate`, `ca-api` and `ca-workers` now request 0.25 CPU and 0.5Gi memory each. The first apply after upgrading updates those resources in place and starts a new revision of `ca-api` and `ca-workers`.
 
 ### Security
 
@@ -207,6 +260,103 @@ inventing one now would be exactly the retyped-value failure the manifest exists
   (`azapi_resource.builtin_auth["frontend"]`, `authConfigs/current`) that adds `/api/healthz` to
   `excludedPaths`; nothing is replaced. `/api/healthz` is then reachable by anyone
   `ingress_allowed_cidrs` admits. To roll back, pin the previous module version and apply.
+- With `email_acs_enabled`, `ca-api`'s identity, `ca-workers`' own identity and the `integration`
+  worker pool's identity now send email with a role this module defines,
+  `Masterly email sender (<prefix>-<suffix>)`, in place of the built-in Communication and Email
+  Service Owner. The role holds the three actions Microsoft documents for sending with a Microsoft
+  Entra identity: `Microsoft.Communication/CommunicationServices/Read` and `/Write`, and
+  `Microsoft.Communication/EmailServices/write`. It carries no `listKeys`, `regenerateKey` or
+  `delete`, so an app identity can no longer read the Communication Service's access keys, rotate
+  them or delete the service. The role is defined on, and assignable only within, the resource
+  group the Communication Service lives in.
+- Upgrade note: an install with `email_acs_enabled = true` defines the role and replaces each email
+  grant in place, destroy then create, because a role change forces a new assignment. An email sent
+  in the seconds between the two, or before Azure propagates the new grant, can be refused and
+  succeed when retried; apply in a quiet window if invitation and verification emails matter to
+  you. Defining the role needs `Microsoft.Authorization/roleDefinitions/write` (Owner or User Access
+  Administrator, not Role Based Access Control Administrator), as the Key Vault roles already do;
+  `scripts/preflight.sh --principal <object id>` reports it. An install with
+  `email_acs_enabled = false` plans no change.
+- **Breaking for an install whose allowlist admits every address.** The guards that require
+  `ingress_allowed_cidrs` (`identity_binding = "dev"`, `builtin_auth_recovery_until` on a public
+  `ca-frontend`, and `edge` unless `edge_ingress_allowed_cidrs` is set) and the one on
+  `edge_ingress_allowed_cidrs` refused an empty list, which Azure reads as unrestricted, but
+  accepted any list with an entry in it. They now also refuse a list that admits every IPv4
+  address: `0.0.0.0/0`, or ranges that together cover the whole address space, such as
+  `0.0.0.0/1` with `128.0.0.0/1`. A duplicate entry, or a range inside another, counts once, so a
+  broad list that leaves any address out is still accepted. The guard on a published api
+  (`api_ingress_external` without `edge`) states the same rule, though such an api is already
+  refused without `edge`.
+  Migration: an install whose lists name real networks plans no change. A plan that the new rule
+  refuses names the input; replace the covering entries with the networks that need to reach the
+  apps, or move off what requires the allowlist: `identity_binding = "oidc"` for the dev sign-in,
+  private ingress (`frontend_ingress_external = false` or `aca_internal_load_balancer = true`) for
+  the recovery window, or an `edge_ingress_allowed_cidrs` of the SDK and MCP clients' networks for
+  `ca-edge`.
+- **Breaking for an allowlist with an IPv6 entry.** `ingress_allowed_cidrs` now takes IPv4
+  addresses and CIDRs only, as `edge_ingress_allowed_cidrs` already did, and
+  `edge_ingress_allowed_cidrs` no longer lets a bare IPv6 address through. The provider passes
+  an IPv6 address or range to Azure, `::/0` included, and the check above counts IPv4 entries
+  only, so an IPv6 entry could not be weighed. A bare IPv4 address is still one host.
+  Migration: an install whose lists hold IPv4 entries only plans no change. Remove any IPv6
+  entry from either list.
+- With `database_auth` unset, the starter server's `masterly-auth` tag is now read strictly, as
+  the cache's is: any value other than `"entra"`, which this module writes, is read as
+  `"password"`. Before, an unexpected value (a changed case, for example) turned password
+  authentication on and Microsoft Entra authentication off at the next apply, and removed the
+  server's Entra administrators, and in `mode = "production"` it did so without the refusal that
+  asks for an explicit `database_auth`. A production plan now stops with that refusal; set
+  `database_auth` to `"entra"` or `"password"`. In `mode = "demo"` the server stays on its
+  password, as before, and the next apply records `"password"` in the tag. An install whose
+  server carries the tag this module wrote plans no change.
+- The front environment's subnet (`snet-front`, on a network the module builds) admits callers on
+  TCP 80, 443, 31080 and 31443 only while ca-frontend and ca-edge run there
+  (`frontend_environment` and `edge_environment = "front"`). Before that move the front
+  environment holds no app, and `ingress_allowed_cidrs`, a restriction on each app, does not
+  narrow it, so on a public install its address was open to the whole internet; its group now
+  admits only the Container Apps platform's own traffic. The apply that moves the apps adds the
+  rule. An install whose apps already run in the front environment, and an injected network, plan
+  no change. On an install that has not moved, the plan updates `nsg-<name_prefix>-front` in
+  place, and nothing that runs changes.
+- With `migrations = "job"` and `database_auth = "entra"`, `caj-migrate` holds its database URLs
+  (`migrate-database-url`, and `migrate-database-direct-url` with `postgres_pgbouncer`) as secret
+  values of its own instead of references to the install's Key Vault. The URLs carry no password,
+  but they name the host the migrate identity, the starter server's only Microsoft Entra
+  administrator, presents its token to, and `ca-api` and `ca-workers` can write secrets in that
+  vault; the host is now set by this module alone. On `"password"` and on BYO-DB nothing changes:
+  those URLs carry a password and stay in the vault, and `external_database_admin_url` stays the
+  job secret it already was.
+- Migration: no customer step is needed. On an install with `migrations = "job"` and
+  `database_auth = "entra"`, the first plan after the upgrade updates `caj-migrate` in place and
+  destroys the vault secrets `install-migrate-database-url` (and `install-migrate-database-direct-url`
+  with `postgres_pgbouncer`) with the migrate identity's Key Vault Secrets User grant on each; the
+  job is updated before they are deleted. `vault_backed_secret_names` no longer lists them. A
+  principal that can list the job's secrets (Contributor on the apps resource group can) now reads
+  the two URLs: the server's host name and the migrate role's name, and no credential.
+- `scripts/preflight.sh`'s release-ring check names the `kid` of a ring record it has no key for
+  only when that `kid` is 1 to 64 letters, digits, `.`, `_` or `-`; any other value is shown as
+  `(not shown)`, as `scripts/release_gate.py` already does. Before, the check printed the record's
+  `kid` as it was, before anything had verified the record, so its text could alter what the
+  terminal showed around the failure. Which records the check accepts or refuses, and its exit
+  codes, are unchanged. No change to the module itself.
+- With `redis_auth` unset, the cache's `masterly-auth` tag is now read strictly: any value other
+  than `"entra"`, which this module writes, is read as `"key"`. Before, an unexpected value (a
+  changed case, for example) turned access-key authentication on at the next apply, and in
+  `mode = "production"` it did so without the refusal that asks for an explicit `redis_auth`. A
+  production plan now stops with that refusal; set `redis_auth` to `"entra"` or `"key"`. In
+  `mode = "demo"` the cache stays on its key, as before, and the next apply records `"key"` in
+  the tag. An install whose cache carries the tag this module wrote plans no change.
+- `ca-workers`' own identity and the worker pools' identities hold their Key Vault grants on the
+  whole main vault, because the application seals secrets there under names it makes at runtime.
+  Each of those grants now carries a role assignment condition (Azure ABAC for Key Vault). The
+  identity can read only its own `install-*` secrets, and cannot write or delete any `install-*`
+  secret. It can no longer read `ca-frontend`'s, `ca-api`'s or the migrate job's secrets.
+  `ca-workers-integration` can no longer read `install-telemetry-client-secret` either. Nothing
+  else the application reads or writes is affected: it reads no `install-*` name itself, and it
+  seals its own material under `<slug>-<ulid>`.
+  **On upgrade:** the first apply updates the conditioned role assignments (`kv_app_secrets_workers`,
+  `kv_signing_keys_workers` and each pool's vault grants). Azure ABAC for Key Vault is in preview.
+  The conditions use only the secret-name attribute it supports, and lower-case names.
 
 ### Documentation
 
@@ -239,6 +389,41 @@ inventing one now would be exactly the retyped-value failure the manifest exists
   later; module 0.27.0 is the first module release whose default api image qualifies, and 0.25.0
   and 0.26.0's default, `v0.138.0`, does not start with `builtin_auth_api` on. Nothing in the
   module changes.
+- The `enable_key_vault` and `enable_workers` descriptions, the README's Key Vault and
+  `ca-workers` rows, docs/scaling.md, docs/data-plane.md and docs/identity.md say that the vault
+  needs `ca-workers` or the worker pools, and that only an install without the vault runs the job
+  loop in `ca-api`. The `delivery_kv_reader` comment names only `ca-workers` on the apps identity.
+- The `edge` description, the README's table of what the module creates and docs/networking.md
+  ("The edge proxy") now say that ca-edge is published on `edge_ingress_allowed_cidrs` instead
+  of the frontend's `ingress_allowed_cidrs` when that input is set, as
+  `edge_ingress_allowed_cidrs` already documented, and that the list it uses may be neither empty
+  nor open to every address, as the guards above refuse both.
+- The BFF shared secret's documentation now covers its default use, not only break-glass, and
+  its long form moves from the README to docs/identity.md ("The BFF shared secret"); the README
+  keeps a short section, under the same heading, with the rotation command and a link. The
+  sign-in page's public reads (the Organization the install is bound to, and the sign-in logo of
+  that Organization or of the one a person has chosen) are limited per client, and the `api`
+  takes the client's address from the BFF's statement, which this secret vouches for. The
+  sign-in page makes those reads whether or not break-glass is armed, so the secret belongs on
+  every install. The sign-in reads arrive with `api` image `v0.139.0` and `frontend` image
+  `v0.152.0`. During a rotation, while the two apps hold different values, every browser behind
+  a frontend replica shares one window again, so on a busy sign-in page the reads can be refused
+  and the page shows without the Organization's logo. Nothing about how the module sets the
+  secret changes.
+- The descriptions of `api_max_replicas`, `enable_redis` and `enable_bff_dpop_key`, and
+  docs/identity.md, no longer name Azure Managed Redis as the only home of the `api`'s DPoP replay
+  cache. With `enable_redis` the cache is held in the install's Redis on either `redis_offering`,
+  so every `api` replica sees the same proofs, and `api_max_replicas > 1` with
+  `redis_offering = "cache"` is as safe as with `"managed"`. No validation changes; a test now
+  checks that the apps carry the Redis session registry setting on `"cache"` as well.
+- docs/identity.md names each worker pool (`worker_pools`) among the apps that receive the
+  workload-token trust: a pool's env is `ca-api`'s, trust included. It also counts the pools
+  among the apps that roll a new revision when `builtin_auth_api` is turned on or off.
+- The baseline docs/networking.md gives for a front subnet you supply (`front_subnet_id`,
+  "Topology 3: what your own subnets should carry") now admits callers only once ca-frontend and
+  ca-edge run there, as the module's own group does, and the step that moves them says to add
+  that caller rule with the Key Vault rule. Before the move the front holds no app, and a group
+  that admitted callers left its address open on a public install.
 
 ## [0.27.0] - 2026-12-02
 
