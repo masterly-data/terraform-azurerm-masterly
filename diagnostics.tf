@@ -819,6 +819,43 @@ resource "azurerm_monitor_metric_alert" "servicebus_dead_letters" {
   tags = local.tags
 }
 
+# The same alert on each worker pool's own queue (main.tf), one per pool, so the alert names the
+# pool whose worker gave up on a signal. Planned only with worker pools on the Service Bus binding.
+resource "azurerm_monitor_metric_alert" "servicebus_dead_letters_worker_pool" {
+  for_each = local.diag_service_bus ? local.worker_pools_servicebus_queue_names : {}
+
+  name                = "alert-${var.name_prefix}-servicebus-dead-letters-${each.key}"
+  resource_group_name = azurerm_resource_group.aca.name
+  scopes              = [azurerm_servicebus_namespace.this[0].id]
+  description         = "The ${azurerm_servicebus_queue.worker_pool[each.key].name} queue holds more than ${var.alert_servicebus_dead_letter_threshold} dead-lettered message(s) — the ${each.key} worker pool repeatedly failed to process a job notification and gave up on it. Read the dead-letter reason, check ca-workers-${each.key}'s logs, and resubmit or remove the messages."
+  severity            = 1
+  frequency           = "PT5M"
+  window_size         = "PT15M"
+
+  criteria {
+    metric_namespace = "Microsoft.ServiceBus/namespaces"
+    metric_name      = "DeadletteredMessages"
+    aggregation      = "Maximum"
+    operator         = "GreaterThan"
+    threshold        = var.alert_servicebus_dead_letter_threshold
+
+    dimension {
+      name     = "EntityName"
+      operator = "Include"
+      values   = [azurerm_servicebus_queue.worker_pool[each.key].name]
+    }
+  }
+
+  dynamic "action" {
+    for_each = local.alert_action_group_ids
+    content {
+      action_group_id = action.value
+    }
+  }
+
+  tags = local.tags
+}
+
 # ca-workers memory. A job handler's working set grows with the size of what it processes, and
 # a replica that reaches its memory limit is killed mid-job; the job is retried, meets the same
 # data, and is killed again. Maximum rather than Average, because the question is whether any

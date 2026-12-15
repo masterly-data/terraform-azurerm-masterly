@@ -88,6 +88,24 @@ variable "delivery_reader_role_definition_id" {
   description = "Role definition resource id of the install's delivery secrets reader role (azurerm_role_definition.delivery_reader). Read only with delivery_reader."
 }
 
+variable "service_bus" {
+  type        = bool
+  default     = false
+  description = "Grant the Service Bus binding's roles: Azure Service Bus Data Sender on service_bus_namespace_id, and Data Receiver and Data Owner on service_bus_queue_id, the pool's own queue. The root sets it with enable_service_bus."
+}
+
+variable "service_bus_namespace_id" {
+  type        = string
+  default     = null
+  description = "Resource id of the install's Service Bus namespace, the scope of Data Sender alone. Read only with service_bus."
+}
+
+variable "service_bus_queue_id" {
+  type        = string
+  default     = null
+  description = "Resource id of the pool's own Service Bus queue (masterly-jobs-<pool>-continuous_worker), the scope of Data Receiver and Data Owner. Read only with service_bus."
+}
+
 variable "managed_redis" {
   type        = bool
   description = "Assign the Azure Managed Redis access policy: redis_auth = \"entra\" on the managed offering."

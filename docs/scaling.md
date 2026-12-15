@@ -98,8 +98,10 @@ turned on and verified on a live install in a later change (MAS-4467); until the
 
 What a pool is:
 
-- **Polling binding only.** A pool has no ingress, no Service Bus queue and no scale rule: it runs
-  at its `min_replicas`, as `ca-workers` does on the polling binding.
+- **On the polling binding** (the default) a pool has no ingress, no Service Bus queue and no
+  scale rule: it runs at its `min_replicas`, as `ca-workers` does on the polling binding.
+- **On the Service Bus binding** (`enable_service_bus = true`) each pool has a queue of its own
+  (ADR 0102 A3); see "Worker pools on Service Bus" below.
 - **In place of `ca-workers`.** The pools own the job loop: `ca-api` gets
   `MASTERLY_INPROCESS_WORKER = "false"`, as with `enable_workers`, and `mode = "production"`
   accepts a non-empty `worker_pools` in place of `enable_workers = true`. `enable_key_vault`
@@ -116,7 +118,8 @@ What a pool is:
   (`workers_termination_grace_period_seconds`, `workers_environment`).
 - **`max_replicas` is bounded by ADR 0102 A4.** Count every pool replica in the
   [connection budget](#connection-budget) as a `ca-workers` replica, at its `max_replicas`. On
-  the polling binding a pool stays at `min_replicas`, so today that is what it holds.
+  the polling binding a pool stays at `min_replicas`; on the Service Bus binding it scales up to
+  `max_replicas` on its queue.
 
 What each pool's identity is granted:
 
@@ -129,10 +132,12 @@ What each pool's identity is granted:
 | Communication and Email Service Owner on the ACS resource (`email_acs_enabled`) | no | yes |
 | The install credential (licence refresh and fleet telemetry: `MASTERLY_TELEMETRY_CLIENT_ID`, `MASTERLY_TELEMETRY_URL`, `MASTERLY_LICENSE_ISSUER_URL` and the `telemetry-client-secret` reference) | yes | no |
 | The delivery secrets reader role (`getSecret` alone) on the delivery vault | no | yes |
+| Azure Service Bus Data Receiver and Data Owner on the pool's own queue (`enable_service_bus`) | yes | yes |
+| Azure Service Bus Data Sender on the namespace (`enable_service_bus`) | yes | yes |
 
 No pool gets the app secrets role, Key Vault Secrets Officer or Crypto Officer, the signing key
-reader, audit head reader or delivery secrets writer role, any Service Bus role, or any grant at a
-resource group's or subscription's scope. Unlike `ca-workers`, `core` holds no app secrets role, so
+reader, audit head reader or delivery secrets writer role, any Service Bus role other than those
+above, or any grant at a resource group's or subscription's scope. Unlike `ca-workers`, `core` holds no app secrets role, so
 it cannot delete secrets.
 
 **`core` holds nothing on the delivery vault** (ADR 0120 §6): only `integration` reads
@@ -155,13 +160,43 @@ reference. Its Key Vault Secrets User is on the whole main vault, as the runtime
 need, but a role assignment condition limits it to the pool's own `install-*` secrets, so it
 cannot read `install-telemetry-client-secret` either.
 
-**No per-pool alerts yet.** The workers alerts (`diagnostics.tf`) watch `ca-workers`; with pools
-in its place, no alert watches a pool's replicas or memory.
+**Worker pools on Service Bus.** Off by default, as the pools are: with `worker_pools = {}` the module plans no pool queue, grant,
+scale rule or alert, and sets no routing env, on either binding. With `worker_pools` set and
+`enable_service_bus = true`:
+
+- **A queue per pool.** Each pool gets `masterly-jobs-<pool>-continuous_worker` in the install's
+  namespace, with the delivery settings of `masterly-jobs` (10 deliveries, dead-lettering on
+  expiry, a 5-minute lock). The name comes from the application's queue template,
+  `masterly-jobs-{pool}-{mode}`, with the mode `continuous_worker`. `masterly-jobs` stays.
+- **Grants on its own queue alone.** Each pool's identity holds Azure Service Bus Data Receiver and
+  Data Owner on its own queue, and Data Sender on the namespace. A pool can therefore publish a
+  job's signal to any pool's queue, but cannot receive from, dead-letter, purge or manage another
+  pool's queue or `masterly-jobs`. Data Owner is there for the scaler, as on `ca-workers`.
+  Local (SAS) authentication stays off on the namespace.
+- **A scale rule on its own queue.** Each `ca-workers-<pool>` gets one `azure-servicebus` rule on
+  its own queue, authenticated as its own identity, at `workers_scale_messages_per_replica`
+  messages per replica, between the pool's `min_replicas` and `max_replicas`. No CPU rule is added.
+  `mode = "production"` still requires `min_replicas >= 1`.
+- **Routing env.** `ca-api` and every pool get `MASTERLY_SERVICEBUS_QUEUE_PER_POOL = "true"` and
+  `MASTERLY_SERVICEBUS_QUEUE_TEMPLATE = "masterly-jobs-{pool}-{mode}"`, from the same module value
+  the queue names come from. Each pool keeps its own `AZURE_CLIENT_ID`. The module does not set
+  `MASTERLY_WORKER_RUN_TO_COMPLETION_POOLS`, so run-to-completion jobs go to the pool's
+  `continuous_worker` queue too.
+- **A dead-letter alert per pool queue.** With diagnostics on, each pool queue gets
+  `alert-<prefix>-servicebus-dead-letters-<pool>`, at `alert_servicebus_dead_letter_threshold`,
+  beside the `masterly-jobs` alert.
+- **Not yet proven on a live install** (MAS-4467): that Data Owner on the queue alone is enough
+  for the scaler, as for `ca-workers` above (namespace scope is the fallback); that each pool
+  scales on its own queue; and that a published job reaches the right pool's worker.
+
+**No per-pool app alerts yet.** The workers alerts (`diagnostics.tf`) watch `ca-workers`; with
+pools in its place, no alert watches a pool's replicas or memory. Only the pool queues'
+dead-letter alerts above are per pool.
 
 **Not in the outbound allowlist yet.** The `outbound_allowlist` output lists `ca-workers`' hosts,
 and leaves the control plane (`license_issuer_url`, `telemetry_url`) with `ca-api` when
 `enable_workers` is off; it lists nothing for a pool. A firewall built from it can block a pool's
-vault, database and email traffic. The pools do count where a workload is placed:
+vault, database, email and Service Bus traffic. The pools do count where a workload is placed:
 `retire_runtime_environment` is refused while they run on `aca-<prefix>`, a move to another
 environment waits as `ca-workers`' does, and the zone-redundancy warning names a pool below two
 replicas.
@@ -170,12 +205,13 @@ The plan refuses:
 
 - `worker_pools` with `enable_workers = true`: `ca-workers` and the pools would both run the job
   loop;
-- `worker_pools` with `enable_service_bus = true`: the pools run on the polling binding only;
 - `worker_pools` with `database_auth = "entra"` on the module's Postgres server, under either
   `migrations` value: no Postgres login role exists for a pool's identity;
 - `worker_pools` with `enable_key_vault = false`: each pool resolves its secrets from the vault;
 - a pool whose `max_replicas` is below its `min_replicas`;
-- a pool with `min_replicas` below 1 in `mode = "production"`: nothing wakes a pool from zero;
+- a pool with `min_replicas` below 1 in `mode = "production"`: on the polling binding nothing
+  wakes a pool from zero, and on the Service Bus binding that its scale rule does is not yet
+  verified;
 - a key other than `core` or `integration`.
 
 If your images pull from a private registry as the module's identities, set `acr_id` or

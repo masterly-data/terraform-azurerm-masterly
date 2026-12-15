@@ -10,6 +10,9 @@ output "role_assignments" {
       azurerm_role_assignment.audit_kv_signing_keys,
       azurerm_role_assignment.acs_email_sender,
       azurerm_role_assignment.delivery_kv_reader,
+      azurerm_role_assignment.sb_sender,
+      azurerm_role_assignment.sb_receiver,
+      azurerm_role_assignment.sb_scaler,
       ) : {
       scope                = ra.scope
       role_definition_name = ra.role_definition_name
