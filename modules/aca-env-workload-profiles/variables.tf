@@ -54,3 +54,10 @@ variable "zone_redundancy_enabled" {
   nullable    = false
   description = "Spread the environment and its apps' replicas across the region's availability zones. False by default. CREATE-TIME ONLY: changing it replaces the environment and every app in it. Needs a region with availability zones."
 }
+
+# SELF-HOSTED EXTENSION: the name of the environment's managed infrastructure resource group.
+variable "infrastructure_resource_group_name" {
+  type        = string
+  default     = null
+  description = "Name of the resource group Azure creates for the environment's infrastructure (its load balancer and public IP). Null (the default) lets Azure name it ME_<environment>_<resource group>_<location>, and plans no change on an existing environment. CREATE-TIME ONLY: setting, changing or removing a name on an existing environment REPLACES the environment and every app in it. The group must not exist yet: Azure creates it."
+}

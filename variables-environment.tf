@@ -59,6 +59,45 @@ variable "environment_zone_redundant" {
   }
 }
 
+variable "environment_infrastructure_resource_group_names" {
+  type        = map(string)
+  default     = {}
+  nullable    = false
+  description = "Names for the resource groups Azure creates for the infrastructure (the load balancer and public IP) of the workload-profiles Container Apps environments, keyed by environment: front, app and workers, and core, outbound and extension when their add-on is on. An environment the map does not name keeps Azure's name, ME_<environment>_<resource group>_<location>, which carries none of your tags; empty (the default) names none and plans no change. Set a name when a policy needs it before the apply, for example to exclude the group from a required-tags rule, or when a naming convention must cover it. Each name must be a new resource group, distinct from the others and from the install's own: Azure creates it, and refuses one that exists. aca-<name_prefix> cannot be named: Azure accepts a name only for a workload-profiles environment, and aca-<name_prefix> is not one, so a new install that must name every managed group sets retire_runtime_environment = true from its first apply and runs its apps in the front, app and workers environments. CREATE-TIME ONLY: Azure fixes the name when it creates an environment, so adding, changing or removing an entry for an existing environment REPLACES that environment and every app in it, with the consequences environment_zone_redundant lists (new FQDNs, custom-domain bindings created again, apps on the module's images until CD's release runs). Set it in an install's first apply, and do not change it afterwards."
+
+  validation {
+    condition     = !contains(keys(var.environment_infrastructure_resource_group_names), "aca")
+    error_message = "environment_infrastructure_resource_group_names cannot name aca-<name_prefix>: Azure accepts a managed resource group name only for a workload-profiles environment, and aca-<name_prefix> is Consumption-only. Remove the \"aca\" key. To leave no managed group to Azure's naming, move the apps to the front, app and workers environments (frontend_environment, edge_environment, api_environment, workers_environment, migrate_job_environment) and set retire_runtime_environment = true; on a new install, set them in its first apply."
+  }
+
+  # Read at plan: the environment keys depend on the subnet and add-on inputs only (environment.tf).
+  validation {
+    condition     = length(setsubtract(keys(var.environment_infrastructure_resource_group_names), concat(["aca"], tolist(local.container_app_environment_keys)))) == 0
+    error_message = "environment_infrastructure_resource_group_names names an environment this install does not create: ${join(", ", sort(tolist(setsubtract(keys(var.environment_infrastructure_resource_group_names), concat(["aca"], tolist(local.container_app_environment_keys))))))}. This install creates: ${join(", ", sort(tolist(local.container_app_environment_keys)))}. core and outbound exist only with split_processing, extension only with extensions, and front, app and workers only with their subnets."
+  }
+
+  validation {
+    condition = alltrue([
+      for name in values(var.environment_infrastructure_resource_group_names) :
+      can(regex("^[-\\w._()]{1,90}$", name)) && !endswith(name, ".")
+    ])
+    error_message = "Each name in environment_infrastructure_resource_group_names must be a valid resource group name: 1 to 90 letters, digits, underscores, hyphens, periods and parentheses, not ending in a period."
+  }
+
+  validation {
+    condition     = length(distinct([for n in values(var.environment_infrastructure_resource_group_names) : lower(n)])) == length(var.environment_infrastructure_resource_group_names)
+    error_message = "Each environment needs a managed resource group of its own: the names in environment_infrastructure_resource_group_names must differ (Azure compares resource group names without case)."
+  }
+
+  validation {
+    condition = !anytrue([
+      for n in values(var.environment_infrastructure_resource_group_names) :
+      contains([lower(local.rg_aca_name), lower(local.rg_data_name)], lower(n))
+    ])
+    error_message = "A name in environment_infrastructure_resource_group_names is one of the install's own resource groups (${local.rg_aca_name}, ${local.rg_data_name}). Azure creates each managed group itself and refuses a group that already exists: choose new names."
+  }
+}
+
 # Removes aca-<prefix> once every workload has moved off it, and with it the runtime subnet: on a
 # network the module builds, snet-aca, its NSG and the private-endpoint rule from it (network.tf);
 # on an injected network, the need for aca_subnet_id (main.tf).

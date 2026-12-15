@@ -70,3 +70,10 @@ output "zone_redundancy_enabled" {
   description = "Whether the environment is zone-redundant. Create-time only: a change replaces the environment."
   value       = azurerm_container_app_environment.this.zone_redundancy_enabled
 }
+
+# SELF-HOSTED EXTENSION. Echoes the configuration rather than the resource, so a test can read it
+# at plan; null when the caller set no name and Azure chose one.
+output "infrastructure_resource_group_name" {
+  value       = var.infrastructure_resource_group_name
+  description = "The managed infrastructure resource group name the caller set for the environment, or null when Azure names it (ME_<environment>_<resource group>_<location>)."
+}
