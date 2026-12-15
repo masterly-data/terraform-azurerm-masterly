@@ -551,8 +551,8 @@ if [[ -z "$PRINCIPAL" ]]; then
           scope. Contributor alone cannot write role assignments and the apply fails
           mid-run, not at plan. With enable_key_vault (always on in production) it also
           needs Microsoft.Authorization/roleDefinitions/write, to define the apps' role on
-          the vault: Owner and User Access Administrator carry it, Role Based Access
-          Control Administrator does not."
+          the vault (and with email_acs_enabled one to send email): Owner and User
+          Access Administrator carry it, Role Based Access Control Administrator does not."
 else
   roles="ERROR"
   UNEXPANDED=false
@@ -606,7 +606,7 @@ else
       elif [[ "$MODE" == "production" ]]; then
         fail "cannot create role definitions: production forces enable_key_vault, and the module then defines a role for the apps on the vault, which needs Microsoft.Authorization/roleDefinitions/write. Role Based Access Control Administrator lacks it — grant User Access Administrator or Owner at subscription scope (or confirm a custom role of yours carries the action)"
       else
-        warn "no Microsoft.Authorization/roleDefinitions/write seen: fine while enable_key_vault = false, but with enable_key_vault = true the module defines a role for the apps on the vault and the apply fails. Role Based Access Control Administrator lacks it — grant User Access Administrator or Owner before turning the vault on"
+        warn "no Microsoft.Authorization/roleDefinitions/write seen: fine while enable_key_vault = false and email_acs_enabled = false, but with enable_key_vault = true the module defines a role for the apps on the vault (and with email_acs_enabled = true one to send email), and the apply fails. Role Based Access Control Administrator lacks it — grant User Access Administrator or Owner before turning the vault on"
       fi
     fi
   fi

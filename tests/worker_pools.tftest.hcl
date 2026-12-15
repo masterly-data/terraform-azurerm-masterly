@@ -968,11 +968,11 @@ run "worker_pools_each_run_as_their_own_identity_with_their_own_grants" {
   assert {
     condition = (
       length([for ra in module.worker_pool_grants["integration"].role_assignments : ra if
-        ra.role_definition_name == "Communication and Email Service Owner" &&
+        ra.role_definition_id == azurerm_role_definition.acs_email_sender[0].role_definition_resource_id &&
         ra.scope == "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-aca/providers/Microsoft.Communication/communicationServices/acs-masterly"
       ]) == 1 &&
       length([for ra in module.worker_pool_grants["core"].role_assignments : ra if
-        ra.role_definition_name == "Communication and Email Service Owner" || strcontains(ra.scope, "/providers/Microsoft.Communication/")
+        ra.role_definition_id == azurerm_role_definition.acs_email_sender[0].role_definition_resource_id || strcontains(ra.scope, "/providers/Microsoft.Communication/")
       ]) == 0
     )
     error_message = "Only the integration pool's identity may hold the ACS email sender role."

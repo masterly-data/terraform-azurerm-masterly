@@ -461,6 +461,9 @@ module "worker_pool_grants" {
 
   acs_email                = each.key == "integration" && var.email_acs_enabled
   communication_service_id = each.key == "integration" && var.email_acs_enabled ? module.acs_email[0].communication_service_id : null
+  acs_email_sender_role_definition_id = (
+    each.key == "integration" && var.email_acs_enabled ? azurerm_role_definition.acs_email_sender[0].role_definition_resource_id : null
+  )
 
   delivery_reader                    = each.key == "integration"
   delivery_key_vault_id              = each.key == "integration" ? azurerm_key_vault.delivery[0].id : null
