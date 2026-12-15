@@ -411,5 +411,7 @@ In `workers.tf`.
 | `workers_environment` | `string` | `"runtime"` | Which Container Apps environment ca-workers runs in. |
 | `workers_min_replicas` | `number` | `null` | Minimum workers replicas (keep >= 1: the loop polls; scale-to-zero would stall the pipeline on the polling binding). |
 | `workers_max_replicas` | `number` | `1` | Maximum workers replicas. |
+| `workers_scale_messages_per_replica` | `number` | `1` | Waiting messages on the jobs queue that each ca-workers replica is sized for, on the Service Bus binding (enable_service_bus = true); a whole number >= 1. |
+| `workers_scale_cpu_percent` | `number` | `70` | Average CPU utilisation, in percent of the replica's CPU, above which ca-workers adds a replica, on the Service Bus binding (enable_service_bus = true); a whole number from 1 to 100. |
 | `workers_termination_grace_period_seconds` | `number` | `600` | Seconds a stopping ca-workers replica (scale-in, a new revision, a restart) has between the termination signal and a forced kill, 0-600. |
 | `worker_pools` | `map(...)` | `{}` | Worker pools (ADR 0102, ADR 0120 §6): one Container App, ca-workers-<pool>, per entry, each running as its own identity, id-<prefix>-workers-<pool>, in the environment ca-workers would use (workers_environment). |

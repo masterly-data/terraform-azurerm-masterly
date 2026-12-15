@@ -68,11 +68,37 @@ variable "workers_min_replicas" {
 variable "workers_max_replicas" {
   type        = number
   default     = 1
-  description = "Maximum workers replicas. ca-workers scales above workers_min_replicas only on the Service Bus binding (enable_service_bus = true), where a scale rule on the jobs queue targets 5 waiting messages per replica, up to this number. On the polling binding (the default) there is no queue length to scale on, so ca-workers stays at workers_min_replicas whatever this is set to. Jobs are claimed per Environment and job kind across all replicas: jobs of different kinds, or in different Environments, run in parallel, and two jobs of the same kind in one Environment never overlap, so an extra replica adds throughput and never duplicates work. A capacity_profile does not raise it: with enterprise's floor of 2, set it to at least 2."
+  description = "Maximum workers replicas. ca-workers scales above workers_min_replicas only on the Service Bus binding (enable_service_bus = true), where a scale rule on the jobs queue targets workers_scale_messages_per_replica waiting messages per replica (default 1) and an optional CPU rule targets workers_scale_cpu_percent, up to this number. On the polling binding (the default) there is no queue length to scale on, so ca-workers stays at workers_min_replicas whatever this is set to. Jobs are claimed per Environment and job kind across all replicas: jobs of different kinds, or in different Environments, run in parallel, and two jobs of the same kind in one Environment never overlap, so an extra replica adds throughput and never duplicates work. A capacity_profile does not raise it: with enterprise's floor of 2, set it to at least 2."
 
   validation {
     condition     = !var.enable_workers || var.workers_max_replicas >= local.workers_min_replicas
     error_message = "workers_max_replicas must be at least workers_min_replicas (${local.workers_min_replicas}, which capacity_profile sets when workers_min_replicas is unset). A capacity profile does not raise workers_max_replicas: set it to at least ${local.workers_min_replicas}."
+  }
+}
+
+variable "workers_scale_messages_per_replica" {
+  type        = number
+  default     = 1
+  description = "Waiting messages on the jobs queue that each ca-workers replica is sized for, on the Service Bus binding (enable_service_bus = true); a whole number >= 1. A message is one Environment's drain signal but can carry thousands of records (an ingest batch is up to 5,000), so the cost is in records per message, not in messages: the default, 1, scales out for the few, large batches customers send. Set 5 for the earlier behaviour (with workers_scale_cpu_percent = null). It only has an effect while workers_max_replicas is above the minimum, and not on the polling binding, which has no scale rule."
+
+  # Nullable on purpose: with nullable = false Terraform replaces an explicit null with the
+  # default, so null would be accepted silently. Here it is refused by name. A conditional, not
+  # ||, because Terraform before 1.12 evaluates both sides of ||.
+  validation {
+    condition     = var.workers_scale_messages_per_replica == null ? false : (var.workers_scale_messages_per_replica >= 1 && floor(var.workers_scale_messages_per_replica) == var.workers_scale_messages_per_replica)
+    error_message = "workers_scale_messages_per_replica must be a whole number of messages, 1 or more."
+  }
+}
+
+variable "workers_scale_cpu_percent" {
+  type        = number
+  default     = 70
+  description = "Average CPU utilisation, in percent of the replica's CPU, above which ca-workers adds a replica, on the Service Bus binding (enable_service_bus = true); a whole number from 1 to 100. null adds no CPU rule. The rule sits beside the jobs-queue rule and needs no identity or grant. Container Apps' CPU scaler cannot scale to zero: with workers_min_replicas = 0 the queue rule still wakes a replica. It only has an effect while workers_max_replicas is above the minimum, and not on the polling binding, which has no scale rule."
+
+  # A conditional, not ||: Terraform before 1.12 evaluates both sides of ||, and null >= 1 errors.
+  validation {
+    condition     = var.workers_scale_cpu_percent == null ? true : (var.workers_scale_cpu_percent >= 1 && var.workers_scale_cpu_percent <= 100 && floor(var.workers_scale_cpu_percent) == var.workers_scale_cpu_percent)
+    error_message = "workers_scale_cpu_percent must be null (no CPU rule) or a whole number from 1 to 100."
   }
 }
 
@@ -148,12 +174,6 @@ locals {
   # polling binding keeps its queue in each Environment's Postgres database, where there is no
   # single length to measure, so on it ca-workers stays at workers_min_replicas.
   workers_scale_on_queue = var.enable_workers && var.enable_service_bus
-
-  # Each message on the queue tells a worker that one Environment has jobs waiting, so the
-  # length of the queue is the number of drains not yet started. KEDA's own default target of
-  # 5 messages per replica is kept: a drain runs every job of its Environment that it can
-  # claim, so one replica per message would add replicas faster than the work needs them.
-  workers_scale_message_count = 5
 
   # Whether ca-workers runs as its own identity (id-<prefix>-workers, identity.tf): wherever it
   # exists, with two exceptions where it stays on the apps identity.
@@ -264,16 +284,35 @@ module "workers" {
   # KEDA's Service Bus scaler, authenticated as ca-workers' managed identity (the namespace
   # refuses SAS). The queue, and its namespace by short name, are the ones the workers
   # receive from (MASTERLY_SERVICEBUS_QUEUE / MASTERLY_SERVICEBUS_NAMESPACE in main.tf).
-  custom_scale_rules = local.workers_scale_on_queue ? [{
+  #
+  # One message can carry thousands of records (an ingest batch is up to 5,000), so the cost is
+  # in records per message, not in messages: the old target of five per replica never scaled out
+  # for the few, large batches customers send (STG, 2026-11-20: four 5,000-record pushes queued
+  # at most 4 messages, and one replica ran at 70-92% CPU). The target is the input
+  # workers_scale_messages_per_replica (default 1). The optional CPU rule beside it
+  # (workers_scale_cpu_percent) adds replicas when the work is in the records, not the queue.
+  # The jobs-queue rule stays first (index 0). The CPU rule carries no identity and no secret:
+  # it reads the replicas' own utilisation, so no grant is added, and ACA's CPU scaler cannot
+  # scale to zero, so the queue rule remains what wakes a replica from workers_min_replicas = 0.
+  custom_scale_rules = local.workers_scale_on_queue ? concat([{
     name             = "jobs-queue"
     custom_rule_type = "azure-servicebus"
     metadata = {
       namespace    = azurerm_servicebus_namespace.this[0].name
       queueName    = azurerm_servicebus_queue.jobs[0].name
-      messageCount = tostring(local.workers_scale_message_count)
+      messageCount = tostring(var.workers_scale_messages_per_replica)
     }
     identity_id = local.workers_identity_id
-  }] : []
+    }],
+    var.workers_scale_cpu_percent == null ? [] : [{
+      name             = "cpu"
+      custom_rule_type = "cpu"
+      metadata = {
+        type  = "Utilization"
+        value = tostring(var.workers_scale_cpu_percent)
+      }
+      identity_id = null
+  }]) : []
 
   # The full api env contract: build_services in the workers process reads the same
   # settings (identity, license, bus, secret store, redis) as the api. That includes the

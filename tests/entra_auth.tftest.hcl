@@ -1013,10 +1013,12 @@ run "service_bus_workers_scale_on_the_jobs_queue" {
 
   assert {
     condition = (
-      length(module.workers[0].scale.custom_scale_rules) == 1 &&
+      length(module.workers[0].scale.custom_scale_rules) == 2 &&
       module.workers[0].scale.custom_scale_rules[0].custom_rule_type == "azure-servicebus" &&
       module.workers[0].scale.custom_scale_rules[0].metadata["queueName"] == azurerm_servicebus_queue.jobs[0].name &&
-      module.workers[0].scale.custom_scale_rules[0].metadata["messageCount"] == "5" &&
+      module.workers[0].scale.custom_scale_rules[0].metadata["messageCount"] == "1" &&
+      module.workers[0].scale.custom_scale_rules[1].custom_rule_type == "cpu" &&
+      module.workers[0].scale.custom_scale_rules[1].identity_id == null &&
       module.workers[0].scale.custom_scale_rules[0].identity_id == module.workers_identity[0].id
     )
     error_message = "ca-workers must scale on the jobs queue's message count, authenticated as its own identity."
