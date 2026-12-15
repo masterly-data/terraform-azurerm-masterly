@@ -1360,6 +1360,9 @@ locals {
     local.install_env,
     local.identity_env,
     local.workload_trust_env, # the L1 token's trust (builtin-auth.tf), empty unless ca-api's gate is on
+    # The recovery window's expiry (builtin-auth.tf), empty unless ca-api's gate is on and the
+    # window open; ca-api's alone, filtered out of workers_env and worker_pools_env below.
+    local.builtin_auth_recovery_env,
     local.private_egress_env, # the egress guard's allowlist (and deprecated override), empty unless set
     local.public_api_url_env, # the api's public base URL, empty unless set
     local.ca_bundle_env,      # SSL_CERT_FILE, pointed at the mounted bundle, empty unless set
@@ -1400,9 +1403,13 @@ locals {
   # ca-workers reads the api's env contract (workers.tf). Where it runs as its own identity
   # (local.workers_own_identity, workers.tf), its AZURE_CLIENT_ID, which the Key Vault, Service Bus
   # and Entra settings above set to the apps identity's, is that identity's instead. Merged last,
-  # so it is the only value.
+  # so it is the only value. The recovery window's expiry is ca-api's alone (builtin-auth.tf):
+  # ca-workers serves no request, so it never carries it. The filter reads names only.
   workers_env = merge(
-    local.api_env,
+    {
+      for name, value in local.api_env : name => value
+      if !contains(local.builtin_auth_recovery_env_names, name)
+    },
     local.workers_own_client_id ? { AZURE_CLIENT_ID = module.workers_identity[0].client_id } : {},
   )
 
@@ -1410,12 +1417,14 @@ locals {
   # AZURE_CLIENT_ID. Unconditional: the pools need the vault, whose settings name a client id.
   # Only core carries the install credential and the two control-plane URLs (ADR 0120 §6):
   # licence refresh and the fleet snapshot run there, and no other pool authenticates as the
-  # install. The filter reads names only, so the map stays unmarked.
+  # install. No pool carries the recovery window's expiry, as ca-workers does not. The filter
+  # reads names only, so the map stays unmarked.
   worker_pools_env = {
     for pool in keys(local.worker_pools_planned) : pool => merge(
       {
         for name, value in local.api_env : name => value
-        if pool == "core" || !contains(local.install_credential_env_names, name)
+        if !contains(local.builtin_auth_recovery_env_names, name) &&
+        (pool == "core" || !contains(local.install_credential_env_names, name))
       },
       { AZURE_CLIENT_ID = module.worker_pool_identity[pool].client_id },
     )

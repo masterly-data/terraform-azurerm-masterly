@@ -91,10 +91,18 @@ image with a different command and reads the same settings. So does each worker 
 (`ca-workers-${each.key}`), with its own identity's client id as `AZURE_CLIENT_ID`; the shared
 entry is `core`'s list, and every other pool carries it without the install credential
 (`MASTERLY_TELEMETRY_CLIENT_ID`, `MASTERLY_TELEMETRY_URL`, `MASTERLY_LICENSE_ISSUER_URL` and
-`MASTERLY_TELEMETRY_CLIENT_SECRET`, ADR 0120 §6). `caj-migrate` runs the same image
-too, with its install context, database settings and Key Vault binding for BYO-DB connections. The
-module creates `caj-migrate`, and sets `MASTERLY_MIGRATIONS` on the other two, only with
-`migrations = "job"`; both are listed because that input can make the module set them.
+`MASTERLY_TELEMETRY_CLIENT_SECRET`, ADR 0120 §6). One name is `ca-api`'s alone, though the
+manifest lists it under `ca-workers` and `ca-workers-${each.key}` too:
+`MASTERLY_BUILTIN_AUTH_RECOVERY_UNTIL`, the recovery window's expiry, which the module sets on
+`ca-api` only with `builtin_auth_api` (so while `MASTERLY_L1_TOKEN_REQUIRED` is on) and while
+`builtin_auth_recovery_until` is open
+([identity](identity.md#recovery-fallback-turning-the-gates-off-builtin_auth_recovery_until)).
+`ca-workers` and every worker pool copy the api's env with that name filtered out
+(`workers_env` and `worker_pools_env` in `main.tf`), but the generator reads the `.tf` text and
+does not follow the filter, so it lists the name wherever `local.api_env` is copied.
+`caj-migrate` runs the same image too, with its install context, database settings and Key Vault
+binding for BYO-DB connections. The module creates `caj-migrate`, and sets `MASTERLY_MIGRATIONS`
+on the other two, only with `migrations = "job"`; both are listed because that input can make the module set them.
 
 
 ## Compatibility

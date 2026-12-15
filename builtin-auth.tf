@@ -27,11 +27,15 @@
 #
 # builtin_auth_recovery_until is the recovery fallback: it turns ca-frontend's gate off and, with
 # builtin_auth_api, ca-api's too, for at most 60 minutes, only behind a network restriction, and
-# the first plan after the time turns them back on (ADR 0117, amended 2026-11-02, item 5). It
-# changes nothing else on either app: ca-api's environment and ingress are as without it, so the
-# application's own authentication is not told the gate is off. The activity-log alerts near the
-# end of this file, one per gated app, report both writes. A further alert, on ca-api's 401s,
-# exists with builtin_auth_api.
+# the first plan after the time turns them back on (ADR 0117, amended 2026-11-02, item 5). With
+# builtin_auth_api, ca-api is told the window's expiry: MASTERLY_BUILTIN_AUTH_RECOVERY_UNTIL, the
+# input verbatim, only while MASTERLY_L1_TOKEN_REQUIRED is on and the window is open
+# (local.builtin_auth_recovery_env below), so until then its L2 serves a verified session's
+# request that carries no L1 token instead of refusing it (ADR 0119). ca-workers and the worker
+# pools never carry it. Nothing else changes on either app: ca-api's ingress, and the rest of its
+# environment, are as without the window. The activity-log alerts near the end of this file, one
+# per gated app, report both writes. A further alert, on ca-api's 401s, exists with
+# builtin_auth_api.
 #
 # ca-edge is not gated unless builtin_auth_edge is true (it is false by default). With it,
 # ca-edge answers 401 at the platform to every request without a valid token, on every path
@@ -149,6 +153,21 @@ locals {
     MASTERLY_WORKLOAD_JWKS_URI           = "https://login.microsoftonline.com/${var.builtin_auth.tenant_id}/discovery/v2.0/keys"
     MASTERLY_L1_TOKEN_REQUIRED           = "true"
   } : {}
+
+  # The recovery window's expiry, for ca-api's L2 (ADR 0117, amended 2026-11-02, item 5; ADR 0119),
+  # merged into local.api_env (main.tf) right after workload_trust_env. Set only while
+  # MASTERLY_L1_TOKEN_REQUIRED is (the same workload_trust_enabled) and the window is open, so the
+  # two cannot disagree and a passed time is gone at the first plan after it. The value is the
+  # input itself, never a time computed here: the application reads it on each request and closes
+  # the window at that time without a restart. ca-workers and the worker pools never carry it
+  # (local.builtin_auth_recovery_env_names, filtered out of workers_env and worker_pools_env).
+  builtin_auth_recovery_env = local.workload_trust_enabled && local.builtin_auth_recovery_open ? {
+    MASTERLY_BUILTIN_AUTH_RECOVERY_UNTIL = var.builtin_auth_recovery_until
+  } : {}
+
+  # The names above, by name alone (local.api_env is sensitive): what main.tf filters out of the
+  # env ca-workers and the worker pools copy from ca-api's.
+  builtin_auth_recovery_env_names = ["MASTERLY_BUILTIN_AUTH_RECOVERY_UNTIL"]
 
   # ca-serve's whole env (module.serve, main.tf): the identity it runs as, and the same L1 trust
   # ca-api verifies, so the two agree on every key. AZURE_CLIENT_ID names the serve identity because
