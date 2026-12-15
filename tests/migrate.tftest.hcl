@@ -642,8 +642,10 @@ run "migrate_app_roles_on_entra_name_their_identities" {
       module.workers[0].user_assigned_identity_ids == tolist([module.workers_identity[0].id]) &&
       module.workers[0].secret_ref_identity_ids == tolist([module.workers_identity[0].id]) &&
       module.workers[0].registry.identity == module.workers_identity[0].id &&
-      length(module.workers[0].scale.custom_scale_rules) == 1 &&
+      length(module.workers[0].scale.custom_scale_rules) == 2 &&
       module.workers[0].scale.custom_scale_rules[0].identity_id == module.workers_identity[0].id &&
+      module.workers[0].scale.custom_scale_rules[1].custom_rule_type == "cpu" &&
+      module.workers[0].scale.custom_scale_rules[1].identity_id == null &&
       local.workers_env["AZURE_CLIENT_ID"] == "bbbbbbbb-bbbb-bbbb-bbbb-cccccccccccc" &&
       module.api.user_assigned_identity_ids == tolist([module.apps_identity.id]) &&
       module.api.secret_ref_identity_ids == tolist([module.apps_identity.id]) &&

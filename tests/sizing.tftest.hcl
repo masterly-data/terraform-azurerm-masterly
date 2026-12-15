@@ -399,6 +399,166 @@ run "polling_binding_workers_above_min_are_warned" {
   expect_failures = [check.workers_scale_on_the_polling_binding]
 }
 
+# The workers' scale inputs, on the Service Bus binding. The jobs-queue rule is first; the CPU
+# rule follows, with no identity.
+run "workers_scale_defaults_one_message_per_replica_and_cpu_70" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    enable_workers        = true
+    enable_service_bus    = true
+    workers_max_replicas  = 3
+  }
+
+  assert {
+    condition = (
+      length(module.workers[0].scale.custom_scale_rules) == 2 &&
+      module.workers[0].scale.custom_scale_rules[0].name == "jobs-queue" &&
+      module.workers[0].scale.custom_scale_rules[0].custom_rule_type == "azure-servicebus" &&
+      module.workers[0].scale.custom_scale_rules[0].metadata["messageCount"] == "1" &&
+      module.workers[0].scale.custom_scale_rules[1].name == "cpu" &&
+      module.workers[0].scale.custom_scale_rules[1].custom_rule_type == "cpu" &&
+      module.workers[0].scale.custom_scale_rules[1].metadata == tomap({ type = "Utilization", value = "70" }) &&
+      module.workers[0].scale.custom_scale_rules[1].identity_id == null &&
+      length(azurerm_role_assignment.sb_scaler) + length(azurerm_role_assignment.sb_scaler_workers) == 1
+    )
+    error_message = "By default the jobs-queue rule targets 1 message per replica and a CPU rule at 70 follows it with no identity; the queue grant is unchanged."
+  }
+}
+
+run "workers_scale_messages_per_replica_3" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs              = ["203.0.113.7/32"]
+    enable_workers                     = true
+    enable_service_bus                 = true
+    workers_scale_messages_per_replica = 3
+  }
+
+  assert {
+    condition     = module.workers[0].scale.custom_scale_rules[0].metadata["messageCount"] == "3"
+    error_message = "workers_scale_messages_per_replica = 3 must give messageCount \"3\"."
+  }
+}
+
+run "workers_scale_messages_per_replica_5_and_no_cpu_keep_the_old_behaviour" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs              = ["203.0.113.7/32"]
+    enable_workers                     = true
+    enable_service_bus                 = true
+    workers_scale_messages_per_replica = 5
+    workers_scale_cpu_percent          = null
+  }
+
+  assert {
+    condition = (
+      length(module.workers[0].scale.custom_scale_rules) == 1 &&
+      module.workers[0].scale.custom_scale_rules[0].name == "jobs-queue" &&
+      module.workers[0].scale.custom_scale_rules[0].metadata["messageCount"] == "5"
+    )
+    error_message = "5 messages per replica with no CPU rule must leave only the jobs-queue rule, targeting 5."
+  }
+}
+
+run "workers_scale_messages_per_replica_zero_is_rejected" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs              = ["203.0.113.7/32"]
+    enable_workers                     = true
+    enable_service_bus                 = true
+    workers_scale_messages_per_replica = 0
+  }
+
+  expect_failures = [var.workers_scale_messages_per_replica]
+}
+
+run "workers_scale_messages_per_replica_fraction_is_rejected" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs              = ["203.0.113.7/32"]
+    enable_workers                     = true
+    enable_service_bus                 = true
+    workers_scale_messages_per_replica = 1.5
+  }
+
+  expect_failures = [var.workers_scale_messages_per_replica]
+}
+
+run "workers_scale_messages_per_replica_null_is_rejected" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs              = ["203.0.113.7/32"]
+    enable_workers                     = true
+    enable_service_bus                 = true
+    workers_scale_messages_per_replica = null
+  }
+
+  expect_failures = [var.workers_scale_messages_per_replica]
+}
+
+run "workers_scale_cpu_percent_zero_is_rejected" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs     = ["203.0.113.7/32"]
+    enable_workers            = true
+    enable_service_bus        = true
+    workers_scale_cpu_percent = 0
+  }
+
+  expect_failures = [var.workers_scale_cpu_percent]
+}
+
+run "workers_scale_cpu_percent_101_is_rejected" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs     = ["203.0.113.7/32"]
+    enable_workers            = true
+    enable_service_bus        = true
+    workers_scale_cpu_percent = 101
+  }
+
+  expect_failures = [var.workers_scale_cpu_percent]
+}
+
+run "workers_scale_cpu_percent_fraction_is_rejected" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs     = ["203.0.113.7/32"]
+    enable_workers            = true
+    enable_service_bus        = true
+    workers_scale_cpu_percent = 70.5
+  }
+
+  expect_failures = [var.workers_scale_cpu_percent]
+}
+
+# The CPU rule is a Service Bus binding rule: the polling binding has no rule of either kind, and
+# adds no grant, whatever the CPU input says.
+run "polling_binding_adds_no_cpu_rule" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs     = ["203.0.113.7/32"]
+    enable_workers            = true
+    workers_scale_cpu_percent = 70
+  }
+
+  assert {
+    condition     = length(module.workers[0].scale.custom_scale_rules) == 0 && length(azurerm_role_assignment.sb_scaler) == 0 && length(azurerm_role_assignment.sb_scaler_workers) == 0
+    error_message = "The polling binding must plan no scale rule, CPU included, and no queue grant."
+  }
+}
+
 # Service Bus without the workers app: the api runs the loop in-process and scales on HTTP, so
 # there is no workers app to scale and no reason for the Manage grant.
 run "service_bus_without_workers_plans_no_scaler_grant" {

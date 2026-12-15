@@ -738,11 +738,15 @@ run "migrate_job_stays_on_aca_env" {
       module.workers[0].env_secret_refs == tomap({ MASTERLY_DATABASE_URL = "database-url", MASTERLY_LICENSE_TOKEN = "license-token", MASTERLY_REDIS_URL = "redis-url", MASTERLY_SESSION_SECRET = "session-secret" }) &&
       module.workers[0].vault_backed_secret_names == tolist(["database-url", "license-token", "redis-url", "session-secret"]) &&
       length(module.workers[0].value_secret_names) == 0 &&
-      length(module.workers[0].scale.custom_scale_rules) == 1 &&
+      length(module.workers[0].scale.custom_scale_rules) == 2 &&
+      module.workers[0].scale.custom_scale_rules[1].name == "cpu" &&
+      module.workers[0].scale.custom_scale_rules[1].custom_rule_type == "cpu" &&
+      module.workers[0].scale.custom_scale_rules[1].metadata == tomap({ type = "Utilization", value = "70" }) &&
+      module.workers[0].scale.custom_scale_rules[1].identity_id == null &&
       module.workers[0].scale.custom_scale_rules[0].name == "jobs-queue" &&
       module.workers[0].scale.custom_scale_rules[0].custom_rule_type == "azure-servicebus" &&
       module.workers[0].scale.custom_scale_rules[0].metadata["queueName"] == azurerm_servicebus_queue.jobs[0].name &&
-      module.workers[0].scale.custom_scale_rules[0].metadata["messageCount"] == "5" &&
+      module.workers[0].scale.custom_scale_rules[0].metadata["messageCount"] == "1" &&
       module.workers[0].scale.custom_scale_rules[0].identity_id == "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-aca/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-masterly-workers"
     )
     error_message = "On aca-<prefix>, ca-workers runs as id-<prefix>-workers, with its env, the env each of its four vault-backed secrets feeds, no value secret, and the jobs-queue scale rule as that identity."
@@ -1044,11 +1048,15 @@ run "workloads_moved_to_the_workers_environment_keep_their_access" {
       module.workers[0].env_secret_refs == tomap({ MASTERLY_DATABASE_URL = "database-url", MASTERLY_LICENSE_TOKEN = "license-token", MASTERLY_REDIS_URL = "redis-url", MASTERLY_SESSION_SECRET = "session-secret" }) &&
       module.workers[0].vault_backed_secret_names == tolist(["database-url", "license-token", "redis-url", "session-secret"]) &&
       length(module.workers[0].value_secret_names) == 0 &&
-      length(module.workers[0].scale.custom_scale_rules) == 1 &&
+      length(module.workers[0].scale.custom_scale_rules) == 2 &&
+      module.workers[0].scale.custom_scale_rules[1].name == "cpu" &&
+      module.workers[0].scale.custom_scale_rules[1].custom_rule_type == "cpu" &&
+      module.workers[0].scale.custom_scale_rules[1].metadata == tomap({ type = "Utilization", value = "70" }) &&
+      module.workers[0].scale.custom_scale_rules[1].identity_id == null &&
       module.workers[0].scale.custom_scale_rules[0].name == "jobs-queue" &&
       module.workers[0].scale.custom_scale_rules[0].custom_rule_type == "azure-servicebus" &&
       module.workers[0].scale.custom_scale_rules[0].metadata["queueName"] == azurerm_servicebus_queue.jobs[0].name &&
-      module.workers[0].scale.custom_scale_rules[0].metadata["messageCount"] == "5" &&
+      module.workers[0].scale.custom_scale_rules[0].metadata["messageCount"] == "1" &&
       module.workers[0].scale.custom_scale_rules[0].identity_id == "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-aca/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-masterly-workers"
     )
     error_message = "In the workers environment, ca-workers must keep id-<prefix>-workers, its env, the env each of its four vault-backed secrets feeds, no value secret, and the jobs-queue scale rule as that identity, as on aca-<prefix>."

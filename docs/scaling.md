@@ -46,8 +46,17 @@ environment, raise it with us rather than editing a vendored copy.
 [Capacity profiles](#capacity-profiles)) and `workers_max_replicas` (default 1). What moves it between the two depends on the bus:
 
 - **On the Service Bus binding** (`enable_service_bus = true`) the module adds an
-  `azure-servicebus` scale rule on the jobs queue the workers receive from, with a target of 5
-  messages per replica, between `workers_min_replicas` and `workers_max_replicas`. The rule
+  `azure-servicebus` scale rule on the jobs queue the workers receive from, with a target of
+  `workers_scale_messages_per_replica` messages per replica (default **1**), between
+  `workers_min_replicas` and `workers_max_replicas`. One message can carry thousands of records
+  (an ingest batch is up to 5,000), so the cost is in records per message, not in messages: a
+  target of 5 never scaled out for a few large batches. Set it to 5 for the earlier behaviour.
+  Beside it the module adds a CPU rule, `workers_scale_cpu_percent` (default **70**, a whole
+  number from 1 to 100), that adds a replica when the average CPU utilisation passes that
+  percentage; `null` adds no CPU rule. The CPU rule uses no identity and no grant, and Container
+  Apps' CPU scaler cannot scale to zero, so it never replaces the queue rule: with
+  `workers_min_replicas = 0` the queue rule is still what wakes a replica. Both only have an effect
+  while `workers_max_replicas` is above the minimum. The queue rule
   authenticates as the identity `ca-workers` runs as (`id-<prefix>-workers`, or the apps' managed
   identity with `migrations = "start"` on `"entra"` or without the vault), which the module grants
   **Azure Service Bus Data Owner** on the jobs queue alone, to let the scaler read the queue's message count. With the

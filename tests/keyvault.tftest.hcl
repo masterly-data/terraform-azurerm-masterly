@@ -1491,6 +1491,47 @@ run "production_workers_scale_to_zero_is_rejected" {
   expect_failures = [var.workers_min_replicas]
 }
 
+# The same refusal holds with the CPU scale rule turned off (MAS-5175): the production floor
+# does not depend on workers_scale_cpu_percent, set (the run above, default 70) or null.
+run "production_workers_scale_to_zero_is_rejected_without_cpu_rule" {
+  command = plan
+
+  variables {
+    mode                 = "production"
+    identity_binding     = "oidc"
+    oidc_allowed_issuers = "https://login.microsoftonline.com/aaa/v2.0"
+    oidc_audience        = "api-client-id"
+    oidc_jwks_uri        = "https://login.microsoftonline.com/organizations/discovery/v2.0/keys"
+    oidc_client_id       = "bff-client-id"
+    oidc_client_secret   = "s3cret"
+    oidc_authority       = "https://login.microsoftonline.com/organizations/v2.0"
+    oidc_redirect_uri    = "https://app.example.com/api/auth/callback"
+    license_token        = "eyJ.fake.jwt"
+    license_public_jwk   = "{\"kty\":\"EC\"}"
+    initial_owner_email  = "owner@example.com"
+    enable_key_vault     = true
+    enable_redis         = true
+    redis_offering       = "cache"
+    enable_workers       = true
+    api_max_replicas     = 2
+
+    workers_min_replicas      = 0 # scale-to-zero for the pipeline in production -> refused
+    workers_scale_cpu_percent = null
+
+    external_database_url = "postgresql+asyncpg://masterly:pw@pg.example.com:5432/postgres?ssl=require"
+    migrations            = "job"
+
+    builtin_auth_opt_out = null
+    builtin_auth = {
+      tenant_id = "11111111-1111-1111-1111-111111111111"
+      client_id = "22222222-2222-2222-2222-222222222222"
+    }
+    builtin_auth_client_secret = "test-only-not-a-secret"
+  }
+
+  expect_failures = [var.workers_min_replicas]
+}
+
 # The same production install with the workers floor at 1 plans clean: the guard refuses zero,
 # not the workers app.
 run "production_workers_floor_of_one_plans" {
