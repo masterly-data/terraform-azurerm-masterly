@@ -68,10 +68,12 @@ override_module {
 }
 
 variables {
-  location       = "swedencentral"
-  org_id         = "org_test"
-  install_id     = "test"
-  api_image      = "masterly.azurecr.io/release/api:v0.138.0"
+  location   = "swedencentral"
+  org_id     = "org_test"
+  install_id = "test"
+  # ca-serve with migrations = "job" on the starter server needs api v0.146.0 or later, the release
+  # whose migrate job creates ca-serve's roles (identity.tf, api_image_floors).
+  api_image      = "masterly.azurecr.io/release/api:v0.146.0"
   frontend_image = "masterly.azurecr.io/release/frontend:v0.0.0"
   acr_id         = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-shared/providers/Microsoft.ContainerRegistry/registries/masterly"
 

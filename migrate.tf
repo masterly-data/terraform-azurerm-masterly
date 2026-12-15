@@ -131,6 +131,19 @@ locals {
   migrate_api_role_password_secret_name     = "install-migrate-api-role-password"
   migrate_workers_role_password_secret_name = "install-migrate-workers-role-password"
 
+  # ca-serve's two login roles (ADR 0120 §2 and §6), where the app roles are made and ca-serve
+  # runs (identity.tf, serve_app). masterly_serve only reads; masterly_serve_audit may only
+  # INSERT into audit_events, audit_event_scopes and dbu_events (and use audit_chain_seq). Two
+  # sessions, two credentials: on "entra" the read role is id-<prefix>-serve's and the audit role
+  # id-<prefix>-serve-audit's (identity.tf); on "password" each has its own vault-held password.
+  # Stable once applied, as the app roles are.
+  migrate_serve_roles                           = local.migrate_app_roles && local.serve_app
+  migrate_serve_role                            = "masterly_serve"
+  migrate_serve_audit_role                      = "masterly_serve_audit"
+  migrate_serve_passwords                       = local.migrate_serve_roles && !local.database_entra && var.enable_key_vault
+  migrate_serve_role_password_secret_name       = "install-migrate-serve-role-password"
+  migrate_serve_audit_role_password_secret_name = "install-migrate-serve-audit-role-password"
+
   migrate_env = merge(
     {
       MASTERLY_ORG_ID = var.org_id
@@ -169,6 +182,19 @@ locals {
       MASTERLY_MIGRATE_API_ROLE_PASSWORD_REF     = azurerm_key_vault_secret.migrate_api_role_password[0].name
       MASTERLY_MIGRATE_WORKERS_ROLE_PASSWORD_REF = azurerm_key_vault_secret.migrate_workers_role_password[0].name
     } : {},
+    # ca-serve's read and audit roles, signed in the same two ways (MASTERLY_MIGRATE_SERVE_*).
+    local.migrate_serve_roles ? {
+      MASTERLY_MIGRATE_SERVE_ROLE       = local.migrate_serve_role
+      MASTERLY_MIGRATE_SERVE_AUDIT_ROLE = local.migrate_serve_audit_role
+    } : {},
+    local.migrate_serve_roles && local.database_entra ? {
+      MASTERLY_MIGRATE_SERVE_ROLE_OBJECT_ID       = module.serve_identity[0].principal_id
+      MASTERLY_MIGRATE_SERVE_AUDIT_ROLE_OBJECT_ID = module.serve_audit_identity[0].principal_id
+    } : {},
+    local.migrate_serve_passwords ? {
+      MASTERLY_MIGRATE_SERVE_ROLE_PASSWORD_REF       = azurerm_key_vault_secret.migrate_serve_role_password[0].name
+      MASTERLY_MIGRATE_SERVE_AUDIT_ROLE_PASSWORD_REF = azurerm_key_vault_secret.migrate_serve_audit_role_password[0].name
+    } : {},
   )
 
   migrate_env_secret_refs = merge(
@@ -190,6 +216,22 @@ resource "random_password" "migrate_api_role" {
 
 resource "random_password" "migrate_workers_role" {
   count = local.migrate_app_passwords ? 1 : 0
+
+  length  = 32
+  special = false
+}
+
+# ca-serve's two role passwords, the same way: no keepers, each in its own vault secret and its
+# own DSN secret, nowhere else.
+resource "random_password" "migrate_serve_role" {
+  count = local.migrate_serve_passwords ? 1 : 0
+
+  length  = 32
+  special = false
+}
+
+resource "random_password" "migrate_serve_audit_role" {
+  count = local.migrate_serve_passwords ? 1 : 0
 
   length  = 32
   special = false
@@ -337,6 +379,8 @@ resource "azurerm_container_app_job" "migrate" {
     azurerm_role_assignment.kv_byo_database_reader_migrate,
     azurerm_role_assignment.kv_secrets_user_migrate_api_role_password,
     azurerm_role_assignment.kv_secrets_user_migrate_workers_role_password,
+    azurerm_role_assignment.kv_secrets_user_migrate_serve_role_password,
+    azurerm_role_assignment.kv_secrets_user_migrate_serve_audit_role_password,
     azurerm_private_endpoint.registry,
     azurerm_private_dns_zone_virtual_network_link.registry,
     azurerm_private_endpoint.key_vault,

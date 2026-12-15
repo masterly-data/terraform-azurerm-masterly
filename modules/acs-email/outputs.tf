@@ -1,6 +1,6 @@
 output "communication_service_id" {
   value       = azurerm_communication_service.this.id
-  description = "Scope for the 'Communication and Email Service Owner' role assignment (granted at the root)."
+  description = "Scope for the install's email sender role assignments (granted at the root, email.tf)."
 }
 
 output "endpoint" {

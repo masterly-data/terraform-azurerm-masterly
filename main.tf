@@ -1208,6 +1208,34 @@ module "postgres_connection_urls_workers" {
   direct_port = local.database_direct_port
 }
 
+# ca-serve's two URLs, with its roles (migrate.tf, migrate_serve_roles): the read pool signs in as
+# masterly_serve and the audit pool as masterly_serve_audit, never the other way round (ADR 0120
+# §2). Each carries its own role's password on "password", and reaches ca-serve only inside its own
+# vault secret. ca-serve reads only the pooler URL, in ca-api's form; it gets no direct URL.
+module "postgres_connection_urls_serve" {
+  source = "./modules/postgres-connection-urls"
+  count  = local.migrate_serve_roles ? 1 : 0
+
+  server_fqdn = azurerm_postgresql_flexible_server.this[0].fqdn
+  auth_mode   = local.database_auth_mode
+  role        = local.migrate_serve_role
+  password    = local.database_entra ? null : random_password.migrate_serve_role[0].result
+  pooler_port = local.database_pooler_port
+  direct_port = local.database_direct_port
+}
+
+module "postgres_connection_urls_serve_audit" {
+  source = "./modules/postgres-connection-urls"
+  count  = local.migrate_serve_roles ? 1 : 0
+
+  server_fqdn = azurerm_postgresql_flexible_server.this[0].fqdn
+  auth_mode   = local.database_auth_mode
+  role        = local.migrate_serve_audit_role
+  password    = local.database_entra ? null : random_password.migrate_serve_audit_role[0].result
+  pooler_port = local.database_pooler_port
+  direct_port = local.database_direct_port
+}
+
 locals {
   # Null without the app roles (the workers' also without ca-workers), where the secrets below
   # are never named.
@@ -1215,6 +1243,15 @@ locals {
   api_database_direct_url     = one(module.postgres_connection_urls_api[*].direct_url)
   workers_database_url        = one(module.postgres_connection_urls_workers[*].pooler_url)
   workers_database_direct_url = one(module.postgres_connection_urls_workers[*].direct_url)
+  serve_database_url          = one(module.postgres_connection_urls_serve[*].pooler_url)
+  serve_audit_database_url    = one(module.postgres_connection_urls_serve_audit[*].pooler_url)
+
+  # ca-serve's two DSN secrets, read and audit, with its roles; it carries no other DSN.
+  serve_database_secret_names = local.migrate_serve_roles ? ["serve-database-url", "serve-audit-database-url"] : []
+  serve_env_secret_refs = local.migrate_serve_roles ? {
+    MASTERLY_DATABASE_URL             = "serve-database-url"
+    MASTERLY_SERVE_AUDIT_DATABASE_URL = "serve-audit-database-url"
+  } : {}
 
   # The secret each backend app reads its DSN (and, with postgres_pgbouncer, its direct DSN) from:
   # its own with the app roles, the shared install-level one otherwise, as before.
@@ -1465,6 +1502,11 @@ locals {
     "api-database-direct-url"     = local.api_database_direct_url
     "workers-database-url"        = local.workers_database_url
     "workers-database-direct-url" = local.workers_database_direct_url
+
+    # ca-serve's read and audit DSNs (serve_database_secret_names), named only in its own refs
+    # (serve_vault_secret_refs, keyvault.tf): no other app carries them.
+    "serve-database-url"       = local.serve_database_url
+    "serve-audit-database-url" = local.serve_audit_database_url
   }
 
   # Credential-based image pull (ADR 0067): in the token mode the SP secret rides on every app
@@ -1848,10 +1890,14 @@ module "api" {
 # --- ca-serve (internal ingress, never public; ADR 0120 §6) --------------------------
 #
 # The serving role, as its own identity (id-<prefix>-serve, identity.tf) and with mode = "production"
-# only, once a serve image is known (serve_image, or the release's images.serve). It carries no data,
-# queue, signing-key or ACS settings yet (MAS-5678, MAS-5679). ca-edge's serve routes (edge.tf) and
-# ca-frontend's browse and export calls (local.frontend_env below) go to it only once its gate is
-# recorded (local.serve_gate_recorded); until then nothing routes to it.
+# only, once a serve image is known (serve_image, or the release's images.serve). With migrations =
+# "job" on the starter server it reads the primary as masterly_serve and writes its own audit and DBU
+# rows as masterly_serve_audit (migrate.tf, migrate_serve_roles), each through its own DSN secret;
+# on "entra" it signs the audit pool in as id-<prefix>-serve-audit, attached beside its own
+# identity. It carries no Redis, queue, export, signing-key or ACS settings yet (MAS-5678).
+# ca-edge's serve routes (edge.tf) and ca-frontend's browse and export calls (local.frontend_env
+# below) go to it only once its gate is recorded (local.serve_gate_recorded); until then nothing
+# routes to it.
 
 module "serve" {
   source = "./modules/aca-container-app"
@@ -1862,8 +1908,10 @@ module "serve" {
   environment_id      = local.api_environment_id
   image               = local.serve_image
 
-  acr_login_server           = local.registry_server
-  user_assigned_identity_ids = [module.serve_identity[0].id]
+  acr_login_server = local.registry_server
+  # Its own identity first, so it stays the one ca-serve pulls as; the audit identity, on "entra"
+  # with its roles, only signs the audit pool in (MASTERLY_SERVE_AUDIT_CLIENT_ID).
+  user_assigned_identity_ids = concat([module.serve_identity[0].id], module.serve_audit_identity[*].id)
 
   registry_username             = local.registry_username
   registry_password_secret_name = local.registry_password_secret_name
@@ -1890,7 +1938,7 @@ module "serve" {
   env             = local.serve_env
   secrets         = {}
   secret_refs     = local.serve_vault_secret_refs
-  env_secret_refs = {}
+  env_secret_refs = local.serve_env_secret_refs
 
   # ca-api's paths and tolerances until serving-api publishes its own (MAS-3191).
   liveness_probe_path  = "/healthz"
@@ -1922,6 +1970,10 @@ module "serve" {
     azurerm_private_endpoint.key_vault,
     azurerm_private_dns_zone_virtual_network_link.key_vault,
     azurerm_role_assignment.kv_secrets_user_serve,
+    # Its reads of its two DSN secrets, and, with its roles, the migrate job's execution has
+    # started (migrate.tf), as for ca-api: the job creates the roles its DSNs name.
+    azurerm_role_assignment.kv_secrets_user_serve_database,
+    azapi_resource_action.migrate_start,
   ]
 }
 

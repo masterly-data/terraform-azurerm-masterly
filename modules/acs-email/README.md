@@ -10,8 +10,10 @@ notifications (ADR 0040). Off by default; air-gapped installs use SMTP instead.
   auto-verified — no DNS records to add).
 - The domain ↔ service association, so the service may send from that domain.
 
-The **role assignment** ("Communication and Email Service Owner" for the apps managed identity) is
-granted at the **root** (`email.tf`), not in this module, because the apps identity lives there.
+The **role** (`Masterly email sender (<prefix>-<suffix>)`: read and write on the Communication
+Service and write on email services, with no access keys, key rotation or delete) and its
+assignments are defined at the **root** (`email.tf`), not in this module, because the identities
+live there.
 
 ## Enabling
 

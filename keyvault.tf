@@ -406,7 +406,8 @@ resource "azurerm_role_assignment" "kv_signing_keys_workers" {
 # The vault-scope grants above and in modules/worker-pool-grants carry getSecret (and setSecret and
 # delete, where the role has them) on every secret in the vault. The vault also holds the module's
 # install-* secrets: ca-frontend's (the OIDC client secret, the BFF shared secret, the DPoP key
-# slots), ca-api's, and the migrate job's DSNs and the app roles' passwords. ca-workers and the pools
+# slots), ca-api's, ca-serve's DSNs, and the migrate job's DSNs and the app and serve roles'
+# passwords. ca-workers and the pools
 # carry none of those (backend_secret_names, main.tf), so each of these grants carries a role
 # assignment condition (Azure ABAC for Key Vault, which covers secret data actions):
 #
@@ -896,6 +897,20 @@ resource "azurerm_role_assignment" "kv_secrets_user_serve" {
   principal_id         = module.serve_identity[0].principal_id
 }
 
+# With its Postgres roles (migrate.tf, migrate_serve_roles), ca-serve reads its read DSN and its
+# audit DSN as its own identity, one Secrets User grant per secret, scoped to that secret alone:
+# never to the vault, never Officer, and never another app's DSN (api-database-url,
+# workers-database-url, database-url, the migrate job's or any direct form), each of which would
+# let ca-serve write served data. id-<prefix>-serve-audit gets no grant here or anywhere: it signs
+# in to Postgres only.
+resource "azurerm_role_assignment" "kv_secrets_user_serve_database" {
+  for_each = var.enable_key_vault ? toset(local.serve_database_secret_names) : toset([])
+
+  scope                = azurerm_key_vault_secret.install[each.key].resource_versionless_id
+  role_definition_name = "Key Vault Secrets User"
+  principal_id         = module.serve_identity[0].principal_id
+}
+
 # ca-edge pulls Masterly's copy of Envoy (release/edge) with registry-password in the token mode, as
 # ca-serve does above: the owner's decision, 2026-12-04, recorded by ADR 0120's amendment of that
 # date (proposed), which names this one secret as the only exception to its rule that ca-edge holds
@@ -979,6 +994,61 @@ resource "azurerm_role_assignment" "kv_secrets_user_migrate_workers_role_passwor
   principal_id         = module.migrate_identity[0].principal_id
 }
 
+# ca-serve's two role passwords (migrate.tf, migrate_serve_passwords), the same way: their own
+# secrets, for the job alone, each read by one grant scoped to that secret. ca-serve gets each only
+# inside its own DSN secret (serve-database-url, serve-audit-database-url).
+resource "azurerm_key_vault_secret" "migrate_serve_role_password" {
+  count = local.migrate_serve_passwords ? 1 : 0
+
+  name         = local.migrate_serve_role_password_secret_name
+  value        = random_password.migrate_serve_role[0].result
+  key_vault_id = azurerm_key_vault.this[0].id
+  content_type = "text/plain"
+
+  tags = local.tags
+
+  # Same ordering as azurerm_key_vault_secret.install: after the grant, the endpoint and the link.
+  depends_on = [
+    azurerm_role_assignment.kv_secrets_officer_deployer,
+    azurerm_private_endpoint.key_vault,
+    azurerm_private_dns_zone_virtual_network_link.key_vault,
+  ]
+}
+
+resource "azurerm_key_vault_secret" "migrate_serve_audit_role_password" {
+  count = local.migrate_serve_passwords ? 1 : 0
+
+  name         = local.migrate_serve_audit_role_password_secret_name
+  value        = random_password.migrate_serve_audit_role[0].result
+  key_vault_id = azurerm_key_vault.this[0].id
+  content_type = "text/plain"
+
+  tags = local.tags
+
+  # Same ordering as azurerm_key_vault_secret.install: after the grant, the endpoint and the link.
+  depends_on = [
+    azurerm_role_assignment.kv_secrets_officer_deployer,
+    azurerm_private_endpoint.key_vault,
+    azurerm_private_dns_zone_virtual_network_link.key_vault,
+  ]
+}
+
+resource "azurerm_role_assignment" "kv_secrets_user_migrate_serve_role_password" {
+  count = local.migrate_serve_passwords ? 1 : 0
+
+  scope                = azurerm_key_vault_secret.migrate_serve_role_password[0].resource_versionless_id
+  role_definition_name = "Key Vault Secrets User"
+  principal_id         = module.migrate_identity[0].principal_id
+}
+
+resource "azurerm_role_assignment" "kv_secrets_user_migrate_serve_audit_role_password" {
+  count = local.migrate_serve_passwords ? 1 : 0
+
+  scope                = azurerm_key_vault_secret.migrate_serve_audit_role_password[0].resource_versionless_id
+  role_definition_name = "Key Vault Secrets User"
+  principal_id         = module.migrate_identity[0].principal_id
+}
+
 # Runtime connection secrets are created by the API, not Terraform. The operator names only
 # BYO-DB DSNs here; construct their secret ARM scopes without reading their values into state.
 resource "azurerm_role_assignment" "kv_byo_database_reader_migrate" {
@@ -1016,6 +1086,7 @@ locals {
     local.frontend_secret_names,
     local.migrate_vault_secret_names,
     local.migrate_app_roles ? local.shared_database_secret_names : [],
+    local.serve_database_secret_names,
   ))
 
   # The split the apps actually consume. With the vault on, no app carries a value; with it
@@ -1079,12 +1150,12 @@ locals {
     }
   } : {}
 
-  # ca-serve's own identity, read on registry-password alone and only in the token mode
-  # (kv_secrets_user_serve). The registry block needs its password as a secret on the app, and
-  # ca-serve carries no other.
-  serve_vault_secret_refs = local.serve_app && local.registry_token_mode && var.enable_key_vault ? {
-    "registry-password" = {
-      kv_secret_id = azurerm_key_vault_secret.install["registry-password"].versionless_id
+  # ca-serve's own identity, read on each of these alone: registry-password in the token mode
+  # (kv_secrets_user_serve), which the registry block needs as a secret on the app, and with its
+  # roles its read and audit DSNs (kv_secrets_user_serve_database). ca-serve carries no other.
+  serve_vault_secret_refs = local.serve_app && var.enable_key_vault ? {
+    for name in concat(local.registry_token_mode ? ["registry-password"] : [], local.serve_database_secret_names) : name => {
+      kv_secret_id = azurerm_key_vault_secret.install[name].versionless_id
       identity_id  = module.serve_identity[0].id
     }
   } : {}

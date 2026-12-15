@@ -69,12 +69,31 @@ module "workers_identity" {
 # it once a serve image is known; the identity exists ahead of that app so that the grants it needs
 # have a principal to attach to. Here it holds image pull (acr_pull_serve, below) and, in the token
 # mode with ca-serve created, read of registry-password alone (kv_secrets_user_serve, keyvault.tf);
-# never data, queue, other secret or key rights. No other app attaches it.
+# with ca-serve's Postgres roles (migrate.tf, migrate_serve_roles) it is also the read-only role
+# masterly_serve on database_auth = "entra", and reads ca-serve's two DSN secrets, each by its own
+# grant (kv_secrets_user_serve_database). Never queue, storage, other secret or key rights. No
+# other app attaches it.
 module "serve_identity" {
   source = "./modules/user-assigned-identity"
   count  = var.mode == "production" ? 1 : 0
 
   name                = "id-${var.name_prefix}-serve"
+  resource_group_name = azurerm_resource_group.aca.name
+  location            = var.location
+  tags                = local.tags
+}
+
+# ca-serve's audit identity: a database principal only. On database_auth = "entra" with ca-serve's
+# roles, the migrate job creates masterly_serve_audit from its object id, the role that may only
+# INSERT into audit_events, audit_event_scopes and dbu_events. ca-serve attaches it beside its own
+# identity and signs its audit pool in as it (MASTERLY_SERVE_AUDIT_CLIENT_ID, builtin-auth.tf), so
+# the read and audit sessions never share a credential (ADR 0120 §2). It holds no Azure role: no
+# image pull (ca-serve pulls as id-<prefix>-serve), no Key Vault, storage or queue right.
+module "serve_audit_identity" {
+  source = "./modules/user-assigned-identity"
+  count  = local.migrate_serve_roles && nonsensitive(local.database_entra) ? 1 : 0
+
+  name                = "id-${var.name_prefix}-serve-audit"
   resource_group_name = azurerm_resource_group.aca.name
   location            = var.location
   tags                = local.tags
@@ -165,6 +184,10 @@ locals {
 #     and signs erasure keys itself, and erasure would fail.
 #   - migrations = "job" (migrate.tf): the migrate entry point, MASTERLY_MIGRATIONS and the app
 #     roles are in api v0.136.0 and later; an older image cannot run the job.
+#   - ca-serve's Postgres roles (migrate.tf, migrate_serve_roles): the job creates masterly_serve
+#     and masterly_serve_audit from MASTERLY_MIGRATE_SERVE_* in api v0.146.0 and later. An older
+#     job ignores those settings and creates neither, so ca-serve's DSNs would name roles that do
+#     not exist.
 # The floor is the highest of those that apply, and its reason is that one's.
 # The version is the tag MANIFEST.json records for the channel's release when api_image is unset
 # (the default reference is pinned by digest and names no tag), and otherwise the semver tag of
@@ -182,6 +205,7 @@ locals {
   # Each floor this install's inputs call for, highest first, so the first is the floor. A new
   # floor goes in its place in this order.
   api_image_floors = [for floor in [
+    { applies = local.migrate_serve_roles, version = "0.146.0", reason = "ca-serve with migrations = \"job\" on the starter server: the migrate job creates ca-serve's roles, masterly_serve and masterly_serve_audit, in v0.146.0 and later" },
     { applies = var.trusted_issuer != null, version = "0.139.0", reason = "trusted_issuer: service accounts bound to a trusted issuer's client are in v0.139.0 and later" },
     { applies = var.enable_key_vault, version = "0.138.0", reason = "enable_key_vault: ca-api holds Key Vault key read only, and from v0.138.0 only the workers process creates and signs keys" },
     { applies = local.migrate_job, version = "0.136.0", reason = "migrations = \"job\": the migrate entry point and the app roles are in v0.136.0 and later" },
