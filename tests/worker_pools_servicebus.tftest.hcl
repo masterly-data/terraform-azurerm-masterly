@@ -267,6 +267,19 @@ run "worker_pools_servicebus_queue_per_pool" {
     error_message = "ca-api and every pool must carry MASTERLY_SERVICEBUS_QUEUE_PER_POOL = \"true\" and MASTERLY_SERVICEBUS_QUEUE_TEMPLATE = the template the pool queues are named from."
   }
 
+  # api v0.138.0 is the first image that reads the two routing keys (changelog.d/MAS-4707.md,
+  # docs/scaling.md). Pools need the Key Vault, whose api image floor is that release, so the plan
+  # refuses a tagged api image that would ignore the keys (identity.tf, api_image_floor; main.tf's
+  # precondition). Compared as identity.tf compares versions, so a higher floor still passes.
+  assert {
+    condition = (
+      sum([for i, p in split(".", coalesce(local.api_image_floor, "0.0.0")) : tonumber(p) * pow(1000000, 2 - i)]) >=
+      sum([for i, p in split(".", "0.138.0") : tonumber(p) * pow(1000000, 2 - i)]) &&
+      local.api_image_meets_floor
+    )
+    error_message = "With worker pools on Service Bus the api image floor must be v0.138.0 or later: the first image that reads MASTERLY_SERVICEBUS_QUEUE_PER_POOL and MASTERLY_SERVICEBUS_QUEUE_TEMPLATE."
+  }
+
   # Run-to-completion kinds go to the continuous_worker queues: no app is told otherwise.
   assert {
     condition = alltrue([

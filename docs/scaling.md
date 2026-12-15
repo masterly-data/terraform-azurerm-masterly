@@ -160,9 +160,9 @@ reference. Its Key Vault Secrets User is on the whole main vault, as the runtime
 need, but a role assignment condition limits it to the pool's own `install-*` secrets, so it
 cannot read `install-telemetry-client-secret` either.
 
-**Worker pools on Service Bus.** Off by default, as the pools are: with `worker_pools = {}` the module plans no pool queue, grant,
-scale rule or alert, and sets no routing env, on either binding. With `worker_pools` set and
-`enable_service_bus = true`:
+**Worker pools on Service Bus.** Off by default, as the pools are: with `worker_pools = {}` the
+module plans no pool queue, grant, scale rule or alert, and sets no routing env, on either binding.
+With `worker_pools` set and `enable_service_bus = true`:
 
 - **A queue per pool.** Each pool gets `masterly-jobs-<pool>-continuous_worker` in the install's
   namespace, with the delivery settings of `masterly-jobs` (10 deliveries, dead-lettering on
@@ -182,6 +182,10 @@ scale rule or alert, and sets no routing env, on either binding. With `worker_po
   the queue names come from. Each pool keeps its own `AZURE_CLIENT_ID`. The module does not set
   `MASTERLY_WORKER_RUN_TO_COMPLETION_POOLS`, so run-to-completion jobs go to the pool's
   `continuous_worker` queue too.
+- **Needs api `v0.138.0` or later.** That is the first image that reads the two routing keys and
+  routes per pool (MAS-4644, MAS-4645); an older image ignores them. Worker pools need
+  `enable_key_vault`, with which the plan already refuses an `api_image` tagged below `v0.138.0`.
+  The plan does not read a pool's own `image`, so keep one you set at that release or later.
 - **A dead-letter alert per pool queue.** With diagnostics on, each pool queue gets
   `alert-<prefix>-servicebus-dead-letters-<pool>`, at `alert_servicebus_dead_letter_threshold`,
   beside the `masterly-jobs` alert.
