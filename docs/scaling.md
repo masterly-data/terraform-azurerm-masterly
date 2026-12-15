@@ -126,7 +126,7 @@ What each pool's identity is granted:
 | Key Vault Secrets User on the main vault | yes | yes |
 | The Redis access policy (`redis_auth = "entra"`) | yes | yes |
 | The signing keys role on the main vault and on the audit vault | yes | no |
-| Communication and Email Service Owner on the ACS resource (`email_acs_enabled`) | no | yes |
+| The email sender role on the ACS resource (`email_acs_enabled`; no access keys, key rotation or delete) | no | yes |
 | The install credential (licence refresh and fleet telemetry: `MASTERLY_TELEMETRY_CLIENT_ID`, `MASTERLY_TELEMETRY_URL`, `MASTERLY_LICENSE_ISSUER_URL` and the `telemetry-client-secret` reference) | yes | no |
 | The delivery secrets reader role (`getSecret` alone) on the delivery vault | no | yes |
 
