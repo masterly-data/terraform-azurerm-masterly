@@ -21,14 +21,14 @@
   },
   "releases": {
     "0.28.0": {
-      "date": "2026-12-09",
+      "date": "2026-12-15",
       "images": {
-        "api": "masterly.azurecr.io/release/api:v0.144.0",
-        "frontend": "masterly.azurecr.io/release/frontend:v0.152.0"
+        "api": "masterly.azurecr.io/release/api:v0.146.0",
+        "frontend": "masterly.azurecr.io/release/frontend:v0.153.0"
       },
       "digests": {
-        "api": "sha256:593ae003c7a323b05a566ff37409ae383cf105831e114966c6cbe25fea5d5f3a",
-        "frontend": "sha256:7539baf2ee352d509cb9af4310c09f66f1026b057d5eec9753fa30f8ccd8f63b"
+        "api": "sha256:b371d5b5217bd1a9531e69321cb44ce69d3bb4766514375dfc889305e280244d",
+        "frontend": "sha256:51c05f58a24beed8fd469da86496543ea83411e310ddc43fc15abede444ad951"
       },
       "api_claims_version": 4,
       "edge_image": "masterly.azurecr.io/release/edge:v1.40.2@sha256:8de97e654644827d62afdbf7e1d3dc9fee01a8690d410dd1c63a30dc6b6cecbb"
