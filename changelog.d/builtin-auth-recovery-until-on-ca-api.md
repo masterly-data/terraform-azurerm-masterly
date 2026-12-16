@@ -10,9 +10,14 @@
   the window is open; module 0.28.0's default api image is `v0.144.0`, so upgrade `ca-api` before
   you need the fallback. It is not set without `builtin_auth_api`, nor at the first plan after
   the time; `ca-workers` and the worker pools never carry it. Opening, extending and closing the
-  window each start a new `ca-api` revision. RUNTIME_ENV.json lists the name under `ca-api`, and,
-  because its generator reads the `.tf` text and not the filter, under `ca-workers` and
-  `ca-workers-${each.key}` too (docs/runtime-env.md).
+  window each start a new `ca-api` revision, so opening it now rolls `ca-api` during the outage:
+  that revision must start with managed-identity tokens (its Key Vault references, and its image
+  pull and database sign-in where those use one), and until it is ready the previous revision
+  keeps serving without the variable. That it starts has not yet been confirmed on a live
+  install; the check is open in docs/releasing.md, "Live checks before the next tag", and
+  docs/identity.md's "Recovery fallback" says what to check after the apply. RUNTIME_ENV.json
+  lists the name under `ca-api`, and, because its generator reads the `.tf` text and not the
+  filter, under `ca-workers` and `ca-workers-${each.key}` too (docs/runtime-env.md).
 
 ### Documentation
 

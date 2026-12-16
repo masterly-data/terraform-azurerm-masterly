@@ -510,7 +510,8 @@ application's own sign-in, including its break-glass path. Set it to an RFC 3339
   verbatim, only while `MASTERLY_L1_TOKEN_REQUIRED` is on and the window is open (ADR 0117 item 5,
   ADR 0119). Without `builtin_auth_api`, or at the first plan after the time, it is not set.
   `ca-workers` and the worker pools never carry it. Opening, extending and closing the window each
-  change `ca-api`'s environment, so each starts a new `ca-api` revision.
+  change `ca-api`'s environment, so each starts a new `ca-api` revision (see "The new `ca-api`
+  revision must start during the outage" below).
 - **Release dependency: api `v0.146.0` or later.** With `builtin_auth_api`, the fallback needs
   ca-api v0.146.0 or later (MAS-5664). The module only supplies the expiry. From that release the
   application reads it on each request and, until that time, serves a verified session's request
@@ -520,6 +521,22 @@ application's own sign-in, including its break-glass path. Set it to an RFC 3339
   lets nobody in. Module 0.28.0's default api image is `v0.144.0`, which is older. On an install
   that runs `builtin_auth_api` with an api image below `v0.146.0`, upgrade `ca-api` before you
   need the fallback: an outage is too late to find out.
+- **The new `ca-api` revision must start during the outage.** With `builtin_auth_api`, opening
+  the window rolls a new `ca-api` revision during the outage the fallback is for, because it
+  changes `ca-api`'s environment. Before this variable existed, the window wrote only the gates'
+  configurations and started no revision. That revision must start with managed-identity tokens:
+  as `id-<prefix>-apps` it resolves its Key Vault secret references (`enable_key_vault`), pulls
+  its image where the registry is read with a managed identity, and on `database_auth = "entra"`
+  or `redis_auth = "entra"` signs in to PostgreSQL or Redis with one; its readiness probe opens
+  PostgreSQL, Redis and Key Vault. Entra issues those tokens too, so an outage that stops user
+  sign-in may stop them as well. Until the new revision is ready,
+  the previous one keeps all traffic, without `MASTERLY_BUILTIN_AUTH_RECOVERY_UNTIL`: the
+  gates are off, and the application still refuses the break-glass and BFF sessions. After the
+  apply that opens the window, check that `ca-api`'s newest revision is ready and holds the
+  traffic (`az containerapp revision list -n ca-api -g <resource group>`) before you rely on the
+  fallback. That such a revision starts has not yet been confirmed on a live install, nor what
+  an Entra outage does to the tokens it starts with: the check is open in
+  [releasing.md](releasing.md#live-checks-before-the-next-tag).
 - **Restored at the next plan, not at the time itself.** Terraform does not run on its own: the
   gates come back at the first plan and apply after the time has passed. Run that apply as soon
   as the window ends. A plan that still sets a passed time turns the gates back on and warns

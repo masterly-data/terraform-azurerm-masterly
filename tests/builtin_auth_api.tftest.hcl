@@ -1517,6 +1517,35 @@ run "builtin_auth_recovery_documentation_names_the_api_release" {
   }
 }
 
+# The variable is in ca-api's template env, so opening the window starts a new ca-api revision
+# during the outage the fallback is for; before it, the window wrote only the gates' configurations.
+# If that revision cannot become ready, the previous one keeps serving without the variable and the
+# application still refuses. No run here can show that it starts: the providers are mocks. So
+# docs/identity.md says what the revision needs, and for as long as it says this is unconfirmed on a
+# live install, docs/releasing.md lists the live check that settles it (and the reverse).
+run "builtin_auth_recovery_documentation_says_the_new_revision_must_start" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for phrase in [
+        "rolls a new `ca-api` revision during the outage",
+        "must start with managed-identity tokens",
+        "the previous one keeps all traffic, without `MASTERLY_BUILTIN_AUTH_RECOVERY_UNTIL`",
+      ] : strcontains(replace(try(regex("(?s)#### Recovery fallback: turning the gates off(.*?)\nThe configuration is written with", file("${path.module}/docs/identity.md"))[0], ""), "/[\\s#]+/", " "), phrase)
+    ])
+    error_message = "docs/identity.md's recovery fallback must say that opening the window rolls a new ca-api revision during the outage, that the revision must start with managed-identity tokens, and that the previous revision keeps the traffic without MASTERLY_BUILTIN_AUTH_RECOVERY_UNTIL until it is ready."
+  }
+
+  assert {
+    condition = (
+      strcontains(replace(try(regex("(?s)#### Recovery fallback: turning the gates off(.*?)\nThe configuration is written with", file("${path.module}/docs/identity.md"))[0], ""), "/[\\s#]+/", " "), "has not yet been confirmed on a live install") ==
+      strcontains(replace(try(regex("(?s)\n### Open\n(.*?)\n## ", file("${path.module}/docs/releasing.md"))[0], ""), "/\\s+/", " "), "**The new revision starts with managed-identity tokens.**")
+    )
+    error_message = "docs/identity.md's recovery fallback must say the new ca-api revision's start has not yet been confirmed on a live install exactly while docs/releasing.md's open live checks list \"The new revision starts with managed-identity tokens\"."
+  }
+}
+
 # Without builtin_auth_api the window turns off ca-frontend's gate alone, as before: there is no
 # ca-api configuration to turn off, and no ca-api alert.
 run "builtin_auth_recovery_without_builtin_auth_api_turns_off_the_frontend_only" {
