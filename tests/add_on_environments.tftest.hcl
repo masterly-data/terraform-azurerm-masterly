@@ -1153,3 +1153,52 @@ run "core_and_outbound_subnet_ids_on_a_built_network_are_refused" {
 
   expect_failures = [azurerm_resource_group.aca]
 }
+
+# --- Managed resource group names (environment_infrastructure_resource_group_names) --------------
+
+# Unset (the default): every one of the six environments passes null, so Azure names each managed
+# group and an existing install plans no change.
+run "managed_group_names_unset_for_all_six" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    split_processing      = true
+    extensions            = true
+  }
+
+  assert {
+    condition = (
+      toset(keys(module.environments)) == toset(["front", "app", "workers", "core", "outbound", "extension"]) &&
+      alltrue([for k in keys(module.environments) : module.environments[k].infrastructure_resource_group_name == null])
+    )
+    error_message = "With environment_infrastructure_resource_group_names unset, no environment may be given a managed group name."
+  }
+}
+
+# Every add-on environment can be named, the extension environment included.
+run "managed_group_names_reach_the_add_on_environments" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    split_processing      = true
+    extensions            = true
+    environment_infrastructure_resource_group_names = {
+      front     = "rg-masterly-front-infra"
+      app       = "rg-masterly-app-infra"
+      workers   = "rg-masterly-workers-infra"
+      core      = "rg-masterly-core-infra"
+      outbound  = "rg-masterly-outbound-infra"
+      extension = "rg-masterly-extension-infra"
+    }
+  }
+
+  assert {
+    condition = alltrue([
+      for k in ["front", "app", "workers", "core", "outbound", "extension"] :
+      module.environments[k].infrastructure_resource_group_name == "rg-masterly-${k}-infra"
+    ])
+    error_message = "Each of the six environments must be created with the managed group name environment_infrastructure_resource_group_names gives it."
+  }
+}

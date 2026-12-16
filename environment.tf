@@ -241,6 +241,10 @@ module "environments" {
   # One choice for the baseline (ADR 0120, 2026-11-20 amendment), which core and outbound share as
   # the workers environment split in two. The extension environment is outside it and never is.
   zone_redundancy_enabled = each.key == "extension" ? false : var.environment_zone_redundant
+
+  # Null unless environment_infrastructure_resource_group_names names this environment: Azure then
+  # names the group, and an existing environment plans no change.
+  infrastructure_resource_group_name = lookup(var.environment_infrastructure_resource_group_names, each.key, null)
   # The certificate identities, only on the environment the frontend and the edge run in.
   identity_ids = local.environment_certificate_identity_ids[each.key]
   tags         = local.tags

@@ -10,9 +10,12 @@ Logs are sent through **Azure Monitor** (`logs_destination = "azure-monitor"`), 
 caller attaches a diagnostic setting to the environment's `id` to send its apps' logs to one.
 
 It is a separate module because `aca-env-consumption` freezes `workload_profile` under
-`ignore_changes`, and a lifecycle block cannot be conditional. This module ignores only
-`infrastructure_resource_group_name` (Azure sets the `ME_` managed group, and a change to that
-ForceNew attribute would replace the environment); `workload_profile` stays declared, not ignored.
+`ignore_changes`, and a lifecycle block cannot be conditional. This module ignores nothing:
+`workload_profile` stays declared, and `infrastructure_resource_group_name` is set by the caller or
+left null. Null lets Azure name the managed group `ME_<environment>_<resource group>_<location>`
+and plans no change on an existing environment, because azurerm suppresses an empty value on an
+environment that declares a workload profile. A name set, changed or removed on an existing
+environment replaces it: the attribute is ForceNew, so set it only when the environment is created.
 
 ## Inputs
 
@@ -26,6 +29,7 @@ ForceNew attribute would replace the environment); `workload_profile` stays decl
 | `internal_load_balancer_enabled` | bool | — | Internal load balancer instead of a public endpoint. No default, so each caller decides. |
 | `mutual_tls_enabled` | bool | `true` | Peer-to-peer encryption between apps in the environment. |
 | `identity_ids` | list(string) | `[]` | Self-hosted extension: user-assigned identities on the environment itself, which it uses to read certificates from Key Vault. Empty attaches none. |
+| `infrastructure_resource_group_name` | string | `null` | Self-hosted extension: the name of the managed resource group Azure creates for the environment's infrastructure. Null lets Azure name it. Create-time only: a change replaces the environment. |
 
 ## Outputs
 
@@ -41,6 +45,7 @@ ForceNew attribute would replace the environment); `workload_profile` stays decl
 | `infrastructure_subnet_id` | Self-hosted extension: the subnet the environment resource runs in. |
 | `workload_profiles` | Self-hosted extension: the profiles the environment resource declares, each with `name` and `workload_profile_type`. |
 | `identity_ids` | Self-hosted extension: the identity ids attached to the environment itself. |
+| `infrastructure_resource_group_name` | Self-hosted extension: the managed resource group name the caller set, or null when Azure names it. |
 | `custom_domain_verification_id` | Self-hosted extension, sensitive: the value of the `asuid.<hostname>` TXT record Azure checks before it binds a custom domain. |
 
 ## Usage

@@ -171,7 +171,7 @@ module "masterly" {
 
   # production requires workers: the pipeline runs here, not in the api.
   # Keep worker_pools unset (default {}) until the live verification in MAS-4467;
-  # the polling-only alternative and its grants are described in docs/scaling.md.
+  # the pools, their per-pool queues and their grants are described in docs/scaling.md.
   enable_workers     = true
   enable_service_bus = true
   # No default in production, on purpose: the module asks rather than guesses, because moving

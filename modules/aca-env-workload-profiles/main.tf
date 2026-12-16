@@ -6,7 +6,8 @@
 # A module of its own rather than a switch on aca-env-consumption: that module freezes
 # workload_profile under ignore_changes, and a lifecycle block cannot be conditional, so an
 # environment that declares its profile cannot share the resource with one that does not. This
-# module's own ignore_changes covers infrastructure_resource_group_name only, never workload_profile.
+# module ignores nothing: workload_profile is declared, and infrastructure_resource_group_name is
+# either set by the caller or left to Azure, which the provider tolerates (see the attribute).
 
 locals {
   # The Consumption profile only. Azure adds this profile itself to an environment on a delegated
@@ -50,6 +51,17 @@ resource "azurerm_container_app_environment" "this" {
   # changing it REPLACES the environment and every app in it.
   zone_redundancy_enabled = var.zone_redundancy_enabled
 
+  # SELF-HOSTED EXTENSION: the name of the managed resource group Azure creates for the
+  # environment's infrastructure (its load balancer and public IP). CREATE-TIME ONLY: the attribute
+  # is ForceNew, so setting, changing or removing a name on an existing environment REPLACES it.
+  # Null (the default) leaves the name to Azure, ME_<env>_<rg>_<location>, and plans no change on
+  # an existing environment: azurerm suppresses the diff when the configured value is empty and
+  # the environment declares a workload_profile, which this module always does (verified in the
+  # provider's container_app_environment schema at v5.8.0 and v5.16.0). A change between two names
+  # is not suppressed. That is why this module, unlike aca-env-consumption, needs no ignore_changes
+  # on it, and why it declares the Consumption profile rather than leaving it to Azure.
+  infrastructure_resource_group_name = var.infrastructure_resource_group_name
+
   # SELF-HOSTED EXTENSION: user-assigned identities on the environment itself, which it uses
   # to read certificates from Key Vault (the root's custom-domain.tf, when the frontend and the
   # edge run on the front environment). Empty by default, which renders no block, so an
@@ -71,14 +83,4 @@ resource "azurerm_container_app_environment" "this" {
   }
 
   tags = var.tags
-
-  lifecycle {
-    # Defensive. Azure creates the ME_<env>_<rg>_<location> managed group with the profile, and
-    # infrastructure_resource_group_name is Optional + ForceNew in azurerm; the provider
-    # suppresses its diff only when workload_profile is non-empty. The declared Consumption
-    # profile normally does that, so this changes nothing today; it keeps a plan on stale state
-    # from replacing the environment if that ever stops holding. workload_profile is NOT
-    # ignored: this module declares it.
-    ignore_changes = [infrastructure_resource_group_name]
-  }
 }

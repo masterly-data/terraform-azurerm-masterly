@@ -365,12 +365,15 @@ Service Bus Data Receiver or jobs-queue Data Owner for it: `ca-workers` receives
 `id-<prefix>-workers`, which holds both. It keeps AcrPull, the app secrets role and the signing key
 reader role on the vault (no Crypto Officer: see
 [docs/identity.md](identity.md#workload-identities-one-per-role-adr-0120-6)), Service Bus Data Sender, the email sender role on the ACS resource and its Redis data access policy. The Receiver
-and the queue's Data Owner go only where `ca-workers` runs as its own identity, so nothing that
-still receives as `id-<prefix>-apps` loses them. Terraform removes the three only after it has
+and the queue's Data Owner go only where `ca-workers` runs as its own identity or worker pools run
+the job loop, so nothing that still receives as `id-<prefix>-apps` loses them. Terraform removes the three only after it has
 created the migrate administrator and updated `ca-api` and `ca-workers`: both apps depend on them,
 and Terraform destroys a resource only after the resources that depend on it have been updated.
 Outside `"job"` on the starter server the apps identity keeps its administrator (on `"entra"`), and
 gives up the Receiver and the queue's Data Owner wherever `ca-workers` runs as its own identity.
+With `worker_pools` set it holds neither: the pools run the job loop, each receiving on its own
+queue as its own identity, and `ca-api`'s identity keeps Service Bus Data Sender alone (see
+[docs/scaling.md](scaling.md), "Worker pools").
 
 Beyond that, the move is additive. `id-<prefix>-apps` keeps its other grants, and the shared
 `database-url` (and `database-direct-url`) stays in the vault, so the revisions running before the
