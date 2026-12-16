@@ -685,8 +685,31 @@ routes by `Host`), so whatever builds an absolute URL from `Host` sees the wrong
 
 Machines need not go through the proxy. `edge_ingress_allowed_cidrs` gives `ca-edge` its own
 allowlist, so SDK and MCP clients keep reaching it directly from your networks while the
-frontend admits only the proxy. Sending the edge through the proxy too makes its per-client rate
-limit count the proxy's addresses.
+frontend admits only the proxy. `front_door_id` locks `ca-frontend` alone, so this keeps working
+with it set. Sending the edge through the proxy too makes its per-client rate limit count the
+proxy's addresses.
+
+**`ca-edge` behind the same Front Door.** When every SDK, REST and MCP request reaches `ca-edge`
+through your profile as well, set `edge.front_door_only = true` beside `front_door_id`, and put
+Front Door's addresses in `edge_ingress_allowed_cidrs` (or leave it unset to share
+`ingress_allowed_cidrs`). `ca-edge` then refuses with `403` every request whose `X-Azure-FDID` is
+not exactly `front_door_id`, before it counts, checks or routes it, so nothing reaches `ca-api`
+except through your profile. Nothing on `ca-edge` is exempt: its health probes are TCP, not HTTP.
+The plan is refused with `edge.front_door_only` set and `front_door_id` null.
+
+- **Front Door's health probes.** Front Door counts only `200 OK` as healthy, and `ca-edge` has
+  no health path of its own: `/` and every path outside `/v1` and `/mcp` get `404`, and a probe
+  under them is forwarded to `ca-api` like any request. With `ca-edge` as the only origin in its
+  origin group, disable the group's health probes. Front Door routes to a single origin whatever
+  its probes report, so a probe there would only show the origin as unhealthy.
+- **Rate limits.** Behind Front Door the client address `ca-edge` sees is a Front Door address,
+  so the clients relayed through one address share one `edge.rate_limit_per_client` bucket per
+  replica. Raise it to what all your clients together may send; the per-token limit still applies
+  to each token.
+- **Telling the refusal apart.** The body of this `403` is Envoy's `RBAC: access denied`, and
+  `ca-edge`'s access log records `response_code_details` as
+  `rbac_access_denied_matched_policy[none]`. A `403` for a token whose audience the edge does not
+  accept (`edge.jwt_authn`) is logged with a different detail.
 
 **Only with the proxy in front.** `forward_proxy` trusts a header. Set it only when every request
 reaches `ca-frontend` through a proxy that overwrites that header; a client that reaches the app

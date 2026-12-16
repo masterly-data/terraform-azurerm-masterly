@@ -76,6 +76,12 @@ to serve it at `https://<hostname>` (the `edge_url` output). Create its `asuid.<
 record before the apply, as
 [docs/networking.md](../../docs/networking.md#ca-edge-on-your-own-domain) describes.
 
+Behind Azure Front Door, set `front_door_id` to your profile's id, and `ca-frontend` refuses every
+request your profile did not relay. Add `front_door_only = true` to `edge` when SDK and MCP
+clients reach `ca-edge` through the same profile too; leave it out when they call `ca-edge`
+directly. [docs/networking.md](../../docs/networking.md#behind-a-reverse-proxy-azure-front-door-a-gateway)
+has the rest.
+
 ## Built-in authentication
 
 Supply the frontend gate's registration explicitly, along with `builtin_auth_client_secret`:

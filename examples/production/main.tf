@@ -140,6 +140,7 @@ module "masterly" {
   edge                  = var.edge
   edge_custom_domain    = var.edge_custom_domain
   ingress_allowed_cidrs = var.ingress_allowed_cidrs
+  front_door_id         = var.front_door_id
 
   # --- First Owner ----------------------------------------------------------------
   # One-shot: the first sign-in with this address becomes the Organization's Owner, then
