@@ -687,7 +687,7 @@ Machines need not go through the proxy. `edge_ingress_allowed_cidrs` gives `ca-e
 allowlist, so SDK and MCP clients keep reaching it directly from your networks while the
 frontend admits only the proxy. `front_door_id` locks `ca-frontend` alone, so this keeps working
 with it set. Sending the edge through the proxy too makes its per-client rate limit count the
-proxy's addresses.
+proxy's addresses, unless the proxy is Front Door and `edge.front_door_only` is set (below).
 
 **`ca-edge` behind the same Front Door.** When every SDK, REST and MCP request reaches `ca-edge`
 through your profile as well, set `edge.front_door_only = true` beside `front_door_id`, and put
@@ -702,10 +702,13 @@ The plan is refused with `edge.front_door_only` set and `front_door_id` null.
   under them is forwarded to `ca-api` like any request. With `ca-edge` as the only origin in its
   origin group, disable the group's health probes. Front Door routes to a single origin whatever
   its probes report, so a probe there would only show the origin as unhealthy.
-- **Rate limits.** Behind Front Door the client address `ca-edge` sees is a Front Door address,
-  so the clients relayed through one address share one `edge.rate_limit_per_client` bucket per
-  replica. Raise it to what all your clients together may send; the per-token limit still applies
-  to each token.
+- **Rate limits.** The per-client limit counts each client's own address, not Front Door's.
+  Front Door appends the address it accepted the connection from to `X-Forwarded-For`, and the
+  Container Apps ingress then appends Front Door's, so with `edge.front_door_only` set `ca-edge`
+  reads the second entry from the right instead of the last. A client cannot choose that entry:
+  anything it sends in `X-Forwarded-For` lands to the left of it, and a request that did not come
+  through your profile is refused before it is counted. A client behind its own proxy or NAT is
+  counted as that proxy's address, as it would be without Front Door.
 - **Telling the refusal apart.** The body of this `403` is Envoy's `RBAC: access denied`, and
   `ca-edge`'s access log records `response_code_details` as
   `rbac_access_denied_matched_policy[none]`. A `403` for a token whose audience the edge does not
