@@ -1118,6 +1118,11 @@ output "key_vault_uri" {
   description = "URI of the install's Key Vault (null when the in-process secret store is used)."
 }
 
+output "key_vault_id" {
+  value       = var.enable_key_vault ? azurerm_key_vault.this[0].id : null
+  description = "Resource id of the install's Key Vault, the vault key_vault_uri names: for referencing it from your own root, for example to write a secret into it or to scope a role assignment or a diagnostic setting to it. An id, not a credential. Null when enable_key_vault is off and the in-process secret store is used."
+}
+
 output "audit_key_vault_uri" {
   value       = var.enable_key_vault ? azurerm_key_vault.audit[0].vault_uri : null
   description = "URI of the install's audit Key Vault, reserved for the audit checkpoint signing key and head (ADR 0033 §10). Set on ca-api and ca-workers as MASTERLY_AUDIT_KEYVAULT_URL; application use requires a release that reads this variable. Null when enable_key_vault is off."
