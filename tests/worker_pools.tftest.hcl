@@ -1,8 +1,9 @@
 # The opt-in worker pools (workers.tf, worker_pools; ADR 0102 A1, ADR 0120 §6): one Container App,
 # ca-workers-<pool>, and one identity, id-<prefix>-workers-<pool>, per pool, each with its own row
-# of grants (modules/worker-pool-grants). Off by default; polling binding only. The plan runs pin
-# the default and the refusals; the run that applies pins each pool's identity, env, secret
-# references and grants.
+# of grants (modules/worker-pool-grants). Off by default. This file runs on the polling binding;
+# worker_pools_servicebus.tftest.hcl covers the pools' queues, Service Bus grants, scale rules and
+# env on the Service Bus binding. The plan runs pin the default and the refusals; the run that
+# applies pins each pool's identity, env, secret references and grants.
 #
 # The grants run applies, last in the file, for the reason workers_identity.tftest.hcl gives: the
 # grants' scopes are computed, so at plan they are unknown on Terraform 1.10. Its identities are
@@ -499,23 +500,8 @@ run "worker_pools_shared_registry_identity" {
 
 # --- Install-shape refusals ------------------------------------------------------------------------
 
-# Production refusal runs use the gate so only the intended variable refusal can fail.
-run "worker_pools_refused_with_service_bus" {
-  command = plan
-
-  variables {
-    enable_service_bus   = true
-    servicebus_sku       = "Standard"
-    builtin_auth_opt_out = null
-    builtin_auth = {
-      tenant_id = "11111111-1111-1111-1111-111111111111"
-      client_id = "22222222-2222-2222-2222-222222222222"
-    }
-    builtin_auth_client_secret = "test-only-not-a-secret"
-  }
-
-  expect_failures = [var.worker_pools]
-}
+# Production refusal runs use the gate so only the intended variable refusal can fail. worker_pools
+# with enable_service_bus is accepted: worker_pools_servicebus.tftest.hcl plans it.
 
 # In demo, where an explicit "start" plans without production's warning about it.
 run "worker_pools_refused_with_entra_database_and_migrations_at_start" {
@@ -944,8 +930,8 @@ run "worker_pools_each_run_as_their_own_identity_with_their_own_grants" {
 
   # Threat: a pool gets more than ADR 0120 §6 gives. Each pool holds AcrPull on acr_id, Key Vault
   # Secrets User on the main vault and its Redis access policy; core adds the two signing keys grants
-  # and integration the ACS sender role and the delivery reader, and nothing else: no Service Bus
-  # role, and no grant at a resource group's or a subscription's scope.
+  # and integration the ACS sender role and the delivery reader, and nothing else: on the polling
+  # binding no Service Bus role, and no grant at a resource group's or a subscription's scope.
   assert {
     condition = alltrue([
       for pool, principal in { core = "c0c0c0c0-c0c0-c0c0-c0c0-c0c0c0c0c0c0", integration = "1a1a1a1a-1a1a-1a1a-1a1a-1a1a1a1a1a1a" } :
@@ -975,7 +961,7 @@ run "worker_pools_each_run_as_their_own_identity_with_their_own_grants" {
         !can(regex("(?i)^/subscriptions/[^/]+(/resourceGroups/[^/]+)?/?$", ra.scope))
       ])
     )
-    error_message = "A pool's identity must hold only its listed grants (core four, integration four with the delivery reader): no Service Bus role, and nothing at a resource group's or a subscription's scope."
+    error_message = "A pool's identity must hold only its listed grants (core four, integration four with the delivery reader): on the polling binding no Service Bus role, and nothing at a resource group's or a subscription's scope."
   }
 
   # Threat: ACS spreads. With email_acs_enabled, integration alone of the pools holds the sender role.
@@ -992,11 +978,12 @@ run "worker_pools_each_run_as_their_own_identity_with_their_own_grants" {
     error_message = "Only the integration pool's identity may hold the ACS email sender role."
   }
 
-  # The pools' grant module makes exactly the six role assignments these assertions name: one
-  # added there must be added here too, as the root's count guards (workers_identity, audit_vault,
-  # serve) hold the root to its list.
+  # The pools' grant module makes exactly the nine role assignments these assertions and
+  # worker_pools_servicebus.tftest.hcl's (the three Service Bus roles) name: one added there must
+  # be added here too, as the root's count guards (workers_identity, audit_vault, serve) hold the
+  # root to its list.
   assert {
-    condition     = length(regexall("resource \"azurerm_role_assignment\"", join("\n", [for f in fileset("${path.module}/modules/worker-pool-grants", "*.tf") : file("${path.module}/modules/worker-pool-grants/${f}")]))) == 6
+    condition     = length(regexall("resource \"azurerm_role_assignment\"", join("\n", [for f in fileset("${path.module}/modules/worker-pool-grants", "*.tf") : file("${path.module}/modules/worker-pool-grants/${f}")]))) == 9
     error_message = "A role assignment was added to or removed from modules/worker-pool-grants: assert it in this file."
   }
 }
