@@ -795,3 +795,48 @@ queue's Data Owner. This is a departure from ADR 0120 §6, and in `mode = "produ
 every plan warns about it (the check `production_migrations_at_start`). `migrations = "job"`, what
 a new production install sets, removes it: see
 [The migrate job](data-plane.md#the-migrate-job).
+
+### Extra application settings (`app_settings`)
+
+`app_settings` adds environment variables the module has no input for, per role: `api`
+(`ca-api`), `workers` (`ca-workers` and every worker pool), `frontend` (`ca-frontend`) and
+`migrate` (`caj-migrate`). Each role takes `values`, plain settings stored in the app's
+configuration as written, and `key_vault_secrets`, references to secrets in the install's own Key
+Vault. Unset, nothing changes.
+
+A reference is the secret's versionless id, as `azurerm_key_vault_secret`'s `versionless_id` gives
+it. Create the secret in the install's vault with the `key_vault_id` output. The app holds a Key
+Vault reference, never the value, and resolves it as the identity it runs as. For each identity
+that resolves it, the module adds **Key Vault Secrets User on that one secret**: never on the vault,
+and never a write role. That is the only grant `app_settings` adds to the table above.
+
+```hcl
+resource "azurerm_key_vault_secret" "example" {
+  name         = "example-api-token"
+  value        = var.example_api_token
+  key_vault_id = module.masterly.key_vault_id
+}
+
+module "masterly" {
+  # ...
+  app_settings = {
+    api = {
+      values            = { EXAMPLE_FEATURE_FLAG = "on" }
+      key_vault_secrets = { EXAMPLE_API_TOKEN = azurerm_key_vault_secret.example.versionless_id }
+    }
+  }
+}
+```
+
+The plan is refused when:
+
+- a name is one the module sets on that role's app. `RUNTIME_ENV.json` lists those names per app,
+  so the pass-through can add settings but never replace one the module decided, such as the
+  bootstrap owner or break-glass account;
+- a reference names a secret in another vault, names a version, or is not a secret's id;
+- a reference names a secret the module itself keeps in the vault. Those hold other roles'
+  credentials, such as the database URLs, and `app_settings` must not hand them to a role that
+  would otherwise never read them;
+- references are given without `enable_key_vault`;
+- settings are given for a role that does not run: `workers` without `enable_workers` and without
+  `worker_pools`, or `migrate` without `migrations = "job"`.

@@ -331,10 +331,11 @@ module "workers" {
   # it gets the backend_* set, which is the api's without it (main.tf); with its own identity
   # its AZURE_CLIENT_ID is its own (workers_env), and with its own role so are its DSNs
   # (workers-database-url).
-  env                = local.workers_env
+  # app_settings.workers (app-settings.tf) last, beside the module's own names, which it may not repeat.
+  env                = merge(local.workers_env, local.app_settings_env.workers)
   secrets            = local.backend_value_secrets
-  secret_refs        = local.backend_vault_secret_refs
-  env_secret_refs    = local.backend_env_secret_refs
+  secret_refs        = merge(local.backend_vault_secret_refs, { for name, id in local.app_settings_secret_refs.workers : name => { kv_secret_id = id, identity_id = local.workers_identity_id } })
+  env_secret_refs    = merge(local.backend_env_secret_refs, local.app_settings_env_secret_refs.workers)
   secret_file_mounts = local.ca_bundle_secret_file_mounts
 
   tags = local.tags
@@ -352,6 +353,8 @@ module "workers" {
     azurerm_private_endpoint.key_vault_audit,
     azurerm_private_endpoint.key_vault_delivery,
     azurerm_role_assignment.kv_app_secrets,
+    # app_settings' Key Vault references resolve as this app's identity: its grants first.
+    azurerm_role_assignment.app_settings_secret_reader,
     azurerm_role_assignment.sb_sender,
     # On an install where ca-workers moves to its own identity, the first two edges also make
     # Terraform remove the apps identity's Receiver and scaler grant only after this app's update,
@@ -529,10 +532,11 @@ module "worker_pool" {
   # and telemetry-client-secret), as licence refresh and the fleet snapshot run there (ADR 0120
   # §6). Every input is the pool's own; its value secrets are always empty, as the pools need the
   # vault.
-  env                = local.worker_pools_env[each.key]
+  # app_settings.workers (app-settings.tf) last, resolved as the pool's own identity.
+  env                = merge(local.worker_pools_env[each.key], local.app_settings_env.workers)
   secrets            = local.worker_pool_value_secrets[each.key]
-  secret_refs        = local.worker_pool_vault_secret_refs[each.key]
-  env_secret_refs    = local.worker_pools_env_secret_refs[each.key]
+  secret_refs        = merge(local.worker_pool_vault_secret_refs[each.key], { for name, id in local.app_settings_secret_refs.workers : name => { kv_secret_id = id, identity_id = module.worker_pool_identity[each.key].id } })
+  env_secret_refs    = merge(local.worker_pools_env_secret_refs[each.key], local.app_settings_env_secret_refs.workers)
   secret_file_mounts = local.ca_bundle_secret_file_mounts
 
   tags = local.tags
@@ -551,6 +555,8 @@ module "worker_pool" {
     azurerm_private_endpoint.key_vault_audit,
     azurerm_private_endpoint.key_vault_delivery,
     azurerm_role_assignment.kv_app_secrets,
+    # app_settings' Key Vault references resolve as this app's identity: its grants first.
+    azurerm_role_assignment.app_settings_secret_reader,
     azurerm_role_assignment.sb_sender,
     azurerm_role_assignment.sb_receiver,
     azurerm_role_assignment.sb_scaler,
