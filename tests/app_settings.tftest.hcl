@@ -169,6 +169,17 @@ run "app_settings_refuses_a_frontend_name_the_module_sets" {
   expect_failures = [var.app_settings]
 }
 
+# A settings loader that ignores case would read this as MASTERLY_INITIAL_OWNER_EMAIL.
+run "app_settings_refuses_a_module_set_name_in_another_case" {
+  command = plan
+
+  variables {
+    app_settings = { api = { values = { masterly_initial_owner_email = "someone@example.com" } } }
+  }
+
+  expect_failures = [var.app_settings]
+}
+
 run "app_settings_refuses_an_invalid_name" {
   command = plan
 
@@ -302,10 +313,10 @@ run "app_settings_reference_reaches_the_app_with_one_grant" {
 
   assert {
     condition = (
-      keys(azurerm_role_assignment.app_settings_secret_reader) == ["frontend|example-session"] &&
-      azurerm_role_assignment.app_settings_secret_reader["frontend|example-session"].scope == "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-data/providers/Microsoft.KeyVault/vaults/kv-masterly-test/secrets/example-session" &&
-      azurerm_role_assignment.app_settings_secret_reader["frontend|example-session"].role_definition_name == "Key Vault Secrets User" &&
-      azurerm_role_assignment.app_settings_secret_reader["frontend|example-session"].principal_id == module.frontend_identity.principal_id
+      keys(azurerm_role_assignment.app_settings_secret_reader) == ["frontend|https://kv-masterly-test.vault.azure.net/secrets/example-session"] &&
+      azurerm_role_assignment.app_settings_secret_reader["frontend|https://kv-masterly-test.vault.azure.net/secrets/example-session"].scope == "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-data/providers/Microsoft.KeyVault/vaults/kv-masterly-test/secrets/example-session" &&
+      azurerm_role_assignment.app_settings_secret_reader["frontend|https://kv-masterly-test.vault.azure.net/secrets/example-session"].role_definition_name == "Key Vault Secrets User" &&
+      azurerm_role_assignment.app_settings_secret_reader["frontend|https://kv-masterly-test.vault.azure.net/secrets/example-session"].principal_id == module.frontend_identity.principal_id
     )
     error_message = "The frontend's identity alone must get Key Vault Secrets User on that one secret, under the install's vault."
   }
@@ -334,8 +345,8 @@ run "app_settings_shared_secret_granted_once_per_identity" {
 
   assert {
     condition = (
-      toset(keys(azurerm_role_assignment.app_settings_secret_reader)) == toset(["apps|shared", "pool-core|shared"]) &&
-      azurerm_role_assignment.app_settings_secret_reader["pool-core|shared"].principal_id == module.worker_pool_identity["core"].principal_id &&
+      toset(keys(azurerm_role_assignment.app_settings_secret_reader)) == toset(["apps|https://kv-masterly-test.vault.azure.net/secrets/shared", "pool-core|https://kv-masterly-test.vault.azure.net/secrets/shared"]) &&
+      azurerm_role_assignment.app_settings_secret_reader["pool-core|https://kv-masterly-test.vault.azure.net/secrets/shared"].principal_id == module.worker_pool_identity["core"].principal_id &&
       module.worker_pool["core"].secret_refs["app-setting-example-secret"].identity_id == module.worker_pool_identity["core"].id
     )
     error_message = "The apps identity must get one grant for the api's reference, and the pool its own grant, resolving the reference as the pool's identity."
@@ -395,8 +406,8 @@ run "app_settings_migrate_reaches_the_job" {
 
   assert {
     condition = (
-      keys(azurerm_role_assignment.app_settings_secret_reader) == ["migrate|example-migrate"] &&
-      azurerm_role_assignment.app_settings_secret_reader["migrate|example-migrate"].principal_id == module.migrate_identity[0].principal_id
+      keys(azurerm_role_assignment.app_settings_secret_reader) == ["migrate|https://kv-masterly-test.vault.azure.net/secrets/example-migrate"] &&
+      azurerm_role_assignment.app_settings_secret_reader["migrate|https://kv-masterly-test.vault.azure.net/secrets/example-migrate"].principal_id == module.migrate_identity[0].principal_id
     )
     error_message = "The migrate job's identity alone must be granted read on the migrate role's secret."
   }
@@ -416,13 +427,73 @@ run "app_settings_refuses_another_vault" {
 }
 
 # Threat: a role given another role's credentials, such as the frontend reading the api's database
-# URL, through a reference to a secret the module keeps in the vault.
+# URL, through a reference to a secret the module keeps in the vault. The module stores its secrets
+# as install-<name>, so that is the name a reference would use.
 run "app_settings_refuses_a_module_secret" {
   command = plan
 
   variables {
-    app_settings = { frontend = { key_vault_secrets = { EXAMPLE_SECRET = "https://kv-masterly-test.vault.azure.net/secrets/bff-shared-secret" } } }
+    app_settings = { frontend = { key_vault_secrets = { EXAMPLE_SECRET = "https://kv-masterly-test.vault.azure.net/secrets/install-database-url" } } }
+  }
+
+  expect_failures = [var.app_settings]
+}
+
+# Key Vault names are case-insensitive: a case variant names the same secret.
+run "app_settings_refuses_a_module_secret_in_any_case" {
+  command = plan
+
+  variables {
+    app_settings = { frontend = { key_vault_secrets = { EXAMPLE_SECRET = "https://kv-masterly-test.vault.azure.net/secrets/Install-Bff-Shared-Secret" } } }
+  }
+
+  expect_failures = [var.app_settings]
+}
+
+# The application's own sealed secrets, <slug>-<ULID>, are other roles' credentials too.
+run "app_settings_refuses_an_application_sealed_secret" {
+  command = plan
+
+  variables {
+    app_settings = { frontend = { key_vault_secrets = { EXAMPLE_SECRET = "https://kv-masterly-test.vault.azure.net/secrets/source-credential-01JF8Z3Q4R5S6T7V8W9X0Y1Z2A" } } }
+  }
+
+  expect_failures = [var.app_settings]
+}
+
+# Threat: two references with one secret name, one in the install's vault and one elsewhere. Each is
+# its own grant, so the reference into the other vault is held to the precondition too.
+run "app_settings_refuses_another_vault_beside_a_same_named_own_secret" {
+  command = plan
+
+  variables {
+    app_settings = { api = { key_vault_secrets = {
+      EXAMPLE_OWN   = "https://kv-masterly-test.vault.azure.net/secrets/token"
+      EXAMPLE_OTHER = "https://kv-someone-else.vault.azure.net/secrets/token"
+    } } }
   }
 
   expect_failures = [azurerm_role_assignment.app_settings_secret_reader]
+}
+
+# Case variants of one secret are one grant, not two assignments at one scope; a trailing
+# underscore in the name leaves no hyphen at the end of the Container App secret's name.
+run "app_settings_case_variants_are_one_grant" {
+  command = plan
+
+  variables {
+    app_settings = { api = { key_vault_secrets = {
+      EXAMPLE_TOKEN_ = "https://kv-masterly-test.vault.azure.net/secrets/Example-Token"
+      EXAMPLE_COPY   = "https://kv-masterly-test.vault.azure.net/secrets/example-token"
+    } } }
+  }
+
+  assert {
+    condition = (
+      keys(azurerm_role_assignment.app_settings_secret_reader) == ["apps|https://kv-masterly-test.vault.azure.net/secrets/example-token"] &&
+      endswith(azurerm_role_assignment.app_settings_secret_reader["apps|https://kv-masterly-test.vault.azure.net/secrets/example-token"].scope, "/secrets/example-token") &&
+      module.api.env_secret_refs["EXAMPLE_TOKEN_"] == "app-setting-example-token"
+    )
+    error_message = "Two case variants of one secret must be one grant on the lowercased secret, and EXAMPLE_TOKEN_ must map to app-setting-example-token."
+  }
 }

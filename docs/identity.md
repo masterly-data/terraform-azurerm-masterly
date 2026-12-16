@@ -830,13 +830,14 @@ module "masterly" {
 
 The plan is refused when:
 
-- a name is one the module sets on that role's app. `RUNTIME_ENV.json` lists those names per app,
-  so the pass-through can add settings but never replace one the module decided, such as the
-  bootstrap owner or break-glass account;
+- a name is one the module sets on that role's app, in any letter case. `RUNTIME_ENV.json` lists
+  those names per app, so the pass-through can add settings but never replace one the module
+  decided, such as the bootstrap owner or break-glass account;
 - a reference names a secret in another vault, names a version, or is not a secret's id;
-- a reference names a secret the module itself keeps in the vault. Those hold other roles'
+- a reference names a secret the module itself keeps in the vault (`install-*`), or one the
+  application seals there at runtime (`<name>-<ULID>`), in any letter case. Those hold other roles'
   credentials, such as the database URLs, and `app_settings` must not hand them to a role that
-  would otherwise never read them;
+  would otherwise never read them. Name your own secrets in neither form;
 - references are given without `enable_key_vault`;
 - settings are given for a role that does not run: `workers` without `enable_workers` and without
   `worker_pools`, or `migrate` without `migrations = "job"`.

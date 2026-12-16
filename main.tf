@@ -2141,7 +2141,6 @@ module "frontend" {
     azurerm_role_assignment.kv_secrets_user_frontend,
     # app_settings' Key Vault references resolve as this app's identity: its grants first.
     azurerm_role_assignment.app_settings_secret_reader,
-
     azurerm_private_endpoint.registry,
     azurerm_private_dns_zone_virtual_network_link.registry,
     # With egress_firewall, the first pull takes the firewall's route, as on the api.
