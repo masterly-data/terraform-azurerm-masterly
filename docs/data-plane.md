@@ -186,9 +186,19 @@ grants on the control plane and on every Environment's database (api v0.147.0 an
 `workers-database-url` (and `workers-database-direct-url`), with no password, and carries
 `MASTERLY_MIGRATIONS=job`; `ca-api` carries none. An install upgrading on that shape from a module
 release up to 0.28.0, where `ca-workers` ran as `id-<prefix>-apps`, moves `ca-workers` to
-`id-<prefix>-workers` and its own DSN in one apply; `ca-workers` signs in only once `ca-api`'s new
-revision has started once. [docs/identity.md](identity.md#workload-identities-one-per-role-adr-0120-6)
-lists what the apply changes and the AcrPull grant it may need first. **`"job"` needs an api image from a backend release later than v0.135.0**: the
+`id-<prefix>-workers` and its own DSN in one apply.
+
+Before applying the identity transition, deploy api v0.147.0 or later to `ca-api` through the
+install's image rollout/CD process. Verify that the active `ca-api` revision is running that
+supported image and has started successfully. Also set `api_image` or select a module channel
+whose api image meets the floor. The image floor checks the configured reference; it neither
+upgrades nor verifies the running image, because Terraform ignores changes to the container
+image. After applying, `ca-workers` signs in only once `ca-api`'s new revision has started with the
+two role settings and granted `masterly_workers` access to the control plane and every
+Environment's database. [docs/identity.md](identity.md#workload-identities-one-per-role-adr-0120-6)
+lists what the apply changes and the AcrPull grant it may need first.
+
+**`"job"` needs an api image from a backend release later than v0.135.0**: the
 migrate entry point (`masterly_app/apps/migrate.py`), `MASTERLY_MIGRATIONS`, and the creation of
 the app roles below under both `database_auth` values are in v0.136.0 and later, and the module's
 default image, v0.140.0, has them. **Known gap of v0.138.0 and v0.139.0:** under `"job"`,
@@ -332,12 +342,15 @@ Service Bus Data Receiver or jobs-queue Data Owner for it: `ca-workers` receives
 `id-<prefix>-workers`, which holds both. It keeps AcrPull, the app secrets role and the signing key
 reader role on the vault (no Crypto Officer: see
 [docs/identity.md](identity.md#workload-identities-one-per-role-adr-0120-6)), Service Bus Data Sender, the email sender role on the ACS resource and its Redis data access policy. The Receiver
-and the queue's Data Owner go only where `ca-workers` runs as its own identity, so nothing that
-still receives as `id-<prefix>-apps` loses them. Terraform removes the three only after it has
+and the queue's Data Owner go only where `ca-workers` runs as its own identity or worker pools run
+the job loop, so nothing that still receives as `id-<prefix>-apps` loses them. Terraform removes the three only after it has
 created the migrate administrator and updated `ca-api` and `ca-workers`: both apps depend on them,
 and Terraform destroys a resource only after the resources that depend on it have been updated.
 Outside `"job"` on the starter server the apps identity keeps its administrator (on `"entra"`), and
 gives up the Receiver and the queue's Data Owner wherever `ca-workers` runs as its own identity.
+With `worker_pools` set it holds neither: the pools run the job loop, each receiving on its own
+queue as its own identity, and `ca-api`'s identity keeps Service Bus Data Sender alone (see
+[docs/scaling.md](scaling.md), "Worker pools").
 
 Beyond that, the move is additive. `id-<prefix>-apps` keeps its other grants, and the shared
 `database-url` (and `database-direct-url`) stays in the vault, so the revisions running before the

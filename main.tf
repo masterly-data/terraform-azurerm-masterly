@@ -1047,12 +1047,46 @@ resource "azurerm_servicebus_queue" "jobs" {
   lock_duration = "PT5M"
 }
 
-# The apps' managed identity sends (publish), and receives (the worker loop) only while
-# ca-workers runs as it: the two least-privilege data-plane roles rather than Data Owner. When
-# ca-workers runs as its own identity (local.workers_own_identity, workers.tf), that identity
-# holds the Receiver below and ca-api keeps Sender alone (ADR 0120). ca-api and ca-workers depend
-# on sb_receiver, so on an install where ca-workers moves to its own identity Terraform removes it
-# only after updating both apps.
+# One queue per worker pool (ADR 0102 A3), so a pool's worker never takes another pool's signals.
+# The application names a pool's queue from one template, MASTERLY_SERVICEBUS_QUEUE_TEMPLATE, with
+# exactly the placeholders {pool} and {mode}; a pool's worker receives on its continuous_worker
+# queue, and with no pool named in MASTERLY_WORKER_RUN_TO_COMPLETION_POOLS the run-to-completion
+# kinds are sent there too. The queue names below and the env the apps read
+# (worker_pools_servicebus_env, further down) both come from this one local, so the two cannot
+# drift. In an HCL string only "${" and "%{" start a template, so these braces are literal.
+locals {
+  servicebus_queue_template = "masterly-jobs-{pool}-{mode}"
+
+  worker_pools_servicebus_queue_names = {
+    for pool in keys(local.worker_pools_planned) :
+    pool => replace(replace(local.servicebus_queue_template, "{pool}", pool), "{mode}", "continuous_worker")
+  }
+}
+
+# The same delivery settings as the jobs queue above.
+resource "azurerm_servicebus_queue" "worker_pool" {
+  for_each = var.enable_service_bus ? local.worker_pools_servicebus_queue_names : {}
+
+  name         = each.value
+  namespace_id = azurerm_servicebus_namespace.this[0].id
+
+  max_delivery_count                   = 10
+  dead_lettering_on_message_expiration = true
+  lock_duration                        = "PT5M"
+}
+
+# The apps' managed identity sends (publish), and receives only where the job loop runs as it
+# (ca-api in-process, or ca-workers on the apps identity): the two least-privilege data-plane roles
+# rather than Data Owner. It keeps Sender alone in the two shapes where another identity runs the
+# loop:
+# - ca-workers on its own identity (local.workers_own_identity, workers.tf), which holds the
+#   Receiver below (ADR 0120);
+# - worker_pools set (local.worker_pools_enabled, workers.tf): ca-api is off the loop
+#   (MASTERLY_INPROCESS_WORKER = "false") and each pool receives on its own queue as its own
+#   identity (ADR 0102 A3). A namespace-wide Receiver here would let ca-api's identity drain every
+#   pool's queue.
+# ca-api, ca-workers and the pool apps depend on sb_receiver, so on an install where the loop moves
+# to another identity Terraform removes it only after updating them.
 resource "azurerm_role_assignment" "sb_sender" {
   count = var.enable_service_bus ? 1 : 0
 
@@ -1062,7 +1096,7 @@ resource "azurerm_role_assignment" "sb_sender" {
 }
 
 resource "azurerm_role_assignment" "sb_receiver" {
-  count = var.enable_service_bus && !local.workers_own_identity ? 1 : 0
+  count = var.enable_service_bus && !local.workers_own_identity && !local.worker_pools_enabled ? 1 : 0
 
   scope                = azurerm_servicebus_namespace.this[0].id
   role_definition_name = "Azure Service Bus Data Receiver"
@@ -1263,6 +1297,15 @@ locals {
     AZURE_CLIENT_ID               = module.apps_identity.client_id
   } : {}
 
+  # With worker pools on the Service Bus binding, every publisher (ca-api and each pool) sends a
+  # job's signal to the queue of the pool that runs it, and each pool receives on its own
+  # (ADR 0102 A3). The template is the one the pool queues are named from, above.
+  # MASTERLY_SERVICEBUS_QUEUE stays: it names masterly-jobs, which the module keeps.
+  worker_pools_servicebus_env = var.enable_service_bus && local.worker_pools_enabled ? {
+    MASTERLY_SERVICEBUS_QUEUE_PER_POOL = "true"
+    MASTERLY_SERVICEBUS_QUEUE_TEMPLATE = local.servicebus_queue_template
+  } : {}
+
   # Install identity + mode (ADR 0039/0066): org/install ids are cross-checked against
   # the license sub claim in production; allowed_regions gates Environment creation in
   # every mode.
@@ -1370,14 +1413,15 @@ locals {
     # MASTERLY_API_BASE_URL so the two cannot disagree; ca-workers reads it too and ignores it.
     { MASTERLY_DPOP_INTERNAL_ORIGIN = local.api_internal_origin },
     local.servicebus_env,
-    local.acs_email_env,          # ACS endpoint + sender auto-wired when email is enabled (ADR 0040)
-    local.keyvault_env,           # durable secret store when the Key Vault is enabled (ADR 0066)
-    local.redis_env,              # redis session registry when Redis is enabled (ADR 0066)
-    local.entra_auth_env,         # Entra token authentication to Postgres / Redis, empty unless "entra"
-    local.workers_inprocess_env,  # the api hands the loop to ca-workers when enabled (ADR 0066)
-    local.install_credential_env, # the install credential, shared by refresh and telemetry
-    local.telemetry_env,          # usage reporting to the control plane, off unless configured
-    local.license_refresh_env,    # daily licence refresh from the control plane (ADR 0074), off unless configured
+    local.worker_pools_servicebus_env, # per-pool queues (ADR 0102 A3), empty unless pools run on Service Bus
+    local.acs_email_env,               # ACS endpoint + sender auto-wired when email is enabled (ADR 0040)
+    local.keyvault_env,                # durable secret store when the Key Vault is enabled (ADR 0066)
+    local.redis_env,                   # redis session registry when Redis is enabled (ADR 0066)
+    local.entra_auth_env,              # Entra token authentication to Postgres / Redis, empty unless "entra"
+    local.workers_inprocess_env,       # the api hands the loop to ca-workers when enabled (ADR 0066)
+    local.install_credential_env,      # the install credential, shared by refresh and telemetry
+    local.telemetry_env,               # usage reporting to the control plane, off unless configured
+    local.license_refresh_env,         # daily licence refresh from the control plane (ADR 0074), off unless configured
     # The license verification key (ADR 0013) is public material — plain env.
     var.license_public_jwk != null ? { MASTERLY_LICENSE_PUBLIC_JWK = var.license_public_jwk } : {},
     # The backup horizon an erasure's completion record states (ADR 0081): how long a
@@ -1838,10 +1882,14 @@ module "api" {
     azurerm_role_assignment.delivery_kv_reader,
     azurerm_role_assignment.sb_sender,
     azurerm_role_assignment.sb_receiver,
+    # With worker pools on Service Bus the api sends to the pools' queues, which its env names by
+    # template rather than by reference: they exist before a revision publishes to them.
+    azurerm_servicebus_queue.worker_pool,
     # On "entra" the api authenticates as its identity at boot, so the database role and the
     # Redis access policy must exist before a revision starts. On an install where ca-workers
-    # moves to its own identity, the same edges make Terraform destroy sb_receiver only after this
-    # app's update, and on one moving to migrations = "job" the apps administrator too: keep them.
+    # moves to its own identity, or worker pools take the job loop over, the same edges make
+    # Terraform destroy sb_receiver only after this app's update, and on one moving to
+    # migrations = "job" the apps administrator too: keep them.
     azurerm_postgresql_flexible_server_active_directory_administrator.apps,
     azurerm_managed_redis_access_policy_assignment.apps,
     azurerm_redis_cache_access_policy_assignment.apps,

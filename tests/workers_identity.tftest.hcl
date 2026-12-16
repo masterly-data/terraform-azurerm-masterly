@@ -1217,6 +1217,26 @@ run "start_on_entra_plans_with_an_api_image_at_its_floor" {
     )
     error_message = "api v0.147.0 must meet the floor of \"start\" on entra with ca-workers, which must be named as its reason."
   }
+
+  # A passing configured-image floor does not establish the running image: the app module ignores
+  # image drift. Keep the rollout prerequisite in every upgrade entry point, including release notes.
+  assert {
+    condition = alltrue(flatten([
+      for doc in [
+        "docs/identity.md",
+        "docs/data-plane.md",
+        fileexists("${path.module}/changelog.d/workers-role-at-start.md") ? "changelog.d/workers-role-at-start.md" : "CHANGELOG.md",
+        ] : [
+        for prerequisite in [
+          "Before applying the identity transition, deploy api v${local.api_image_floor} or later",
+          "through the install's image rollout/CD process.",
+          "Verify that the active `ca-api` revision is running that supported image and has started successfully.",
+          "The image floor checks the configured reference; it neither upgrades nor verifies the running image",
+        ] : strcontains(replace(file("${path.module}/${doc}"), "/\\s+/", " "), prerequisite)
+      ]
+    ]))
+    error_message = "Start+Entra upgrade instructions must require deploying and verifying the supported running API before applying the identity transition, and explain that the configured-image floor does neither."
+  }
 }
 
 # A reference with no readable tag on that shape warns, naming the role's floor, rather than

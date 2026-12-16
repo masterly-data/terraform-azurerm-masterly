@@ -137,7 +137,7 @@ variable "worker_pools" {
   }))
   default     = {}
   nullable    = false
-  description = "Worker pools (ADR 0102, ADR 0120 §6): one Container App, ca-workers-<pool>, per entry, each running as its own identity, id-<prefix>-workers-<pool>, in the environment ca-workers would use (workers_environment). Keys: \"core\" and \"integration\". Off by default ({}), and not for use on a live install yet: pools take over the job loop from ca-api (MASTERLY_INPROCESS_WORKER=false) in place of ca-workers, on the polling binding only, and the application release that runs them is not yet verified. image defaults to the api image, command to [\"python\", \"-m\", \"masterly_app.apps.worker_<pool>\"]; min_replicas, max_replicas, cpu and memory size the app as app_resources does (1 vCPU : 2 GiB). Each pool's identity gets AcrPull on acr_id, Key Vault Secrets User on the main vault and its Redis access policy; core also gets the signing keys role on the main and audit vaults, and integration the ACS email sender role and the delivery secrets reader role (getSecret alone) on the delivery vault, on which core gets nothing. No pool gets the app secrets role or any Service Bus role. The plan refuses worker_pools with enable_workers, with enable_service_bus, with database_auth = \"entra\" on the starter server, and without enable_key_vault; a pool with max_replicas below min_replicas; min_replicas below 1 in mode=production; and any other key. See docs/scaling.md, \"Worker pools\"."
+  description = "Worker pools (ADR 0102, ADR 0120 §6): one Container App, ca-workers-<pool>, per entry, each running as its own identity, id-<prefix>-workers-<pool>, in the environment ca-workers would use (workers_environment). Keys: \"core\" and \"integration\". Off by default ({}), and not for use on a live install yet: pools take over the job loop from ca-api (MASTERLY_INPROCESS_WORKER=false) in place of ca-workers, and the application release that runs them is not yet verified. image defaults to the api image, command to [\"python\", \"-m\", \"masterly_app.apps.worker_<pool>\"]; min_replicas, max_replicas, cpu and memory size the app as app_resources does (1 vCPU : 2 GiB). Each pool's identity gets AcrPull on acr_id, Key Vault Secrets User on the main vault and its Redis access policy; core also gets the signing keys role on the main and audit vaults, and integration the ACS email sender role and the delivery secrets reader role (getSecret alone) on the delivery vault, on which core gets nothing. No pool gets the app secrets role. With enable_service_bus = true each pool gets its own queue, masterly-jobs-<pool>-continuous_worker, Azure Service Bus Data Receiver and Data Owner on that queue alone, Data Sender on the namespace, and a scale rule on its queue's length (workers_scale_messages_per_replica); ca-api and every pool then route each job's signal to its pool's queue (MASTERLY_SERVICEBUS_QUEUE_PER_POOL). On the polling binding a pool gets no queue, Service Bus role or scale rule. The plan refuses worker_pools with enable_workers, with database_auth = \"entra\" on the starter server, and without enable_key_vault; a pool with max_replicas below min_replicas; min_replicas below 1 in mode=production; and any other key. See docs/scaling.md, \"Worker pools\"."
 
   validation {
     condition     = alltrue([for pool in keys(var.worker_pools) : contains(["core", "integration"], pool)])
@@ -150,16 +150,12 @@ variable "worker_pools" {
   }
 
   # As workers_min_replicas: a pool has no ingress and, on the polling binding, no scale rule, so
-  # nothing wakes it from zero and every queued job would wait.
+  # nothing wakes it from zero and every queued job would wait. On the Service Bus binding a pool
+  # scales on its own queue, but whether that rule alone wakes it from zero is not yet verified on a
+  # live install, so the rule holds on both bindings.
   validation {
     condition     = var.mode != "production" || alltrue([for pool in values(var.worker_pools) : pool.min_replicas >= 1])
-    error_message = "mode=production requires each worker pool's min_replicas >= 1 — a pool has no ingress and no scale rule, so nothing wakes it from zero and every queued job would wait indefinitely."
-  }
-
-  # Polling binding only: per-pool queues, their grants and scale rules are not in this release.
-  validation {
-    condition     = length(var.worker_pools) == 0 || !var.enable_service_bus
-    error_message = "worker_pools cannot be used with enable_service_bus = true yet: the pools run on the polling binding only, and get no Service Bus queue, grant or scale rule. Set enable_service_bus = false, or keep ca-workers (enable_workers = true, worker_pools = {})."
+    error_message = "mode=production requires each worker pool's min_replicas >= 1 — a pool has no ingress, and on the polling binding no scale rule, so nothing would wake it from zero and every queued job would wait indefinitely."
   }
 
   # The migrate job creates Postgres login roles for ca-api and ca-workers only (migrate.tf), so a
@@ -424,8 +420,10 @@ output "workers_app_name" {
 # --- Worker pools (ADR 0102 A1, ADR 0120 §6) ------------------------------------------------------
 #
 # One Container App and one identity per pool, each with its own row of grants, in place of
-# ca-workers. Off by default: with worker_pools = {} nothing below plans. Polling binding only, and
-# no pool has alerts of its own yet (diagnostics.tf watches ca-workers).
+# ca-workers. Off by default: with worker_pools = {} nothing below plans. On the Service Bus binding
+# each pool also has its own queue (main.tf), receives and scales on it alone, and its queue has a
+# dead-letter alert (diagnostics.tf); no pool has an app alert of its own yet (diagnostics.tf
+# watches ca-workers).
 
 locals {
   worker_pools_enabled = length(var.worker_pools) > 0
@@ -458,7 +456,9 @@ module "worker_pool_identity" {
 # Key Vault Secrets User on the main vault and the Redis access policy for every pool; the signing
 # keys role on the main and audit vaults for core alone; the ACS email sender role and the delivery
 # vault's reader role for integration alone, so the core pool holds nothing on the delivery vault
-# (ADR 0120 §6). The switches are known at plan; the refusals on worker_pools guarantee the vault.
+# (ADR 0120 §6). On the Service Bus binding, Data Receiver and Data Owner on the pool's own queue
+# alone and Data Sender on the namespace (ADR 0102 §1, A3). The switches are known at plan; the
+# refusals on worker_pools guarantee the vault.
 module "worker_pool_grants" {
   source   = "./modules/worker-pool-grants"
   for_each = local.worker_pools_planned
@@ -492,6 +492,10 @@ module "worker_pool_grants" {
   managed_redis_id = local.redis_entra && local.use_managed_redis ? azurerm_managed_redis.this[0].id : null
   legacy_redis     = local.redis_entra && local.use_legacy_redis
   redis_cache_id   = local.redis_entra && local.use_legacy_redis ? azurerm_redis_cache.this[0].id : null
+
+  service_bus              = var.enable_service_bus
+  service_bus_namespace_id = var.enable_service_bus ? azurerm_servicebus_namespace.this[0].id : null
+  service_bus_queue_id     = var.enable_service_bus ? azurerm_servicebus_queue.worker_pool[each.key].id : null
 }
 
 module "worker_pool" {
@@ -523,6 +527,21 @@ module "worker_pool" {
 
   termination_grace_period_seconds = var.workers_termination_grace_period_seconds
 
+  # On the Service Bus binding, KEDA's Service Bus scaler on the pool's own queue, authenticated as
+  # the pool's own identity (the namespace refuses SAS), which holds Data Owner on that queue alone
+  # (modules/worker-pool-grants), as ca-workers' jobs-queue rule above. No CPU rule: a pool's
+  # target is its queue's length. On the polling binding a pool has no scale rule.
+  custom_scale_rules = var.enable_service_bus ? [{
+    name             = "pool-queue"
+    custom_rule_type = "azure-servicebus"
+    metadata = {
+      namespace    = azurerm_servicebus_namespace.this[0].name
+      queueName    = azurerm_servicebus_queue.worker_pool[each.key].name
+      messageCount = tostring(var.workers_scale_messages_per_replica)
+    }
+    identity_id = module.worker_pool_identity[each.key].id
+  }] : []
+
   # ca-workers' env contract, with the pool's own AZURE_CLIENT_ID (worker_pools_env, main.tf), and
   # its secrets: the backend_* set, so the masterly_workers DSNs where the app roles exist. Core
   # alone carries the install credential (its client id, the telemetry and licence-refresh URLs,
@@ -537,7 +556,8 @@ module "worker_pool" {
 
   tags = local.tags
 
-  # module.workers' list, the pools' own move wait (environment.tf), and the pool's own grants.
+  # module.workers' list, the pools' own move wait (environment.tf), and the pool's own grants and
+  # queue: its scale rule authenticates with its Data Owner grant, which must exist first.
   depends_on = [
     azurerm_postgresql_flexible_server_configuration.pgbouncer,
     azurerm_network_security_group.private_endpoints,
@@ -579,6 +599,7 @@ module "worker_pool" {
     time_sleep.environment_move["workers"],
     time_sleep.environment_move["worker_pools"],
     module.worker_pool_grants,
+    azurerm_servicebus_queue.worker_pool,
   ]
 }
 
