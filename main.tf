@@ -1827,7 +1827,8 @@ module "api" {
     # at the same address (keyvault.tf), so this app is updated only after the new grant exists.
     azurerm_role_assignment.kv_signing_key_reader,
     # Its read of the audit checkpoint key and head (keyvault.tf, the audit vault), and the signing
-    # keys grant there where ca-workers runs as the apps identity.
+    # keys grant there, which ca-workers needed while it ran as the apps identity with the vault and
+    # which has no instance now (keyvault.tf).
     azurerm_role_assignment.audit_kv_signing_key_reader,
     azurerm_role_assignment.audit_kv_head_reader,
     azurerm_role_assignment.audit_kv_signing_keys,

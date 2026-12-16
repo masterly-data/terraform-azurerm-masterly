@@ -376,7 +376,9 @@ module "workers" {
     azurerm_postgresql_flexible_server_active_directory_administrator.apps,
     azurerm_managed_redis_access_policy_assignment.apps,
     azurerm_redis_cache_access_policy_assignment.apps,
-    # Where ca-workers runs as the apps identity, the signing keys grant it creates and signs with.
+    # Where ca-workers ran as the apps identity with the vault, the signing keys grant it created
+    # and signed with. It has no instance now (keyvault.tf); the edge stays, with the two below, so
+    # that an upgrade from that shape removes each grant only after this app's update.
     azurerm_role_assignment.kv_signing_keys,
     # The same on the audit vault (keyvault.tf), for the audit checkpoint key and head.
     azurerm_role_assignment.audit_kv_signing_keys,

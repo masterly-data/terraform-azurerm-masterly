@@ -359,7 +359,9 @@ runs `"job"` on the starter server on this version (see the upgrade note below).
 and the apps signing in as them, are a minor release under ADR 0062: new resources, secrets, job env and one output (`workers_identity_principal_id`), no new
 input, nothing renamed or removed. Removing the apps identity's administrator, Receiver and scaler
 grant under `"job"` is a later minor release under ADR 0062 too: no input or output changes.
-No app changes database role while `migrations` stays `"start"` or on BYO-DB.
+No app changes database role while `migrations` stays `"start"` or on BYO-DB, except `ca-workers`
+on `"start"` with `database_auth = "entra"` on the starter server, which signs in as
+`masterly_workers` there too (above).
 
 **BYO-DB.** `external_database_admin_url` (sensitive, optional) is a DSN to your database for a
 role allowed to migrate and create databases. It stays in the ACA job's own secret even with

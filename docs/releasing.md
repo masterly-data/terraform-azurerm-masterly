@@ -248,7 +248,27 @@ applied from the candidate:
    as the new identity, and on the Service Bus binding the scaler still reads the queue. Email
    and Redis work as the new identity.
 5. **The shapes that do not move plan no change from this.** The same candidate against an install
-   on `"start"` with `database_auth = "entra"` shows no identity, grant or env change.
+   on `"start"` with `database_auth = "entra"` showed no identity, grant or env change in 0.24.0.
+   That shape moves in a later release; the next list covers it.
+
+**`ca-workers` on its own identity with `migrations = "start"` on `database_auth = "entra"`**
+(MAS-4510; `changelog.d/workers-role-at-start.md` until the release folds it). Before the release
+that carries it ships, on a live install on that shape with `ca-workers` on:
+
+1. **The floor names the right backend release.** The backend release that folded
+   `changelog.d/api-workers-role.md` (ca-api grants the workers role on every Environment's
+   database) is v0.147.0, or `api_image_workers_role_floor` (identity.tf) is corrected to it, and
+   the channel's api image in `MANIFEST.json` is that release or later. With an older channel
+   image the plan refuses every install on this shape that leaves `api_image` unset.
+2. **The plan moves only `ca-workers`' identity and role.** It creates `id-<prefix>-workers`, its
+   grants and `workers-database-url`, updates `ca-api` in place with `MASTERLY_API_WORKERS_ROLE`
+   and `MASTERLY_API_WORKERS_ROLE_OBJECT_ID` only, updates `ca-workers` in place (identity, DSN
+   references, `AZURE_CLIENT_ID`, `MASTERLY_MIGRATIONS=job`), and removes the grants
+   `id-<prefix>-apps` held only for `ca-workers`. The apps' Entra administrator does not change,
+   and no administrator names `id-<prefix>-workers`.
+3. **`ca-workers` signs in after `ca-api`'s new revision has started.** Note whether a
+   `ca-workers` replica restarted before the role existed, and that a job queued before the apply
+   and one queued after it both run, in the control plane and in an Environment's database.
 
 **Removing the apps' Postgres Entra administrator** (MAS-4061; in 0.24.0 in the
 [changelog](../CHANGELOG.md)). The changelog and "The migrate job" in docs/data-plane.md promised this was

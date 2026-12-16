@@ -565,9 +565,10 @@ resource "azurerm_role_assignment" "audit_kv_head_reader" {
 # The core pool's signing keys grant, as on the main vault: the apps identity where ca-workers runs
 # as it, which would give ca-api the five actions on this vault too, and ca-workers' own identity
 # where it has one. With the vault ca-workers now always has one, so the apps identity's grant has
-# no instance and stays only so that an upgrade from the last shared shape removes it. The vault is refused without a workers process
-# (enable_workers' validations), so the checkpoint signer never runs in ca-api's in-process loop,
-# and ca-api's own identity gets no signing grant here unless ca-workers runs as it.
+# no instance and stays only so that an upgrade from the last shared shape removes it. The vault is
+# refused without a workers process (enable_workers' validations), so the checkpoint signer never
+# runs in ca-api's in-process loop, and ca-api's own identity gets no signing grant here unless
+# ca-workers runs as it.
 resource "azurerm_role_assignment" "audit_kv_signing_keys" {
   count = var.enable_key_vault && var.enable_workers && !local.workers_own_identity ? 1 : 0
 

@@ -252,6 +252,65 @@ run "start_on_entra_moves_ca_workers_on_managed_redis" {
   }
 }
 
+# The same move on Azure Cache for Redis: the earlier run's literals, with the new owner of each
+# grant and a Redis policy for each identity.
+run "start_on_entra_moves_ca_workers_on_azure_cache_for_redis" {
+  command = apply
+
+  # migrations = "start" in production plans, with the check's warning (migrate.tf).
+  expect_failures = [check.production_migrations_at_start, check.builtin_auth_opted_out_in_production]
+
+  variables {
+    database_auth  = "entra"
+    redis_offering = "cache"
+    api_image      = "masterly.azurecr.io/release/api:v0.147.0"
+  }
+
+  assert {
+    condition = toset([
+      for ra in concat(
+        azurerm_role_assignment.acr_pull, azurerm_role_assignment.acr_pull_frontend, azurerm_role_assignment.acr_pull_migrate, azurerm_role_assignment.acr_pull_workers,
+        azurerm_role_assignment.sb_sender, azurerm_role_assignment.sb_receiver, azurerm_role_assignment.sb_sender_workers, azurerm_role_assignment.sb_receiver_workers,
+        azurerm_role_assignment.sb_scaler, azurerm_role_assignment.sb_scaler_workers, azurerm_role_assignment.acs_email_sender, azurerm_role_assignment.acs_email_sender_workers,
+        azurerm_role_assignment.kv_app_secrets, azurerm_role_assignment.kv_signing_key_reader, azurerm_role_assignment.kv_signing_keys, azurerm_role_assignment.kv_app_secrets_workers, azurerm_role_assignment.kv_signing_keys_workers,
+      ) : "${ra.principal_id}|${ra.role_definition_name}|${ra.role_definition_id}"
+      ]) == toset([
+      "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa|AcrPull|(assigned by name)",
+      "ffffffff-ffff-ffff-ffff-ffffffffffff|AcrPull|(assigned by name)",
+      "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb|AcrPull|(assigned by name)",
+      "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa|Azure Service Bus Data Sender|(assigned by name)",
+      "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb|Azure Service Bus Data Sender|(assigned by name)",
+      "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb|Azure Service Bus Data Receiver|(assigned by name)",
+      "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb|Azure Service Bus Data Owner|(assigned by name)",
+      "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa|(assigned by id)|${azurerm_role_definition.acs_email_sender[0].role_definition_resource_id}",
+      "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb|(assigned by id)|${azurerm_role_definition.acs_email_sender[0].role_definition_resource_id}",
+      "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa|(assigned by id)|${azurerm_role_definition.app_secrets[0].role_definition_resource_id}",
+      "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb|(assigned by id)|${azurerm_role_definition.app_secrets[0].role_definition_resource_id}",
+      "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa|(assigned by id)|${azurerm_role_definition.signing_key_reader[0].role_definition_resource_id}",
+      "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb|(assigned by id)|${azurerm_role_definition.signing_keys[0].role_definition_resource_id}",
+    ])
+    error_message = "On start with entra on Azure Cache for Redis the apps identity must keep ca-api's backend grants alone, and id-<prefix>-workers hold exactly its \"job\" grants."
+  }
+
+  assert {
+    condition = (
+      length(module.workers_identity) == 1 &&
+      length(azurerm_redis_cache_access_policy_assignment.apps) == 1 &&
+      azurerm_redis_cache_access_policy_assignment.apps[0].object_id == "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa" &&
+      length(azurerm_redis_cache_access_policy_assignment.workers) == 1 &&
+      azurerm_redis_cache_access_policy_assignment.workers[0].object_id == "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb" &&
+      length(azurerm_managed_redis_access_policy_assignment.apps) + length(azurerm_managed_redis_access_policy_assignment.workers) == 0 &&
+      module.workers[0].user_assigned_identity_ids == tolist([module.workers_identity[0].id]) &&
+      module.api.user_assigned_identity_ids == tolist([module.apps_identity.id]) &&
+      length(local.api_vault_secret_refs) > 0 &&
+      alltrue([for ref in values(local.api_vault_secret_refs) : ref.identity_id == module.apps_identity.id]) &&
+      local.api_env["AZURE_CLIENT_ID"] == "aaaaaaaa-aaaa-aaaa-aaaa-cccccccccccc" &&
+      local.workers_env["AZURE_CLIENT_ID"] == "bbbbbbbb-bbbb-bbbb-bbbb-cccccccccccc"
+    )
+    error_message = "On start with entra on Azure Cache for Redis, ca-workers must run as id-<prefix>-workers with its own Redis policy, and ca-api stay on the apps identity and its policy."
+  }
+}
+
 # No ca-workers: the api runs the loop in-process, which only demo without the vault allows
 # (workers.tf: the vault needs a workers process, and production needs ca-workers or the pools).
 run "no_workers_is_unchanged_on_password" {
