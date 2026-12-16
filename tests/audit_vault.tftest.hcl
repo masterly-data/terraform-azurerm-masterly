@@ -547,6 +547,18 @@ run "audit_vault_start_on_entra_keeps_ca_api_to_the_two_reads" {
     error_message = "On start with entra, the signing keys role on the audit vault must go to id-<prefix>-workers, never the apps identity."
   }
 
+  # The workers identity's signing keys role retains exactly these five actions.
+  assert {
+    condition = toset(azurerm_role_definition.signing_keys[0].permissions[0].data_actions) == toset([
+      "Microsoft.KeyVault/vaults/keys/create/action",
+      "Microsoft.KeyVault/vaults/keys/read",
+      "Microsoft.KeyVault/vaults/keys/sign/action",
+      "Microsoft.KeyVault/vaults/secrets/getSecret/action",
+      "Microsoft.KeyVault/vaults/secrets/setSecret/action",
+    ])
+    error_message = "On start with entra, the workers identity's role on the audit vault must be the signing keys role's five actions."
+  }
+
   # Its roles there, and no one else's: ca-api's identity holds the two reads alone.
   assert {
     condition = (
