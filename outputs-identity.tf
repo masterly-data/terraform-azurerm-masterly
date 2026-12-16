@@ -58,12 +58,15 @@ output "identities" {
     apps     = { id = module.apps_identity.id, name = module.apps_identity.name, principal_id = module.apps_identity.principal_id, client_id = module.apps_identity.client_id }
     frontend = { id = module.frontend_identity.id, name = module.frontend_identity.name, principal_id = module.frontend_identity.principal_id, client_id = module.frontend_identity.client_id }
     migrate  = one([for i in module.migrate_identity : { id = i.id, name = i.name, principal_id = i.principal_id, client_id = i.client_id }])
-    workers  = one([for i in module.workers_identity : { id = i.id, name = i.name, principal_id = i.principal_id, client_id = i.client_id }])
-    serve    = one([for i in module.serve_identity : { id = i.id, name = i.name, principal_id = i.principal_id, client_id = i.client_id }])
-    edge     = one([for i in module.edge_identity : { id = i.id, name = i.name, principal_id = i.principal_id, client_id = i.client_id }])
+    # ca-workers' runtime identity only: module.workers_identity also exists for the migrate job's
+    # database role where ca-workers does not run, or runs as the apps identity (workers.tf,
+    # workers_identity_id), and a grant to it there would reach nothing ca-workers uses.
+    workers = local.workers_own_identity ? { id = module.workers_identity[0].id, name = module.workers_identity[0].name, principal_id = module.workers_identity[0].principal_id, client_id = module.workers_identity[0].client_id } : null
+    serve   = one([for i in module.serve_identity : { id = i.id, name = i.name, principal_id = i.principal_id, client_id = i.client_id }])
+    edge    = one([for i in module.edge_identity : { id = i.id, name = i.name, principal_id = i.principal_id, client_id = i.client_id }])
     worker_pools = {
       for pool, i in module.worker_pool_identity : pool => { id = i.id, name = i.name, principal_id = i.principal_id, client_id = i.client_id }
     }
   }
-  description = "The install's user-assigned managed identities, each as id (resource ID), name, principal_id (object id) and client_id: apps (ca-api, id-<prefix>-apps), frontend (ca-frontend), migrate (caj-migrate, with migrations = \"job\"), workers (ca-workers' own identity, where it has one), serve (ca-serve, with mode = \"production\"), edge (ca-edge, with edge set), and worker_pools, a map of each pool's identity keyed by pool name (empty with worker_pools = {}). A role's value is null where the module creates no identity for it. For granting an identity a role on a resource your configuration owns, or federating it, without looking it up by name. Identifiers, not credentials: none of them lets anyone act as the identity. The *_identity_principal_id and *_identity_client_id outputs are unchanged."
+  description = "The install's user-assigned managed identities, each as id (resource ID), name, principal_id (object id) and client_id: apps (ca-api, id-<prefix>-apps), frontend (ca-frontend), migrate (caj-migrate, with migrations = \"job\"), workers (the identity ca-workers runs as, where that is its own; null where ca-workers does not run or runs as the apps identity, even where id-<prefix>-workers exists for the migrate job's database role), serve (ca-serve, with mode = \"production\"), edge (ca-edge, with edge set), and worker_pools, a map of each pool's identity keyed by pool name (empty with worker_pools = {}). A role's value is null where the module creates no identity for it. For granting an identity a role on a resource your configuration owns, or federating it, without looking it up by name. Identifiers, not credentials: none of them lets anyone act as the identity. The *_identity_principal_id and *_identity_client_id outputs are unchanged."
 }

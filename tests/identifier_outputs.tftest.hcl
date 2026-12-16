@@ -22,7 +22,8 @@ mock_provider "time" {
 }
 
 # A distinct id, name, principal and client id for each identity, so an output wired to the wrong
-# identity fails. The worker pools' module is one override for every pool.
+# identity fails. The worker pools' identities are not overridden: their names are known at plan and
+# differ per pool, so a pool wired to another pool's identity fails on its name.
 override_module {
   target  = module.apps_identity
   outputs = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-aca/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-masterly-apps", principal_id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", client_id = "aaaaaaaa-aaaa-aaaa-aaaa-cccccccccccc", tenant_id = "00000000-0000-0000-0000-000000000000", name = "id-masterly-apps" }
@@ -51,11 +52,6 @@ override_module {
 override_module {
   target  = module.edge_identity
   outputs = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-aca/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-masterly-edge", principal_id = "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee", client_id = "eeeeeeee-eeee-eeee-eeee-cccccccccccc", tenant_id = "00000000-0000-0000-0000-000000000000", name = "id-masterly-edge" }
-}
-
-override_module {
-  target  = module.worker_pool_identity
-  outputs = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-aca/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-masterly-workers-pool", principal_id = "99999999-9999-9999-9999-999999999999", client_id = "99999999-9999-9999-9999-cccccccccccc", tenant_id = "00000000-0000-0000-0000-000000000000", name = "id-masterly-workers-pool" }
 }
 
 # The ACS resources' IDs are parsed by the provider; the role assignment needs only the scope.
@@ -182,22 +178,108 @@ run "identities_null_where_the_module_creates_none" {
       output.identities.migrate == null &&
       output.identities.serve == null &&
       output.identities.edge == null &&
+      output.identities.workers == null &&
       output.identities.apps != null &&
       output.identities.frontend != null
     )
-    error_message = "In demo without the migrate job and without edge, identities.migrate, .serve and .edge must be null, and .apps and .frontend set."
+    error_message = "In demo without the migrate job, ca-workers and edge, identities.migrate, .workers, .serve and .edge must be null, and .apps and .frontend set."
   }
 
   assert {
     condition = (
       keys(output.identities.worker_pools) == ["core", "integration"] &&
-      alltrue([
-        for pool, v in output.identities.worker_pools :
-        v == { id = module.worker_pool_identity[pool].id, name = module.worker_pool_identity[pool].name, principal_id = module.worker_pool_identity[pool].principal_id, client_id = module.worker_pool_identity[pool].client_id }
-      ])
+      output.identities.worker_pools.core.name == "id-masterly-workers-core" &&
+      output.identities.worker_pools.integration.name == "id-masterly-workers-integration"
     )
-    error_message = "identities.worker_pools must have one entry per pool, keyed by pool name, each equal to that pool's identity module."
+    error_message = "identities.worker_pools must have one entry per pool, keyed by pool name, each that pool's own identity."
   }
+}
+
+# The workers identity exists for the migrate job's database role while ca-workers does not run:
+# identities.workers is null, since no grant to it would reach ca-workers.
+run "identities_workers_null_where_ca_workers_does_not_run_as_it" {
+  command = plan
+
+  variables {
+    mode                           = "production"
+    identity_binding               = "oidc"
+    oidc_allowed_issuers           = "https://login.microsoftonline.com/aaa/v2.0"
+    oidc_audience                  = "api-client-id"
+    oidc_jwks_uri                  = "https://login.microsoftonline.com/organizations/discovery/v2.0/keys"
+    oidc_client_id                 = "bff-client-id"
+    oidc_client_secret             = "test-only"
+    oidc_authority                 = "https://login.microsoftonline.com/organizations/v2.0"
+    oidc_redirect_uri              = "https://app.example.com/api/auth/callback"
+    license_token                  = "eyJ.fake.jwt"
+    license_public_jwk             = jsonencode({ kty = "EC" })
+    initial_owner_email            = "owner@example.com"
+    enable_key_vault               = true
+    enable_redis                   = true
+    redis_offering                 = "managed"
+    redis_auth                     = "entra"
+    enable_service_bus             = true
+    servicebus_sku                 = "Standard"
+    api_max_replicas               = 2
+    postgres_sku_name              = "GP_Standard_D2ds_v5"
+    postgres_zone_redundant_ha     = true
+    postgres_backup_retention_days = 14
+    migrations                     = "job"
+    enable_workers                 = false
+    database_auth                  = "password"
+    worker_pools = {
+      core = { min_replicas = 1, max_replicas = 1, cpu = 0.5, memory = "1Gi" }
+    }
+  }
+
+  assert {
+    condition     = length(module.workers_identity) == 1 && output.identities.workers == null
+    error_message = "With id-<prefix>-workers created for the migrate job alone, identities.workers must be null: ca-workers does not run as it."
+  }
+
+  expect_failures = [check.builtin_auth_opted_out_in_production]
+}
+
+# ca-workers on its own identity: identities.workers is that identity, the one ca-workers runs as.
+run "identities_workers_is_what_ca_workers_runs_as" {
+  command = plan
+
+  variables {
+    mode                           = "production"
+    identity_binding               = "oidc"
+    oidc_allowed_issuers           = "https://login.microsoftonline.com/aaa/v2.0"
+    oidc_audience                  = "api-client-id"
+    oidc_jwks_uri                  = "https://login.microsoftonline.com/organizations/discovery/v2.0/keys"
+    oidc_client_id                 = "bff-client-id"
+    oidc_client_secret             = "test-only"
+    oidc_authority                 = "https://login.microsoftonline.com/organizations/v2.0"
+    oidc_redirect_uri              = "https://app.example.com/api/auth/callback"
+    license_token                  = "eyJ.fake.jwt"
+    license_public_jwk             = jsonencode({ kty = "EC" })
+    initial_owner_email            = "owner@example.com"
+    enable_key_vault               = true
+    enable_redis                   = true
+    redis_offering                 = "managed"
+    redis_auth                     = "entra"
+    enable_service_bus             = true
+    servicebus_sku                 = "Standard"
+    api_max_replicas               = 2
+    postgres_sku_name              = "GP_Standard_D2ds_v5"
+    postgres_zone_redundant_ha     = true
+    postgres_backup_retention_days = 14
+    migrations                     = "job"
+    enable_workers                 = true
+  }
+
+  assert {
+    condition = (
+      output.identities.workers == { id = module.workers_identity[0].id, name = module.workers_identity[0].name, principal_id = module.workers_identity[0].principal_id, client_id = module.workers_identity[0].client_id } &&
+      contains(module.workers[0].user_assigned_identity_ids, output.identities.workers.id) &&
+      !contains(module.workers[0].user_assigned_identity_ids, module.apps_identity.id)
+    )
+    error_message = "identities.workers must be the identity ca-workers runs as."
+  }
+
+  expect_failures = [check.builtin_auth_opted_out_in_production]
 }
 
 run "key_vault_id_null_without_the_vault" {

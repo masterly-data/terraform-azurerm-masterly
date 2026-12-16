@@ -206,7 +206,8 @@ images — `DEMO_RG`, `DEMO_APP_API`, `DEMO_APP_FRONTEND` in the demo case), and
 `workers_identity_principal_id` / `serve_identity_principal_id` / `serve_identity_client_id` for
 out-of-band role grants. `identities` gathers every role's identity in one map (`apps`, `frontend`,
 `migrate`, `workers`, `serve`, `edge`, and `worker_pools` keyed by pool), each with its resource
-`id`, `name`, `principal_id` and `client_id`, and null where the install has no such identity.
+`id`, `name`, `principal_id` and `client_id`: a role is null where the install has no identity it
+runs as (`workers` is null unless `ca-workers` runs as its own), and `worker_pools` is `{}` without pools.
 `key_vault_id` and `virtual_network_id` give the main Key Vault's and the VNet's resource ids, for
 a configuration of your own that writes secrets into the vault or peers a hub to the install.
 All three carry identifiers only. Each role runs as its own identity (ADR 0120 §6):
