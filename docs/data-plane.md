@@ -270,8 +270,8 @@ also creates two DML-only login roles, `masterly_api` for `ca-api` and `masterly
 `ca-workers`, and re-applies their grants on each run. It never alters a role that already exists.
 Where `ca-serve` exists it creates two more, `masterly_serve` (read-only) and
 `masterly_serve_audit` (`INSERT` only on `audit_events`, `audit_event_scopes` and `dbu_events`),
-from api v0.146.0 (see "`ca-serve`'s roles" below). The job carries `MASTERLY_MIGRATE_API_ROLE` and `MASTERLY_MIGRATE_WORKERS_ROLE` (the names), and
-how each role signs in:
+from api v0.146.0 (see "`ca-serve`'s roles" below). The job carries `MASTERLY_MIGRATE_API_ROLE` and
+`MASTERLY_MIGRATE_WORKERS_ROLE` (the names), and how each role signs in:
 
 - on `database_auth = "entra"`, `MASTERLY_MIGRATE_API_ROLE_OBJECT_ID` (the `id-<prefix>-apps`
   object id) and `MASTERLY_MIGRATE_WORKERS_ROLE_OBJECT_ID` (the object id of `id-<prefix>-workers`,

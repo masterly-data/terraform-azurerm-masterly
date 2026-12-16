@@ -205,7 +205,8 @@ images — `DEMO_RG`, `DEMO_APP_API`, `DEMO_APP_FRONTEND` in the demo case), and
 `apps_identity_client_id` / `frontend_identity_principal_id` / `migrate_identity_principal_id` /
 `workers_identity_principal_id` / `serve_identity_principal_id` / `serve_identity_client_id` for
 out-of-band role grants (and `serve_audit_identity_principal_id`, `ca-serve`'s audit identity on
-`database_auth = "entra"` with `migrations = "job"`, which needs no grant). Each role runs as its own identity (ADR 0120 §6):
+`database_auth = "entra"` with `migrations = "job"`, which needs no grant). Each role runs as its
+own identity (ADR 0120 §6):
 `ca-api` as `id-<prefix>-apps`, `ca-frontend` as `id-<prefix>-frontend`, `ca-workers` as
 `id-<prefix>-workers` (except with `migrations = "start"` on `database_auth = "entra"`), and with
 `migrations = "job"` the migrate job as `id-<prefix>-migrate` (see
