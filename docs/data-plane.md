@@ -327,9 +327,13 @@ identity. On `"password"` each URL carries its own role's password, only inside 
 secret, and neither key is set. The job creates these roles from api v0.146.0, the release after
 v0.145.0 that adds the `MASTERLY_MIGRATE_SERVE_*` settings; an older job ignores them and creates
 neither role, so the plan refuses an older tagged `api_image` with a serve image, `"job"` and the
-starter server. On `"entra"`, `ca-serve` also needs a serve image that accepts
-`MASTERLY_DATABASE_AUTH = "entra"` and reads the audit URL (MAS-5674); until then nothing routes to
-`ca-serve` (its gate is unrecorded), so the setting is in place ahead of that image.
+starter server.
+
+`ca-serve` needs the serve image from MAS-5674 to use these settings. On both `"entra"` and
+`"password"`, it needs that image to use the audit URL: an earlier serve image does not read it. On
+`"entra"`, it also needs that image to start: an earlier serve image refuses
+`MASTERLY_DATABASE_AUTH = "entra"`. Nothing routes to `ca-serve` until its gate is recorded, so the
+settings are in place ahead of that image.
 
 | Install shape | `ca-serve`'s database URLs | Identities it attaches |
 |---|---|---|

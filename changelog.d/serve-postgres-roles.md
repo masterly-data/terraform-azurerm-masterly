@@ -5,12 +5,14 @@
   `masterly_serve_audit`, which may only `INSERT` into `audit_events`, `audit_event_scopes` and
   `dbu_events`. `ca-serve` reads its read URL from `MASTERLY_DATABASE_URL` (`serve-database-url`)
   and its audit URL from `MASTERLY_SERVE_AUDIT_DATABASE_URL` (`serve-audit-database-url`). It reads
-  each vault secret through a Key Vault Secrets User grant on that one secret.
+  each vault secret through a Key Vault Secrets User grant on that one secret. On both auth modes,
+  `ca-serve` needs the serve image from MAS-5674 to use the audit URL; an earlier serve image does
+  not read it. Nothing routes to `ca-serve` until its gate is recorded.
   - On `database_auth = "entra"`, `masterly_serve` signs in as `id-<prefix>-serve` and
     `masterly_serve_audit` as a new identity, `id-<prefix>-serve-audit`. The new identity holds no
     Azure role. `ca-serve` attaches it and gets `MASTERLY_DATABASE_AUTH = "entra"` and
-    `MASTERLY_SERVE_AUDIT_CLIENT_ID`. On `"entra"`, `ca-serve` needs a serve image that accepts
-    Entra sign-in to Postgres (MAS-5674). Nothing routes to `ca-serve` until its gate is recorded.
+    `MASTERLY_SERVE_AUDIT_CLIENT_ID`. On `"entra"`, `ca-serve` also needs the MAS-5674 serve image
+    to start; an earlier one refuses Entra sign-in to Postgres.
     A new output, `serve_audit_identity_principal_id`, names the audit identity's object id; it
     needs no grant.
   - On `"password"`, each role has its own generated password in its own vault secret

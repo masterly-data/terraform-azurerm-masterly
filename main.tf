@@ -2019,7 +2019,12 @@ module "serve" {
     azurerm_private_dns_zone_virtual_network_link.key_vault,
     azurerm_role_assignment.kv_secrets_user_serve,
     # Its reads of its two DSN secrets, and, with its roles, the migrate job's execution has
-    # started (migrate.tf), as for ca-api: the job creates the roles its DSNs name.
+    # started (migrate.tf), as for ca-api: the job creates the roles its DSNs name. That holds at
+    # install only. Adding a serve image to an install already on "job", with the api image
+    # unchanged, updates the job's env in place and starts no execution (migrate_start's
+    # replace_triggered_by), so ca-serve's first revision names roles that exist only after the
+    # job's next scheduled run (migrate_job_schedule) or CD's run. Nothing routes to ca-serve
+    # until its gate is recorded.
     azurerm_role_assignment.kv_secrets_user_serve_database,
     azapi_resource_action.migrate_start,
   ]
