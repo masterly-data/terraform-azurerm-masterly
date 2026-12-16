@@ -1752,8 +1752,9 @@ run "retire_with_egress_firewall_routes_the_environment_subnets" {
 
 # The provider's ForceNew and DiffSuppressFunc never run under mock providers, so a plan cannot
 # reproduce the replacement of an environment whose state predates Azure's Consumption profile.
-# Pin the configuration text instead: each environment resource freezes exactly the attributes
-# below, and none of the create-time inputs whose change must still replace the environment.
+# Pin the configuration text instead: aca-env-consumption freezes exactly the attributes below and
+# none of the create-time inputs whose change must still replace the environment, and
+# aca-env-workload-profiles freezes nothing.
 run "aca_environments_ignore_only_the_azure_set_resource_group" {
   command = plan
 
@@ -1775,21 +1776,19 @@ run "aca_environments_ignore_only_the_azure_set_resource_group" {
   }
 
   assert {
-    condition = jsonencode([
-      for s in split(",", regex(
-        "ignore_changes\\s*=\\s*\\[([^\\]]*)\\]",
-        regex(
-          "(?s)resource \"azurerm_container_app_environment\" \"this\" \\{(.*?)\\n\\}",
-          replace(file("${path.module}/modules/aca-env-workload-profiles/main.tf"), "/#[^\\n]*/", "")
-        )[0]
-      )[0]) : trimspace(s)
-    ]) == jsonencode(["infrastructure_resource_group_name"])
-    error_message = "aca-env-workload-profiles' environment must have exactly ignore_changes = [infrastructure_resource_group_name], and must not ignore workload_profile, which it declares."
+    condition = !can(regex(
+      "ignore_changes",
+      regex(
+        "(?s)resource \"azurerm_container_app_environment\" \"this\" \\{(.*?)\\n\\}",
+        replace(file("${path.module}/modules/aca-env-workload-profiles/main.tf"), "/#[^\\n]*/", "")
+      )[0]
+    ))
+    error_message = "aca-env-workload-profiles' environment must ignore nothing: it declares workload_profile, and the provider already tolerates an unset infrastructure_resource_group_name on an environment that declares one, while a changed name must plan a replacement (environment_infrastructure_resource_group_names)."
   }
 
   assert {
     condition = alltrue([
-      for m in ["aca-env-consumption", "aca-env-workload-profiles"] : alltrue([
+      for m in ["aca-env-consumption"] : alltrue([
         for n in ["infrastructure_subnet_id", "internal_load_balancer_enabled", "name", "location", "resource_group_name"] :
         !contains([
           for s in split(",", regex(
@@ -1910,4 +1909,145 @@ run "environment_zone_redundancy_refused_without_the_environments" {
   }
 
   expect_failures = [var.environment_zone_redundant]
+}
+
+# --- Naming the environments' managed resource groups ------------------------------------------
+# environment_infrastructure_resource_group_names (variables-environment.tf): each workload-profiles
+# environment gets the managed group it names and only that, an unnamed one stays null (Azure
+# names it), aca-<prefix> and an environment the install lacks cannot be named, and the names are
+# valid, distinct and new.
+
+run "managed_group_names_reach_each_environment" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    environment_infrastructure_resource_group_names = {
+      front   = "rg-masterly-front-infra"
+      app     = "rg-masterly-app-infra"
+      workers = "rg-masterly-workers-infra"
+    }
+  }
+
+  assert {
+    condition = alltrue([
+      for k in ["front", "app", "workers"] :
+      module.environments[k].infrastructure_resource_group_name == "rg-masterly-${k}-infra"
+    ])
+    error_message = "Each workload-profiles environment must be created with the managed resource group name environment_infrastructure_resource_group_names gives it."
+  }
+}
+
+run "managed_group_names_refuse_aca_env" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    environment_infrastructure_resource_group_names = {
+      aca     = "rg-masterly-aca-infra"
+      front   = "rg-masterly-front-infra"
+      app     = "rg-masterly-app-infra"
+      workers = "rg-masterly-workers-infra"
+    }
+  }
+
+  expect_failures = [var.environment_infrastructure_resource_group_names]
+}
+
+run "managed_group_names_refuse_an_unknown_key" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    environment_infrastructure_resource_group_names = {
+      front   = "rg-masterly-front-infra"
+      app     = "rg-masterly-app-infra"
+      workers = "rg-masterly-workers-infra"
+      edge    = "rg-masterly-edge-infra"
+    }
+  }
+
+  expect_failures = [var.environment_infrastructure_resource_group_names]
+}
+
+run "managed_group_names_refuse_an_invalid_name" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    environment_infrastructure_resource_group_names = {
+      front   = "rg masterly front"
+      app     = "rg-masterly-app-infra"
+      workers = "rg-masterly-workers-infra."
+    }
+  }
+
+  expect_failures = [var.environment_infrastructure_resource_group_names]
+}
+
+run "managed_group_names_refuse_a_shared_name" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    environment_infrastructure_resource_group_names = {
+      front   = "rg-masterly-infra"
+      app     = "RG-MASTERLY-INFRA"
+      workers = "rg-masterly-workers-infra"
+    }
+  }
+
+  expect_failures = [var.environment_infrastructure_resource_group_names]
+}
+
+run "managed_group_names_name_only_the_given_environments" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    environment_infrastructure_resource_group_names = {
+      front = "rg-masterly-front-infra"
+      app   = "rg-masterly-app-infra"
+    }
+  }
+
+  assert {
+    condition = (
+      module.environments["front"].infrastructure_resource_group_name == "rg-masterly-front-infra" &&
+      module.environments["app"].infrastructure_resource_group_name == "rg-masterly-app-infra" &&
+      module.environments["workers"].infrastructure_resource_group_name == null
+    )
+    error_message = "Only the environments environment_infrastructure_resource_group_names names may get a managed group name; workers, not named, must stay null so Azure names it."
+  }
+}
+
+run "managed_group_names_refuse_an_add_on_environment_not_created" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    environment_infrastructure_resource_group_names = {
+      front    = "rg-masterly-front-infra"
+      app      = "rg-masterly-app-infra"
+      workers  = "rg-masterly-workers-infra"
+      outbound = "rg-masterly-outbound-infra"
+    }
+  }
+
+  expect_failures = [var.environment_infrastructure_resource_group_names]
+}
+
+run "managed_group_names_refuse_the_installs_own_group" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    environment_infrastructure_resource_group_names = {
+      front   = "rg-masterly-aca"
+      app     = "rg-masterly-app-infra"
+      workers = "rg-masterly-workers-infra"
+    }
+  }
+
+  expect_failures = [var.environment_infrastructure_resource_group_names]
 }
