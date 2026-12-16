@@ -101,6 +101,19 @@ run "org_id_set_refuses_the_per_request_binding_in_another_case" {
   expect_failures = [azurerm_resource_group.aca]
 }
 
+run "org_id_set_accepts_the_install_binding" {
+  command = plan
+
+  variables {
+    app_settings = { api = { values = { MASTERLY_ORG_BINDING = "install" } } }
+  }
+
+  assert {
+    condition     = module.api.env_value_sha256["MASTERLY_ORG_BINDING"] == sha256("install") && module.api.env_value_sha256["MASTERLY_ORG_ID"] == sha256("org_test")
+    error_message = "With org_id set, the install binding (the application's default) must pass through beside MASTERLY_ORG_ID."
+  }
+}
+
 run "org_id_must_still_be_well_formed" {
   command = plan
 
@@ -170,6 +183,21 @@ run "org_id_null_with_the_install_binding_is_refused" {
     app_settings = {
       api     = { values = { MASTERLY_ORG_BINDING = "request" } }
       workers = { values = { MASTERLY_ORG_BINDING = "install" } }
+    }
+  }
+
+  expect_failures = [azurerm_resource_group.aca]
+}
+
+# The application compares the value exactly, so the plan does too.
+run "org_id_null_with_the_value_in_another_case_is_refused" {
+  command = plan
+
+  variables {
+    org_id = null
+    app_settings = {
+      api     = { values = { MASTERLY_ORG_BINDING = "Request" } }
+      workers = { values = { MASTERLY_ORG_BINDING = "request" } }
     }
   }
 

@@ -50,8 +50,10 @@ variable "mode" {
   # it answers 403 however the two break-glass inputs are set. Unlike the guards above, this
   # one is not mirrored by the app: at boot it cannot tell a fresh install from one that
   # already has an Owner without reading the control plane, so plan time is the only place
-  # the lockout can be caught. With org_id = null the install serves many Organizations, and each
-  # one's first Owner is made with the Organization, never from an install-wide setting.
+  # the lockout can be caught. With org_id = null there is no install-wide bootstrap owner (the
+  # application refuses MASTERLY_INITIAL_OWNER_EMAIL under the per-request binding), so this guard
+  # cannot apply; how each Organization gets its first Owner is the application's, and has to exist
+  # before any install runs with org_id = null.
   validation {
     condition     = var.mode != "production" || var.initial_owner_email != null || var.org_id == null
     error_message = "mode=production with org_id set requires initial_owner_email — the one-shot Owner bootstrap (ADR 0066) is the only way the first Owner of a fresh install is created, so without it the apply yields an install nobody can sign into. Break-glass is not a substitute: it admits an email that already holds the Owner role. On an install that already has an active Owner the input is a harmless no-op (the rule is permanently disarmed)."
@@ -96,7 +98,8 @@ variable "org_id" {
     that serves one Organization.
 
     null only for an install that serves many Organizations and takes the Organization from each
-    request (ADR 0139). The module then sets neither MASTERLY_ORG_ID nor the org-id tag, and the
+    request (ADR 0139). No released application image serves that yet: until one does, an install
+    with org_id = null plans but its apps refuse to start, so leave org_id set. The module then sets neither MASTERLY_ORG_ID nor the org-id tag, and the
     plan is refused unless app_settings gives MASTERLY_ORG_BINDING = "request", as a plain value,
     to every backend role that runs: api, workers (with enable_workers or worker_pools) and migrate
     (with migrations = "job"). It is also refused with org_name, initial_owner_email,

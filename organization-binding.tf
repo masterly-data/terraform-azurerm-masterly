@@ -5,8 +5,9 @@
 # application serves that Organization alone. With org_id = null, the install serves many
 # Organizations and binds one per request. That is an application setting, given through
 # app_settings (app-settings.tf), and it must reach every backend app that runs, or one of them
-# would start with no Organization at all. The checks on var.org_id (variables-core.tf) refuse the
-# plan otherwise.
+# would start with no Organization at all. Preconditions on azurerm_resource_group.aca (main.tf)
+# refuse the plan otherwise: they read app_settings and the roles that run, so as validations on
+# var.org_id they would form a cycle with those inputs' own validations.
 #
 # The setting's name and its per-request value are the application's. scripts/check_runtime_env.py
 # publishes them in RUNTIME_ENV.json (organization_binding), so the application's repository can
