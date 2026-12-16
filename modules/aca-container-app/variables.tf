@@ -248,6 +248,18 @@ variable "readiness_probe_path" {
   description = "HTTP GET path for the readiness probe (null disables)."
 }
 
+variable "probe_port" {
+  type        = number
+  default     = null
+  nullable    = true
+  description = "Container port both HTTP probes target. Null falls back to ingress_target_port. Set it for an app with no ingress (a pool app's health port), where ingress_target_port is not set."
+
+  validation {
+    condition     = var.probe_port == null ? true : (var.probe_port >= 1 && var.probe_port <= 65535 && floor(var.probe_port) == var.probe_port)
+    error_message = "probe_port must be a whole number from 1 to 65535, or null."
+  }
+}
+
 # Readiness tolerances. Null leaves Azure's default, which is what every probe in this module
 # ran before these knobs existed — an unset caller plans unchanged.
 #
