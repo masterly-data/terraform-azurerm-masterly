@@ -335,6 +335,21 @@ starter server.
 `MASTERLY_DATABASE_AUTH = "entra"`. Nothing routes to `ca-serve` until its gate is recorded, so the
 settings are in place ahead of that image.
 
+Removing `ca-serve` and adding it back gives its roles new credentials. The module keeps them only
+while the job creates the app roles and `ca-serve` exists. When that stops holding and later holds
+again (for example the serve image is dropped, or the install moves to a release without
+`images.serve`, and a serve image returns later), the module makes them anew:
+
+- on `"password"`, both generated passwords, so neither URL signs in;
+- on `"entra"`, `id-<prefix>-serve-audit`, with a new object id, so the audit URL does not sign in.
+  `id-<prefix>-serve` stays (it exists with `mode = "production"`), so `masterly_serve` still does.
+
+The job never alters a role that already exists, so the roles in the database keep the old
+credentials. The plan reports no error; `ca-serve`'s sign-in to Postgres fails. Before the job's
+next run, drop the existing roles in the database, with their grants (`masterly_serve` and
+`masterly_serve_audit` on `"password"`, `masterly_serve_audit` on `"entra"`), so that the job
+creates them again from the new credentials.
+
 | Install shape | `ca-serve`'s database URLs | Identities it attaches |
 |---|---|---|
 | `"job"` on the starter server, `"entra"` | `serve-database-url` as `masterly_serve` and `serve-audit-database-url` as `masterly_serve_audit`, no password | `id-<prefix>-serve` and `id-<prefix>-serve-audit` |

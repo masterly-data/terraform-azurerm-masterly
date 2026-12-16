@@ -16,9 +16,9 @@
     A new output, `serve_audit_identity_principal_id`, names the audit identity's object id; it
     needs no grant.
   - On `"password"`, each role has its own generated password in its own vault secret
-    (`install-migrate-serve-role-password`, `install-migrate-serve-audit-role-password`). The
-    migrate job alone reads these secrets. Each password reaches `ca-serve` only inside its own URL
-    secret.
+    (`install-migrate-serve-role-password`, `install-migrate-serve-audit-role-password`). Each
+    secret has one grant of its own, for the migrate job's identity. Each password reaches
+    `ca-serve` only inside its own URL secret.
   - Nothing changes on BYO-DB, with `migrations = "start"` or without a serve image.
   **On upgrade:** an install with a serve image, `"job"` and the starter server needs api v0.146.0
   or later. The plan refuses an older tagged `api_image`, because an older migrate job ignores
