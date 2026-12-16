@@ -204,7 +204,13 @@ group, the Container App names (the values the app repos' release workflows use 
 images — `DEMO_RG`, `DEMO_APP_API`, `DEMO_APP_FRONTEND` in the demo case), and `apps_identity_principal_id` /
 `apps_identity_client_id` / `frontend_identity_principal_id` / `migrate_identity_principal_id` /
 `workers_identity_principal_id` / `serve_identity_principal_id` / `serve_identity_client_id` for
-out-of-band role grants. Each role runs as its own identity (ADR 0120 §6):
+out-of-band role grants. `identities` gathers every role's identity in one map (`apps`, `frontend`,
+`migrate`, `workers`, `serve`, `edge`, and `worker_pools` keyed by pool), each with its resource
+`id`, `name`, `principal_id` and `client_id`: a role is null where the install has no identity it
+runs as (`workers` is null unless `ca-workers` runs as its own), and `worker_pools` is `{}` without pools.
+`key_vault_id` and `virtual_network_id` give the main Key Vault's and the VNet's resource ids, for
+a configuration of your own that writes secrets into the vault or peers a hub to the install.
+All three carry identifiers only. Each role runs as its own identity (ADR 0120 §6):
 `ca-api` as `id-<prefix>-apps`, `ca-frontend` as `id-<prefix>-frontend`, `ca-workers` as
 `id-<prefix>-workers` (except with `migrations = "start"` on `database_auth = "entra"`), and with
 `migrations = "job"` the migrate job as `id-<prefix>-migrate` (see
