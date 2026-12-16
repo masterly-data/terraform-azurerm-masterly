@@ -897,6 +897,8 @@ run "workers_depends_on_every_grant_it_replaces" {
         "azurerm_role_assignment.sb_receiver_workers,",
         "azurerm_role_assignment.sb_scaler_workers,",
         "azurerm_role_assignment.acs_email_sender_workers,",
+        "azurerm_role_assignment.audit_kv_signing_keys_workers,",
+        "azurerm_role_assignment.delivery_kv_reader_workers,",
         "azurerm_managed_redis_access_policy_assignment.workers,",
         "azurerm_redis_cache_access_policy_assignment.workers,",
         "azurerm_role_assignment.sb_receiver,",
@@ -1214,6 +1216,29 @@ run "start_on_entra_plans_with_an_api_image_at_its_floor" {
       local.api_image_meets_floor
     )
     error_message = "api v0.147.0 must meet the floor of \"start\" on entra with ca-workers, which must be named as its reason."
+  }
+}
+
+# A reference with no readable tag on that shape warns, naming the role's floor, rather than
+# refusing; the vault's floor warns beside it.
+run "start_on_entra_warns_on_a_digest_only_api_image" {
+  command = plan
+
+  variables {
+    mode             = "demo"
+    api_max_replicas = 1
+    migrations       = "start"
+    database_auth    = "entra"
+    redis_offering   = "managed"
+    enable_key_vault = true
+    api_image        = "mirror.example.com/masterly/api@sha256:00b0c775ff83cd4b1d0a9c79e9290d3166f471b5576f43e4272ab0d031a9ed04"
+  }
+
+  expect_failures = [check.api_image_version_is_known_for_the_workers_role, check.api_image_version_is_known]
+
+  assert {
+    condition     = local.workers_role_at_start && local.api_image_version == null && local.api_image_meets_floor
+    error_message = "On \"start\" with entra a reference with no semver tag must warn, not refuse."
   }
 }
 

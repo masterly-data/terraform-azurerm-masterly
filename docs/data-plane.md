@@ -304,24 +304,26 @@ secret: never in env, an ACA value secret or an output. Neither app carries the 
 Redis policy and the `workers-*` URL secrets exist only while `enable_workers` is on.
 
 **Which identity `ca-workers` runs as.** Its own wherever it can, so a grant made for it alone
-never reaches `ca-api` (through 0.26.0 an install without the vault kept it on `id-<prefix>-apps`). Its database role follows the app roles above, which only `"job"`
-on the starter server has. `ca-api` runs as `id-<prefix>-apps` on every shape:
+never reaches `ca-api` (through 0.26.0 an install without the vault kept it on `id-<prefix>-apps`,
+and through 0.28.0 `"start"` on `"entra"` did). Its database role is `masterly_workers` on the
+starter server, created by the migrate job with `"job"` and by `ca-api` at start with `"start"` on
+`"entra"`. `ca-api` runs as `id-<prefix>-apps` on every shape:
 
 | Install shape | `ca-workers` runs as | Its `AZURE_CLIENT_ID` | Its database URL |
 |---|---|---|---|
 | `"job"` on the starter server, `"entra"` or `"password"` | `id-<prefix>-workers` | That identity's | `workers-database-url`, as `masterly_workers` |
+| `"start"` on `"entra"` on the starter server | `id-<prefix>-workers` | That identity's | `workers-database-url`, as `masterly_workers`, which `ca-api` creates at start (api v0.147.0 and later) |
 | `"start"` on `"password"` | `id-<prefix>-workers` | That identity's | The shared `database-url`, through that identity's vault reference, or as a value secret without the vault |
 | BYO-DB, `"start"` or `"job"` | `id-<prefix>-workers` | That identity's | The shared `database-url`, through that identity's vault reference, or as a value secret without the vault |
-| `"start"` on `"entra"` on the starter server | `id-<prefix>-apps`, unchanged | `id-<prefix>-apps`' | The shared `database-url`, whose user is that identity |
 | `enable_workers = false` | No `ca-workers`; the worker pools run the loop, or `ca-api` does (only with `enable_key_vault = false`) | — | — |
 
-`"start"` on `"entra"` is unchanged because the shared URL's user there is the `id-<prefix>-apps`
-role, and its token is minted for `AZURE_CLIENT_ID`. On every shape where `ca-workers` runs as
-`id-<prefix>-workers`, that identity holds the backend grants it needs, and `id-<prefix>-apps` holds
-no Service Bus Data Receiver and no jobs-queue Data Owner, which go with the move.
-`workers_identity_principal_id` is set on exactly those shapes. On `"start"` and on BYO-DB
-`id-<prefix>-workers` has no database role: it is an Azure identity only, and the shared URL's own
-credential is what signs in to Postgres.
+On every shape where `ca-workers` runs as `id-<prefix>-workers`, that identity holds the backend
+grants it needs, and `id-<prefix>-apps` holds no Service Bus Data Receiver and no jobs-queue Data
+Owner, which go with the move. `workers_identity_principal_id` is set on exactly those shapes. On
+`"start"` on `"password"` and on BYO-DB `id-<prefix>-workers` has no database role: it is an Azure
+identity only, and the shared URL's own credential is what signs in to Postgres. On `"start"` on
+`"entra"` `ca-api` stays the server's Entra administrator and migrates at start, and `ca-workers`
+runs with `MASTERLY_MIGRATIONS=job` as `masterly_workers`, which holds no administrator rights.
 
 **What `id-<prefix>-apps` gives up** (ADR 0120 §6). With `"job"` on the starter server, `ca-api`'s
 identity is no Postgres administrator and holds Service Bus send only. The module creates no

@@ -674,6 +674,9 @@ run "production_explicit_start_plans_with_a_warning" {
     postgres_sku_name              = "GP_Standard_D2ds_v5"
     postgres_backup_retention_days = 14
     migrations                     = "start"
+    # On production's default "entra", ca-workers signs in as the role ca-api creates at start,
+    # which needs api v0.147.0 or later (identity.tf, api_image_floor).
+    api_image = "masterly.azurecr.io/release/api:v0.147.0"
   }
 
   expect_failures = [check.production_migrations_at_start, check.builtin_auth_opted_out_in_production]

@@ -14,11 +14,13 @@
   `ca-workers` runs as the apps identity: `ca-api` remains the server's Entra administrator there.
   **Upgrade note** for an install on this shape: the plan refuses an `api_image` tagged below
   v0.147.0, the first backend release that grants the role on every Environment's database; set
-  `api_image` to it or later, or use a module release whose channel image is. The first apply
+  `api_image` to it or later, or use a module release whose channel image is. An image with no tag
+  the plan can read warns instead (the check `api_image_version_is_known_for_the_workers_role`).
+  The first apply
   creates `id-<prefix>-workers` and its grants, writes `workers-database-url` to the vault, moves
   `ca-workers` to the new identity and DSN, and then removes the grants `id-<prefix>-apps` held only
-  for `ca-workers` (Service Bus Data Receiver, the jobs queue's Data Owner and the signing keys
-  roles on the main and audit vaults). `masterly_workers` exists only once `ca-api`'s new revision
+  for `ca-workers` (Service Bus Data Receiver, the jobs queue's Data Owner, the signing keys roles
+  on the main and audit vaults and the delivery vault's reader role). `masterly_workers` exists only once `ca-api`'s new revision
   has started once, so a `ca-workers` replica that starts before then restarts until it can sign
   in. With `acr_id` null and no `registry_identity_id`, apply `-target=module.workers_identity`
   first and grant AcrPull to `workers_identity_principal_id`, as in 0.24.0, then apply in full.

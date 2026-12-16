@@ -808,7 +808,8 @@ of a later module release:
 
 - creates `id-<prefix>-workers` and its grants (the same ones as on `migrations = "job"`), and
   removes the grants `id-<prefix>-apps` held only for `ca-workers`: Service Bus Data Receiver, the
-  jobs queue's Data Owner, and the signing keys roles on the main and audit vaults, each after
+  jobs queue's Data Owner, the signing keys roles on the main and audit vaults, and the delivery
+  vault's reader role, each after
   `ca-workers` has been updated;
 - writes `workers-database-url` (and `workers-database-direct-url`) to the vault, and moves
   `ca-workers` to `id-<prefix>-workers`, to those secrets and to `MASTERLY_MIGRATIONS = "job"`;
