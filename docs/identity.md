@@ -786,12 +786,38 @@ identities and you grant AcrPull yourself, `ca-workers` also stays on `id-<prefi
 `id-<prefix>-workers` would be created in the apply that moves `ca-workers` to it, before you could
 grant it AcrPull. Set `acr_id` or `registry_identity_id`, or turn the vault on, and it moves.
 
-**The one shape where two apps share an identity in production.** With `migrations = "start"` and
-`database_auth = "entra"` on the starter server, both `ca-api` and `ca-workers` migrate at start
-and sign in to Postgres as the server's Entra administrator, `id-<prefix>-apps`, so `ca-workers`
-runs as that identity, which then also holds the signing keys role (key signing and secret-write
-permissions on both the main and audit vaults), Service Bus Data Receiver and the jobs
-queue's Data Owner. This is a departure from ADR 0120 §6, and in `mode = "production"`
-every plan warns about it (the check `production_migrations_at_start`). `migrations = "job"`, what
-a new production install sets, removes it: see
-[The migrate job](data-plane.md#the-migrate-job).
+**`migrations = "start"` with `database_auth = "entra"`.** On the starter server `ca-api` migrates
+at start and signs in to Postgres as the server's Entra administrator, `id-<prefix>-apps`. This is
+a departure from ADR 0120 §6, and in `mode = "production"` every plan warns about it (the check
+`production_migrations_at_start`). `migrations = "job"`, what a new production install sets,
+removes it: see [The migrate job](data-plane.md#the-migrate-job). `ca-workers` runs as its own
+identity, `id-<prefix>-workers`, with the same grants it holds on `migrations = "job"` and no
+database administrator rights. It signs in as `masterly_workers`, a DML-only role that `ca-api`
+creates at each start as an Entra principal for `id-<prefix>-workers`' object id, then grants on
+the control plane and on every Environment's database. The module tells `ca-api` the role through
+`MASTERLY_API_WORKERS_ROLE` and `MASTERLY_API_WORKERS_ROLE_OBJECT_ID`. `ca-workers` reads its own
+DSN secrets, `workers-database-url` (and `workers-database-direct-url` with `postgres_pgbouncer`),
+with no password in them, and runs with `MASTERLY_MIGRATIONS = "job"`: it leaves the migrations to
+`ca-api` and only checks the schema stamps. This needs api v0.147.0 or later, the first release
+that grants the role on every Environment's database; the plan refuses an `api_image` tagged below
+it on this shape.
+
+*Upgrading an install on this shape.* Module releases up to 0.28.0 ran `ca-workers` here as
+`id-<prefix>-apps`, the only production shape where two apps shared an identity. The first apply
+of a later module release:
+
+- creates `id-<prefix>-workers` and its grants (the same ones as on `migrations = "job"`), and
+  removes the grants `id-<prefix>-apps` held only for `ca-workers`: Service Bus Data Receiver, the
+  jobs queue's Data Owner, and the signing keys roles on the main and audit vaults, each after
+  `ca-workers` has been updated;
+- writes `workers-database-url` (and `workers-database-direct-url`) to the vault, and moves
+  `ca-workers` to `id-<prefix>-workers`, to those secrets and to `MASTERLY_MIGRATIONS = "job"`;
+- gives `ca-api` the two role settings, and updates `ca-workers` after `ca-api`.
+
+Set `api_image` to v0.147.0 or later, or use a module release whose channel image is, before you
+apply. `masterly_workers` exists only once `ca-api`'s new revision has started, so a `ca-workers`
+replica that starts first cannot sign in and restarts until it does; Terraform orders the updates,
+but waits for `ca-api`'s update only, not its start. With `acr_id` null and no
+`registry_identity_id`, grant AcrPull to `id-<prefix>-workers` before `ca-workers` moves, as in
+0.24.0: apply `-target=module.workers_identity` first, grant it (the output
+`workers_identity_principal_id`), then apply in full.

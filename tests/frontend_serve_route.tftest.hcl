@@ -164,9 +164,11 @@ run "frontend_has_no_serve_route_for_serve_image_with_the_gate_unset" {
 run "frontend_has_no_serve_route_in_demo_with_a_gated_release" {
   command = plan
 
+  # The api image at the floor of "start" on the file's "entra" (identity.tf, api_image_floor).
   variables {
     mode       = "demo"
     migrations = "start"
+    api_image  = "masterly.azurecr.io/release/api:v0.147.0"
   }
 
   override_module {

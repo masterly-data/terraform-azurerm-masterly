@@ -354,10 +354,12 @@ moved {
   to   = azurerm_role_assignment.kv_signing_key_reader
 }
 
-# Where ca-workers runs as the apps identity (migrations = "start" with database_auth = "entra" on
-# the starter server, workers.tf), that identity also needs the signing keys role, because the
-# workers process creates and signs. ca-workers depends on it, so it exists before ca-workers'
-# update.
+# Where ca-workers runs as the apps identity, that identity also needs the signing keys role,
+# because the workers process creates and signs. With the vault ca-workers now always runs as its
+# own identity (workers.tf, workers_own_identity; migrations = "start" with database_auth = "entra"
+# was the last shape that kept it on the apps identity), so this has no instance; it stays so that
+# an install upgrading from that shape has it removed, and ca-workers depends on it, so Terraform
+# removes it only after ca-workers' update.
 resource "azurerm_role_assignment" "kv_signing_keys" {
   count = var.enable_key_vault && var.enable_workers && !local.workers_own_identity ? 1 : 0
 
@@ -543,7 +545,7 @@ resource "azurerm_role_definition" "audit_head_reader" {
 }
 
 # ca-api's read grants: keys/read and getSecret on the audit vault. The shared-identity signing
-# grant below is the exception when ca-workers also runs as the apps identity.
+# grant below was the exception when ca-workers also ran as the apps identity.
 resource "azurerm_role_assignment" "audit_kv_signing_key_reader" {
   count = var.enable_key_vault ? 1 : 0
 
@@ -561,8 +563,9 @@ resource "azurerm_role_assignment" "audit_kv_head_reader" {
 }
 
 # The core pool's signing keys grant, as on the main vault: the apps identity where ca-workers runs
-# as it, which gives ca-api the five actions on this vault too (the README names that shape), and
-# ca-workers' own identity where it has one. The vault is refused without a workers process
+# as it, which would give ca-api the five actions on this vault too, and ca-workers' own identity
+# where it has one. With the vault ca-workers now always has one, so the apps identity's grant has
+# no instance and stays only so that an upgrade from the last shared shape removes it. The vault is refused without a workers process
 # (enable_workers' validations), so the checkpoint signer never runs in ca-api's in-process loop,
 # and ca-api's own identity gets no signing grant here unless ca-workers runs as it.
 resource "azurerm_role_assignment" "audit_kv_signing_keys" {
@@ -699,10 +702,12 @@ resource "azurerm_role_assignment" "delivery_kv_writer" {
   principal_id       = module.apps_identity.principal_id
 }
 
-# Where delivery jobs run as the apps identity: ca-workers on the shared identity (migrations =
-# "start" with database_auth = "entra" on the starter server, workers.tf, workers_own_identity).
-# With the vault on, a workers process always runs (enable_workers' validations), and
-# enable_workers and worker_pools are exclusive.
+# Where delivery jobs run as the apps identity: ca-workers on the shared identity (workers.tf,
+# workers_own_identity). With the vault on, a workers process always runs (enable_workers'
+# validations), enable_workers and worker_pools are exclusive, and ca-workers now always runs as
+# its own identity (migrations = "start" with database_auth = "entra" was the last shape that kept
+# it on the apps identity), so this has no instance; it stays so that an install upgrading from
+# that shape has it removed after ca-workers' update, which depends on it.
 resource "azurerm_role_assignment" "delivery_kv_reader" {
   count = var.enable_key_vault && !local.workers_own_identity && !local.worker_pools_enabled ? 1 : 0
 

@@ -189,25 +189,33 @@ locals {
   workers_scale_on_queue = var.enable_workers && var.enable_service_bus
 
   # Whether ca-workers runs as its own identity (id-<prefix>-workers, identity.tf): wherever it
-  # exists, with two exceptions where it stays on the apps identity.
-  #   - migrations = "start" with database_auth = "entra" on the starter server: the shared DSN's
-  #     user is the apps identity's name, the server's Entra administrator, because both apps
-  #     migrate at start, and its token is minted for AZURE_CLIENT_ID (an ADR 0120 §6 departure;
-  #     migrations = "job" avoids it).
-  #   - An install without the Key Vault that pulls from a registry as its identities and grants
-  #     AcrPull out of band (acr_id null, no token): the identity would be created in the same apply
-  #     that moves ca-workers to it, before anyone could grant it AcrPull, and ca-workers could not
-  #     pull. Through 0.26.0 every install without the vault kept ca-workers on the apps identity;
-  #     it moves now where the module grants AcrPull itself (acr_id), pulls with a token, or pulls
-  #     public images. An install with the vault moved in 0.24.0, with the out-of-band grant made
-  #     first, as its upgrade note says. With registry_identity_id set nothing pulls as
-  #     id-<prefix>-workers, so no grant has to reach it first and it moves there too.
+  # exists, with one exception where it stays on the apps identity: an install without the Key
+  # Vault that pulls from a registry as its identities and grants AcrPull out of band (acr_id null,
+  # no token). There the identity would be created in the same apply that moves ca-workers to it,
+  # before anyone could grant it AcrPull, and ca-workers could not pull. Through 0.26.0 every
+  # install without the vault kept ca-workers on the apps identity; it moves now where the module
+  # grants AcrPull itself (acr_id), pulls with a token, or pulls public images. An install with the
+  # vault moved in 0.24.0, with the out-of-band grant made first, as its upgrade note says. With
+  # registry_identity_id set nothing pulls as id-<prefix>-workers, so no grant has to reach it
+  # first and it moves there too.
+  # migrations = "start" with database_auth = "entra" on the starter server is no exception any
+  # more: there ca-workers signs in as its own role, masterly_workers, which ca-api creates at start
+  # (workers_role_at_start below).
   # Every `*_workers` grant and Redis policy counts on this, so an install without ca-workers gets
-  # none of them. nonsensitive() on database_entra alone, the same narrow unmarking as main.tf's
-  # presence tests: whether a DSN was supplied is not the secret, and a marked value here would hide
-  # which identity ca-workers runs as from every plan.
+  # none of them.
   workers_pull_needs_a_manual_grant = !var.enable_key_vault && !local.registry_token_mode && var.acr_id == null && local.registry_server != "" && var.registry_identity_id == null
-  workers_own_identity              = var.enable_workers && (local.migrate_app_roles || !nonsensitive(local.database_entra)) && !local.workers_pull_needs_a_manual_grant
+  workers_own_identity              = var.enable_workers && !local.workers_pull_needs_a_manual_grant
+
+  # Whether ca-api creates ca-workers' database role at start: migrations = "start" with
+  # database_auth = "entra" on the starter server (database_entra implies it), with ca-workers on
+  # its own identity. ca-api, the server's Entra administrator there, creates masterly_workers as an
+  # Entra principal for id-<prefix>-workers' object id at each start and grants it on the control
+  # plane and on every Environment's database (MASTERLY_API_WORKERS_ROLE, main.tf; api v0.147.0
+  # and later, identity.tf), and ca-workers signs in as that role, not as the administrator, with
+  # MASTERLY_MIGRATIONS = "job" (workers_env, main.tf). nonsensitive() on database_entra alone, the
+  # same narrow unmarking as main.tf's presence tests: whether a DSN was supplied is not the
+  # secret, and a marked value here would hide which role ca-workers signs in as from every plan.
+  workers_role_at_start = local.workers_own_identity && !local.migrate_job && nonsensitive(local.database_entra)
 
   # Whether ca-workers' env names its own identity's client id (workers_env, main.tf): where it runs
   # as its own identity and the api's env names one, which the Key Vault, Service Bus and Entra
@@ -218,12 +226,14 @@ locals {
   workers_own_client_id = local.workers_own_identity && (var.enable_key_vault || var.enable_service_bus || nonsensitive(local.database_entra) || local.redis_entra)
 
   # Whether ca-workers signs in as its own database role, masterly_workers, with its own DSN
-  # secrets: only where the migrate job creates that role (migrate_app_roles) and ca-workers exists.
-  # Separate from the identity above, because that role and its URLs need the starter server,
-  # which BYO-DB does not have: elsewhere ca-workers reads the shared database-url, through its own
-  # identity where it has one (backend_vault_secret_refs, keyvault.tf). The worker pools read the
-  # same DSNs as ca-workers would (the backend_* set), so they sign in as masterly_workers too.
-  workers_own_dsn = local.migrate_app_roles && var.enable_workers || local.migrate_app_roles && local.worker_pools_enabled
+  # secrets: where the migrate job creates that role (migrate_app_roles) and ca-workers exists, and
+  # where ca-api creates it at start (workers_role_at_start, above; on "entra", so the URLs carry
+  # no password). Separate from the identity above, because that role and its URLs need the starter
+  # server, which BYO-DB does not have: elsewhere ca-workers reads the shared database-url, through
+  # its own identity where it has one (backend_vault_secret_refs, keyvault.tf). The worker pools
+  # read the same DSNs as ca-workers would (the backend_* set), so they sign in as masterly_workers
+  # too; they are refused on "entra" with the starter server, so never with the last term.
+  workers_own_dsn = local.migrate_app_roles && var.enable_workers || local.migrate_app_roles && local.worker_pools_enabled || local.workers_role_at_start
 
   # The identity ca-workers runs as, pulls with, resolves its vault references with and scales
   # with: its own when workers_own_identity, the apps identity otherwise, as before.
@@ -388,6 +398,13 @@ module "workers" {
     azurerm_private_dns_zone_virtual_network_link.servicebus,
     # MASTERLY_MIGRATIONS = job, as on the api (migrate.tf).
     azapi_resource_action.migrate_start,
+    # With migrations = "start" and database_auth = "entra", ca-api creates ca-workers' role,
+    # masterly_workers, at start (workers_role_at_start): this app's update follows ca-api's, so its
+    # new revision does not ask for the role well before ca-api's has started. Terraform waits for
+    # ca-api's update, not for its start; a ca-workers replica that starts first restarts until the
+    # role exists. Every shape gets the edge (depends_on cannot be conditional); it only orders the
+    # two apps' updates, and this module has no data source for it to defer.
+    module.api,
     # With egress_firewall, the first pull takes the firewall's route, as on the api (main.tf).
     azurerm_subnet_route_table_association.aca,
     azurerm_subnet_route_table_association.environment,

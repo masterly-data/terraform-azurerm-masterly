@@ -91,10 +91,14 @@ image with a different command and reads the same settings. So does each worker 
 (`ca-workers-${each.key}`), with its own identity's client id as `AZURE_CLIENT_ID`; the shared
 entry is `core`'s list, and every other pool carries it without the install credential
 (`MASTERLY_TELEMETRY_CLIENT_ID`, `MASTERLY_TELEMETRY_URL`, `MASTERLY_LICENSE_ISSUER_URL` and
-`MASTERLY_TELEMETRY_CLIENT_SECRET`, ADR 0120 §6). `caj-migrate` runs the same image
+`MASTERLY_TELEMETRY_CLIENT_SECRET`, ADR 0120 §6). Two names only `ca-api` carries:
+`MASTERLY_API_WORKERS_ROLE` and `MASTERLY_API_WORKERS_ROLE_OBJECT_ID` name the role it creates for
+`ca-workers` at start with `migrations = "start"` on `database_auth = "entra"`, and the backend
+refuses them on `ca-workers`, which then runs with `MASTERLY_MIGRATIONS=job`. `caj-migrate` runs the same image
 too, with its install context, database settings and Key Vault binding for BYO-DB connections. The
 module creates `caj-migrate`, and sets `MASTERLY_MIGRATIONS` on the other two, only with
-`migrations = "job"`; both are listed because that input can make the module set them.
+`migrations = "job"` (and on `ca-workers` alone with `"start"` on `database_auth = "entra"`); both
+are listed because that input can make the module set them.
 
 
 ## Compatibility

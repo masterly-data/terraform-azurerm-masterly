@@ -170,14 +170,25 @@ default would have to tell a new install from a running one at plan, and the onl
 is a lookup that the deploying identity's read access can hide, so a running install on `"start"`
 could be read as new and have its databases moved to the migrate job by a default. With `"start"`
 in production every plan warns (the check `production_migrations_at_start`): on
-`database_auth = "entra"` the api's identity is then the server's Entra administrator and
-`ca-workers` runs as it, a departure from ADR 0120 §6. Outside production, unset means `"start"`.
-The plan also refuses an api image tagged below v0.136.0 with `"job"` (below v0.138.0 with the Key
-Vault), and warns when the image names no tag it can read.
+`database_auth = "entra"` the api's identity is then the server's Entra administrator, a departure
+from ADR 0120 §6. Outside production, unset means `"start"`. The plan also refuses an api image
+tagged below v0.136.0 with `"job"` (below v0.138.0 with the Key Vault), and below v0.147.0 with
+`"start"` on `database_auth = "entra"` and `ca-workers`, and warns when the image names no tag it
+can read.
 
 With `"start"` the module creates no job, no migrate identity, no app-role password, no grant and
-no migrate Entra administrator, sets no `MASTERLY_MIGRATIONS`, and `ca-api` and `ca-workers`
-migrate at start. **`"job"` needs an api image from a backend release later than v0.135.0**: the
+no migrate Entra administrator, and `ca-api` migrates at start. On `database_auth = "password"`
+`ca-workers` migrates at start too, and neither app gets `MASTERLY_MIGRATIONS`. On
+`database_auth = "entra"` on the starter server `ca-workers` does not: it runs as its own identity,
+`id-<prefix>-workers`, and signs in as `masterly_workers`, the DML-only role that `ca-api` creates
+at each start from `MASTERLY_API_WORKERS_ROLE` and `MASTERLY_API_WORKERS_ROLE_OBJECT_ID` and
+grants on the control plane and on every Environment's database (api v0.147.0 and later). It reads
+`workers-database-url` (and `workers-database-direct-url`), with no password, and carries
+`MASTERLY_MIGRATIONS=job`; `ca-api` carries none. An install upgrading on that shape from a module
+release up to 0.28.0, where `ca-workers` ran as `id-<prefix>-apps`, moves `ca-workers` to
+`id-<prefix>-workers` and its own DSN in one apply; `ca-workers` signs in only once `ca-api`'s new
+revision has started once. [docs/identity.md](identity.md#workload-identities-one-per-role-adr-0120-6)
+lists what the apply changes and the AcrPull grant it may need first. **`"job"` needs an api image from a backend release later than v0.135.0**: the
 migrate entry point (`masterly_app/apps/migrate.py`), `MASTERLY_MIGRATIONS`, and the creation of
 the app roles below under both `database_auth` values are in v0.136.0 and later, and the module's
 default image, v0.140.0, has them. **Known gap of v0.138.0 and v0.139.0:** under `"job"`,

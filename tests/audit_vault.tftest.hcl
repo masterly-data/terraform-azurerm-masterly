@@ -518,12 +518,13 @@ run "audit_vault_production_with_workers_own_identity" {
   expect_failures = [check.builtin_auth_opted_out_in_production]
 }
 
-# --- The residual: ca-workers on the apps identity -----------------------------------------------
+# --- The former residual: ca-workers on the apps identity ----------------------------------------
 
-# migrations = "start" with database_auth = "entra" on the starter server: ca-workers runs as the
-# apps identity, so that identity, ca-api's, holds the signing keys role on the audit vault. The
-# README names this shape.
-run "audit_vault_shared_identity_gives_ca_api_the_five_actions" {
+# migrations = "start" with database_auth = "entra" on the starter server: through 0.28.0 ca-workers
+# ran as the apps identity here, so that identity, ca-api's, held the signing keys role's five
+# actions on the audit vault. ca-workers now runs as its own identity on this shape too, so ca-api
+# holds key read and head read alone there, and the signing keys role is id-<prefix>-workers'.
+run "audit_vault_start_on_entra_keeps_ca_api_to_the_two_reads" {
   command = apply
 
   expect_failures = [check.production_migrations_at_start, check.builtin_auth_opted_out_in_production]
@@ -531,33 +532,22 @@ run "audit_vault_shared_identity_gives_ca_api_the_five_actions" {
   variables {
     migrations    = "start"
     database_auth = "entra"
+    api_image     = "masterly.azurecr.io/release/api:v0.147.0"
   }
 
   assert {
     condition = (
-      !local.workers_own_identity &&
-      length(azurerm_role_assignment.audit_kv_signing_keys_workers) == 0 &&
-      length(azurerm_role_assignment.audit_kv_signing_keys) == 1 &&
-      azurerm_role_assignment.audit_kv_signing_keys[0].principal_id == "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa" &&
-      azurerm_role_assignment.audit_kv_signing_keys[0].scope == azurerm_key_vault.audit[0].id &&
-      azurerm_role_assignment.audit_kv_signing_keys[0].role_definition_id == azurerm_role_definition.signing_keys[0].role_definition_resource_id
+      local.workers_own_identity &&
+      length(azurerm_role_assignment.audit_kv_signing_keys) == 0 &&
+      length(azurerm_role_assignment.audit_kv_signing_keys_workers) == 1 &&
+      azurerm_role_assignment.audit_kv_signing_keys_workers[0].principal_id == "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb" &&
+      azurerm_role_assignment.audit_kv_signing_keys_workers[0].scope == azurerm_key_vault.audit[0].id &&
+      azurerm_role_assignment.audit_kv_signing_keys_workers[0].role_definition_id == azurerm_role_definition.signing_keys[0].role_definition_resource_id
     )
-    error_message = "With ca-workers on the apps identity, the signing keys role on the audit vault must go to the apps identity."
+    error_message = "On start with entra, the signing keys role on the audit vault must go to id-<prefix>-workers, never the apps identity."
   }
 
-  # The residual, spelled out: the role it holds there is the five actions, sign and set included.
-  assert {
-    condition = toset(azurerm_role_definition.signing_keys[0].permissions[0].data_actions) == toset([
-      "Microsoft.KeyVault/vaults/keys/create/action",
-      "Microsoft.KeyVault/vaults/keys/read",
-      "Microsoft.KeyVault/vaults/keys/sign/action",
-      "Microsoft.KeyVault/vaults/secrets/getSecret/action",
-      "Microsoft.KeyVault/vaults/secrets/setSecret/action",
-    ])
-    error_message = "In the shared-identity shape the apps identity's role on the audit vault must be the signing keys role's five actions."
-  }
-
-  # Its roles there, and no one else's.
+  # Its roles there, and no one else's: ca-api's identity holds the two reads alone.
   assert {
     condition = (
       toset([
@@ -567,21 +557,22 @@ run "audit_vault_shared_identity_gives_ca_api_the_five_actions" {
         ]) == toset([
         "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa|${azurerm_role_definition.signing_key_reader[0].role_definition_resource_id}",
         "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa|${azurerm_role_definition.audit_head_reader[0].role_definition_resource_id}",
-        "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa|${azurerm_role_definition.signing_keys[0].role_definition_resource_id}",
+        "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb|${azurerm_role_definition.signing_keys[0].role_definition_resource_id}",
       ]) &&
-      length(module.workers_identity) == 0
+      length(module.workers_identity) == 1
     )
-    error_message = "With ca-workers on the apps identity, the apps identity alone must hold the audit vault's roles: signing key reader, audit head reader and signing keys."
+    error_message = "On start with entra, the apps identity must hold the audit vault's signing key reader and audit head reader alone, and id-<prefix>-workers its signing keys role."
   }
 
-  # The main vault's grants in this shape are as before.
+  # The main vault's grants in this shape: the signing keys role is ca-workers' own there too.
   assert {
     condition = (
-      length(azurerm_role_assignment.kv_signing_keys) == 1 &&
-      azurerm_role_assignment.kv_signing_keys[0].scope == azurerm_key_vault.this[0].id &&
-      azurerm_role_assignment.kv_signing_keys[0].principal_id == "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+      length(azurerm_role_assignment.kv_signing_keys) == 0 &&
+      length(azurerm_role_assignment.kv_signing_keys_workers) == 1 &&
+      azurerm_role_assignment.kv_signing_keys_workers[0].scope == azurerm_key_vault.this[0].id &&
+      azurerm_role_assignment.kv_signing_keys_workers[0].principal_id == "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
     )
-    error_message = "The main vault's signing keys grant to the apps identity must be unchanged."
+    error_message = "On start with entra, the main vault's signing keys grant must be id-<prefix>-workers', not the apps identity's."
   }
 }
 

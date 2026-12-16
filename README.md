@@ -206,7 +206,8 @@ images — `DEMO_RG`, `DEMO_APP_API`, `DEMO_APP_FRONTEND` in the demo case), and
 `workers_identity_principal_id` / `serve_identity_principal_id` / `serve_identity_client_id` for
 out-of-band role grants. Each role runs as its own identity (ADR 0120 §6):
 `ca-api` as `id-<prefix>-apps`, `ca-frontend` as `id-<prefix>-frontend`, `ca-workers` as
-`id-<prefix>-workers` (except with `migrations = "start"` on `database_auth = "entra"`), and with
+`id-<prefix>-workers` (except on an install without the Key Vault whose out-of-band pull grant
+would have to reach it first), and with
 `migrations = "job"` the migrate job as `id-<prefix>-migrate` (see
 [docs/identity.md](docs/identity.md#workload-identities-one-per-role-adr-0120-6)), so an out-of-band
 `AcrPull` grant has to reach each of them, unless they all pull as one identity you name in
@@ -1324,10 +1325,9 @@ On the audit vault the core worker pool's identity holds `Masterly signing keys`
 on their own identity, `ca-api`'s identity holds only `keys/read` and `getSecret`, and nothing else
 in the install has a role on it. Once a supporting application release uses this vault, these
 grants prevent a compromised `ca-api` from signing a checkpoint or overwriting the head there.
-The residual: with `enable_workers = true` and
-`ca-workers` running as the apps identity (`migrations = "start"` with `database_auth = "entra"` on
-the starter server), that one identity is `ca-api`'s too, so `ca-api` holds the five actions on the
-audit vault. With `enable_workers = false` the vault needs the worker pools (the plan refuses it
+With `enable_workers = true`, `ca-workers` always runs as its own identity on an install with the
+vault, `migrations = "start"` with `database_auth = "entra"` on the starter server included, so
+`ca-api` never holds the five actions on the audit vault. With `enable_workers = false` the vault needs the worker pools (the plan refuses it
 without a workers process), and only the core pool's identity gets the signing keys role.
 The erasure keys still sit in the main vault, where the two roles above remain vault-wide. Back up
 the audit vault as you back up the main one. In `mode = "production"` each vault's purge protection

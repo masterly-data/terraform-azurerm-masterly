@@ -1236,8 +1236,9 @@ run "migrate_app_roles_narrow_the_apps_service_bus_grants_on_entra" {
   expect_failures = [check.builtin_auth_opted_out_in_production]
 }
 
-# "start" on "entra" keeps the shared Service Bus grants on the apps identity, as on main.
-run "shared_service_bus_grants_stay_with_start_on_entra" {
+# "start" on "entra": through 0.28.0 the apps identity kept the shared Service Bus grants here. ca-workers
+# now runs as its own identity on this shape too, which takes the Receiver and the queue's Data Owner.
+run "service_bus_grants_move_to_the_workers_identity_with_start_on_entra" {
   command = plan
 
   # migrations = "start" in production plans, with the check's warning (migrate.tf).
@@ -1248,6 +1249,7 @@ run "shared_service_bus_grants_stay_with_start_on_entra" {
     database_auth      = "entra"
     enable_service_bus = true
     servicebus_sku     = "Standard"
+    api_image          = "masterly.azurecr.io/release/api:v0.147.0"
   }
 
   override_module {
@@ -1255,19 +1257,25 @@ run "shared_service_bus_grants_stay_with_start_on_entra" {
     outputs = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-aca/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-masterly-apps", principal_id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", client_id = "aaaaaaaa-aaaa-aaaa-aaaa-cccccccccccc", tenant_id = "00000000-0000-0000-0000-000000000000", name = "id-masterly-apps" }
   }
 
+  override_module {
+    target  = module.workers_identity
+    outputs = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-aca/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-masterly-workers", principal_id = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", client_id = "bbbbbbbb-bbbb-bbbb-bbbb-cccccccccccc", tenant_id = "00000000-0000-0000-0000-000000000000", name = "id-masterly-workers" }
+  }
+
   assert {
     condition = (
       local.workers_scale_on_queue &&
+      length(azurerm_role_assignment.sb_sender) == 1 &&
+      azurerm_role_assignment.sb_sender[0].principal_id == module.apps_identity.principal_id &&
+      length(azurerm_role_assignment.sb_receiver) + length(azurerm_role_assignment.sb_scaler) == 0 &&
       alltrue([
-        for group in [azurerm_role_assignment.sb_sender, azurerm_role_assignment.sb_receiver, azurerm_role_assignment.sb_scaler] :
-        length(group) == 1 && group[0].principal_id == module.apps_identity.principal_id
+        for group in [azurerm_role_assignment.sb_sender_workers, azurerm_role_assignment.sb_receiver_workers, azurerm_role_assignment.sb_scaler_workers] :
+        length(group) == 1 && group[0].principal_id == module.workers_identity[0].principal_id
       ]) &&
-      azurerm_role_assignment.sb_receiver[0].role_definition_name == "Azure Service Bus Data Receiver" &&
-      azurerm_role_assignment.sb_scaler[0].role_definition_name == "Azure Service Bus Data Owner" &&
-      length(azurerm_role_assignment.sb_sender_workers) + length(azurerm_role_assignment.sb_receiver_workers) +
-      length(azurerm_role_assignment.sb_scaler_workers) == 0
+      azurerm_role_assignment.sb_receiver_workers[0].role_definition_name == "Azure Service Bus Data Receiver" &&
+      azurerm_role_assignment.sb_scaler_workers[0].role_definition_name == "Azure Service Bus Data Owner"
     )
-    error_message = "With migrations = \"start\" on entra the apps identity must keep Service Bus Sender, Receiver and the queue's Data Owner, and no workers grant may exist."
+    error_message = "With migrations = \"start\" on entra the apps identity must hold Service Bus Sender alone, and id-<prefix>-workers Sender, Receiver and the queue's Data Owner."
   }
 }
 
@@ -1408,8 +1416,10 @@ run "migrate_app_roles_absent_with_start" {
   }
 }
 
-# On "start" with Entra, the apps identity stays the server's Entra administrator and the apps'
-# URL names it, as on main.
+# On "start" with Entra, the apps identity stays the server's Entra administrator and ca-api's URL
+# names it, as on main. The migrate job creates no app role there (it does not exist): ca-api
+# creates ca-workers' role, masterly_workers, at start, and ca-workers signs in as it with its own
+# identity and DSN, with no password and no app-role password anywhere.
 run "migrate_app_roles_absent_with_start_on_entra" {
   command = plan
 
@@ -1419,6 +1429,7 @@ run "migrate_app_roles_absent_with_start_on_entra" {
   variables {
     migrations    = "start"
     database_auth = "entra"
+    api_image     = "masterly.azurecr.io/release/api:v0.147.0"
   }
 
   override_module {
@@ -1426,18 +1437,30 @@ run "migrate_app_roles_absent_with_start_on_entra" {
     outputs = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-aca/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-masterly-apps", principal_id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", client_id = "aaaaaaaa-aaaa-aaaa-aaaa-cccccccccccc", tenant_id = "00000000-0000-0000-0000-000000000000", name = "id-masterly-apps" }
   }
 
+  override_module {
+    target  = module.workers_identity
+    outputs = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-aca/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-masterly-workers", principal_id = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", client_id = "bbbbbbbb-bbbb-bbbb-bbbb-cccccccccccc", tenant_id = "00000000-0000-0000-0000-000000000000", name = "id-masterly-workers" }
+  }
+
   assert {
     condition = (
+      !local.migrate_app_roles &&
       length(azurerm_postgresql_flexible_server_active_directory_administrator.apps) == 1 &&
       azurerm_postgresql_flexible_server_active_directory_administrator.apps[0].object_id == module.apps_identity.principal_id &&
+      length(azurerm_postgresql_flexible_server_active_directory_administrator.migrate) == 0 &&
       local.database_role == local.database_entra_role &&
-      length(module.workers_identity) + length(module.postgres_connection_urls_api) + length(module.postgres_connection_urls_workers) == 0 &&
-      module.workers[0].user_assigned_identity_ids == tolist([module.apps_identity.id]) &&
-      local.backend_env_secret_refs["MASTERLY_DATABASE_URL"] == "database-url" &&
-      local.workers_env["AZURE_CLIENT_ID"] == "aaaaaaaa-aaaa-aaaa-aaaa-cccccccccccc" &&
+      length(module.postgres_connection_urls_api) == 0 &&
+      length(module.workers_identity) == 1 &&
+      length(module.postgres_connection_urls_workers) == 1 &&
+      length(random_password.migrate_api_role) + length(random_password.migrate_workers_role) == 0 &&
+      module.workers[0].user_assigned_identity_ids == tolist([module.workers_identity[0].id]) &&
+      local.api_env_secret_refs["MASTERLY_DATABASE_URL"] == "database-url" &&
+      local.backend_env_secret_refs["MASTERLY_DATABASE_URL"] == "workers-database-url" &&
+      local.workers_env["AZURE_CLIENT_ID"] == "bbbbbbbb-bbbb-bbbb-bbbb-cccccccccccc" &&
+      local.api_env["AZURE_CLIENT_ID"] == "aaaaaaaa-aaaa-aaaa-aaaa-cccccccccccc" &&
       startswith(nonsensitive(local.database_url), "postgresql+asyncpg://id-masterly-apps@")
     )
-    error_message = "With migrations = \"start\" on entra, both apps must keep the apps identity, its administrator role and the shared database-url."
+    error_message = "With migrations = \"start\" on entra, ca-api must keep the apps identity, its administrator role and the shared database-url, and ca-workers run as id-<prefix>-workers on workers-database-url, with no migrate job role."
   }
 }
 
@@ -1524,24 +1547,28 @@ run "before_migrate_job_uses_previous_defaults" {
   expect_failures = [check.production_migrations_at_start, check.builtin_auth_opted_out_in_production]
 
   # An earlier release created every server on 16 (postgres_version's default until ADR 0161).
+  # ca-workers signs in as the role ca-api creates at start on this shape, which needs api v0.147.0.
   variables {
     migrations         = "start"
     database_auth      = "entra"
     enable_service_bus = true
     servicebus_sku     = "Standard"
     postgres_version   = "16"
+    api_image          = "masterly.azurecr.io/release/api:v0.147.0"
   }
 
+  # ca-api migrates at start, so it has no MASTERLY_MIGRATIONS; ca-workers, on the role ca-api
+  # creates, only checks the stamps.
   assert {
     condition = (
-      !contains(module.api.env_names, "MASTERLY_MIGRATIONS") && !contains(module.workers[0].env_names, "MASTERLY_MIGRATIONS") &&
+      !contains(module.api.env_names, "MASTERLY_MIGRATIONS") && module.workers[0].env_value_sha256["MASTERLY_MIGRATIONS"] == sha256("job") &&
       length(azurerm_container_app_job.migrate) + length(module.migrate_identity) +
       length(azurerm_postgresql_flexible_server_active_directory_administrator.migrate) +
       length(terraform_data.migrate_image) + length(azapi_resource_action.migrate_start) +
       length(azurerm_role_assignment.kv_secrets_user_migrate) + length(azurerm_role_assignment.acr_pull_migrate) == 0 &&
       !contains(output.vault_backed_secret_names, "migrate-database-url") && output.aca_environment_id != null
     )
-    error_message = "The baseline must apply the existing install and ACA environment, with MASTERLY_MIGRATIONS unset and no migration infrastructure."
+    error_message = "The baseline must apply the existing install and ACA environment, with MASTERLY_MIGRATIONS unset on ca-api, job on ca-workers, and no migration infrastructure."
   }
 }
 
