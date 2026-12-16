@@ -173,6 +173,10 @@ With `worker_pools` set and `enable_service_bus = true`:
   job's signal to any pool's queue, but cannot receive from, dead-letter, purge or manage another
   pool's queue or `masterly-jobs`. Data Owner is there for the scaler, as on `ca-workers`.
   Local (SAS) authentication stays off on the namespace.
+- **`ca-api` sends only.** With pools, `ca-api` runs no job loop, so its identity
+  (`id-<prefix>-apps`) holds Service Bus Data Sender on the namespace and nothing else there: the
+  module plans no Data Receiver and no Data Owner for it, and it cannot receive from a pool's
+  queue or `masterly-jobs`.
 - **A scale rule on its own queue.** Each `ca-workers-<pool>` gets one `azure-servicebus` rule on
   its own queue, authenticated as its own identity, at `workers_scale_messages_per_replica`
   messages per replica, between the pool's `min_replicas` and `max_replicas`. No CPU rule is added.

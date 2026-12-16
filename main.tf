@@ -1075,12 +1075,18 @@ resource "azurerm_servicebus_queue" "worker_pool" {
   lock_duration                        = "PT5M"
 }
 
-# The apps' managed identity sends (publish), and receives (the worker loop) only while
-# ca-workers runs as it: the two least-privilege data-plane roles rather than Data Owner. When
-# ca-workers runs as its own identity (local.workers_own_identity, workers.tf), that identity
-# holds the Receiver below and ca-api keeps Sender alone (ADR 0120). ca-api and ca-workers depend
-# on sb_receiver, so on an install where ca-workers moves to its own identity Terraform removes it
-# only after updating both apps.
+# The apps' managed identity sends (publish), and receives only where the job loop runs as it
+# (ca-api in-process, or ca-workers on the apps identity): the two least-privilege data-plane roles
+# rather than Data Owner. It keeps Sender alone in the two shapes where another identity runs the
+# loop:
+# - ca-workers on its own identity (local.workers_own_identity, workers.tf), which holds the
+#   Receiver below (ADR 0120);
+# - worker_pools set (local.worker_pools_enabled, workers.tf): ca-api is off the loop
+#   (MASTERLY_INPROCESS_WORKER = "false") and each pool receives on its own queue as its own
+#   identity (ADR 0102 A3). A namespace-wide Receiver here would let ca-api's identity drain every
+#   pool's queue.
+# ca-api, ca-workers and the pool apps depend on sb_receiver, so on an install where the loop moves
+# to another identity Terraform removes it only after updating them.
 resource "azurerm_role_assignment" "sb_sender" {
   count = var.enable_service_bus ? 1 : 0
 
@@ -1090,7 +1096,7 @@ resource "azurerm_role_assignment" "sb_sender" {
 }
 
 resource "azurerm_role_assignment" "sb_receiver" {
-  count = var.enable_service_bus && !local.workers_own_identity ? 1 : 0
+  count = var.enable_service_bus && !local.workers_own_identity && !local.worker_pools_enabled ? 1 : 0
 
   scope                = azurerm_servicebus_namespace.this[0].id
   role_definition_name = "Azure Service Bus Data Receiver"
@@ -1867,8 +1873,9 @@ module "api" {
     azurerm_servicebus_queue.worker_pool,
     # On "entra" the api authenticates as its identity at boot, so the database role and the
     # Redis access policy must exist before a revision starts. On an install where ca-workers
-    # moves to its own identity, the same edges make Terraform destroy sb_receiver only after this
-    # app's update, and on one moving to migrations = "job" the apps administrator too: keep them.
+    # moves to its own identity, or worker pools take the job loop over, the same edges make
+    # Terraform destroy sb_receiver only after this app's update, and on one moving to
+    # migrations = "job" the apps administrator too: keep them.
     azurerm_postgresql_flexible_server_active_directory_administrator.apps,
     azurerm_managed_redis_access_policy_assignment.apps,
     azurerm_redis_cache_access_policy_assignment.apps,

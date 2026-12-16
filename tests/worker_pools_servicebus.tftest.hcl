@@ -5,6 +5,10 @@
 # dead-letter alert per pool queue (diagnostics.tf). worker_pools.tftest.hcl covers the pools on the
 # polling binding.
 #
+# With pools the apps identity, which ca-api runs as, holds Data Sender alone: ca-api runs no job
+# loop, so its namespace-wide Data Receiver is not planned (main.tf). Without pools it keeps the
+# Receiver wherever the loop runs as it.
+#
 # The grants run applies, last in the file, for the reason worker_pools.tftest.hcl gives: the
 # grants' scopes are computed, so at plan they are unknown on Terraform 1.10. The namespace and every
 # queue have distinct ids, and each pool identity a distinct principal, so a grant on the namespace,
@@ -186,6 +190,44 @@ run "worker_pools_servicebus_none_without_pools" {
     )
     error_message = "With worker_pools = {} neither ca-api nor ca-workers may carry MASTERLY_SERVICEBUS_QUEUE_PER_POOL or MASTERLY_SERVICEBUS_QUEUE_TEMPLATE."
   }
+
+  # ca-workers runs as its own identity here, so the Receiver is that identity's, as before.
+  assert {
+    condition = (
+      length(azurerm_role_assignment.sb_sender) == 1 &&
+      length(azurerm_role_assignment.sb_receiver) == 0 &&
+      length(azurerm_role_assignment.sb_receiver_workers) == 1
+    )
+    error_message = "With worker_pools = {} and ca-workers on its own identity, the namespace Receiver must be ca-workers' identity's and the apps identity must keep Data Sender."
+  }
+}
+
+# The default is unchanged where the job loop runs as the apps identity: with worker_pools = {} and
+# ca-workers on the apps identity (migrations = "start" on "entra"), that identity keeps its
+# namespace-wide Data Receiver. Only worker_pools takes it away.
+run "worker_pools_servicebus_apps_receiver_kept_without_pools" {
+  command = plan
+
+  # migrations = "start" in production plans, with the check's warning (migrate.tf).
+  expect_failures = [check.production_migrations_at_start, check.builtin_auth_opted_out_in_production]
+
+  variables {
+    worker_pools   = {}
+    enable_workers = true
+    migrations     = "start"
+    database_auth  = "entra"
+  }
+
+  assert {
+    condition = (
+      !local.workers_own_identity &&
+      length(azurerm_role_assignment.sb_receiver) == 1 &&
+      azurerm_role_assignment.sb_receiver[0].role_definition_name == "Azure Service Bus Data Receiver" &&
+      length(azurerm_role_assignment.sb_sender) == 1 &&
+      length(azurerm_role_assignment.sb_receiver_workers) == 0
+    )
+    error_message = "With worker_pools = {} and ca-workers on the apps identity, the apps identity must keep its namespace-wide Service Bus Data Receiver."
+  }
 }
 
 run "worker_pools_servicebus_none_without_pools_on_the_polling_binding" {
@@ -248,6 +290,19 @@ run "worker_pools_servicebus_queue_per_pool" {
       module.api.env_value_sha256["MASTERLY_INPROCESS_WORKER"] == sha256("false")
     )
     error_message = "masterly-jobs and MASTERLY_SERVICEBUS_QUEUE must stay, and ca-api must stay off the job loop."
+  }
+
+  # Threat: ca-api's identity, off the job loop, can still drain every pool's queue. With pools it
+  # holds Data Sender alone: no namespace-wide Receiver, and no Data Owner on masterly-jobs.
+  assert {
+    condition = (
+      length(azurerm_role_assignment.sb_receiver) == 0 &&
+      length(azurerm_role_assignment.sb_scaler) == 0 &&
+      length(azurerm_role_assignment.sb_sender) == 1 &&
+      azurerm_role_assignment.sb_sender[0].role_definition_name == "Azure Service Bus Data Sender" &&
+      length(azurerm_role_assignment.sb_receiver_workers) + length(azurerm_role_assignment.sb_scaler_workers) == 0
+    )
+    error_message = "With worker pools on Service Bus the apps identity must hold Service Bus Data Sender alone: ca-api runs no job loop, so no namespace-wide Data Receiver and no queue Data Owner may be planned for it."
   }
 
   # Threat: SAS re-enabled to make the scaler work (ADR 0029).
@@ -482,6 +537,28 @@ run "worker_pools_servicebus_grants_scoped_to_own_queue" {
       ) : ra if contains(["c0c0c0c0-c0c0-c0c0-c0c0-c0c0c0c0c0c0", "1a1a1a1a-1a1a-1a1a-1a1a-1a1a1a1a1a1a"], ra.principal_id)
     ]) == 0
     error_message = "No root Service Bus role assignment may name a pool's identity."
+  }
+
+  # Threat: ca-api's identity, off the job loop, can still drain every pool's queue. Among every
+  # Service Bus role assignment in the module, the root's and each pool's, the only one naming the
+  # apps principal is Data Sender on the namespace: no Receiver or Data Owner at any scope.
+  assert {
+    condition = (
+      [
+        for ra in concat(
+          azurerm_role_assignment.sb_sender, azurerm_role_assignment.sb_receiver, azurerm_role_assignment.sb_sender_workers,
+          azurerm_role_assignment.sb_receiver_workers, azurerm_role_assignment.sb_scaler, azurerm_role_assignment.sb_scaler_workers,
+        ) : "${ra.role_definition_name}|${ra.scope}" if ra.principal_id == "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+      ] == ["Azure Service Bus Data Sender|${azurerm_servicebus_namespace.this[0].id}"] &&
+      length([
+        for ra in concat(
+          module.worker_pool_grants["core"].role_assignments,
+          module.worker_pool_grants["integration"].role_assignments,
+        ) : ra if ra.principal_id == "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+      ]) == 0 &&
+      length(azurerm_role_assignment.sb_receiver) == 0
+    )
+    error_message = "With worker pools the apps identity's only Service Bus role must be Data Sender on the namespace: it may hold no Data Receiver or Data Owner at any scope."
   }
 
   # Threat: a pool scales on another pool's load, or authenticates as another identity. Each pool's
