@@ -2460,6 +2460,119 @@ run "edge_jwt_authn_fetches_keys_over_verified_tls" {
   }
 }
 
+# --- edge.front_door_only (MAS-6315) --------------------------------------------------------
+
+# Unset, with front_door_id set (ca-frontend behind Front Door, ca-edge reached directly by SDK and
+# MCP clients), the edge's configuration has no Front Door lock and is as it was.
+run "edge_front_door_only_unset_renders_as_before" {
+  command = plan
+
+  variables {
+    edge                  = {}
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    front_door_id         = "6c1a9f0e-2b4d-4e8a-9f3c-0d7e5b1a2c3f"
+  }
+
+  assert {
+    condition = (
+      !local.edge_front_door_only &&
+      length(local.edge_front_door_http_filters) == 0 &&
+      [for f in local.edge_envoy_config.static_resources.listeners[0].filter_chains[0].filters[0].typed_config.http_filters : f.name] == ["envoy.filters.http.local_ratelimit", "envoy.filters.http.lua", "envoy.filters.http.router"] &&
+      !strcontains(jsonencode(local.edge_envoy_config), "rbac") &&
+      !strcontains(lower(jsonencode(local.edge_envoy_config)), "x-azure-fdid") &&
+      !strcontains(jsonencode(local.edge_envoy_config), "6c1a9f0e")
+    )
+    error_message = "With edge.front_door_only unset, front_door_id must not reach ca-edge: no RBAC filter, no X-Azure-FDID match and no profile id in its configuration, and the filters as before."
+  }
+}
+
+# Threat: a cell's api and mcp hosts reached around its Front Door profile, by anyone's profile
+# (Front Door's addresses are shared) or by a direct caller. Set, an RBAC filter first in the
+# chain allows only a request whose X-Azure-FDID is exactly the profile's id: a request without
+# the header, or with any other id, matches no policy and is refused 403 before the limiter, the
+# token check, the Lua or a route runs.
+run "edge_front_door_only_refuses_requests_without_the_profile_id" {
+  command = plan
+
+  variables {
+    edge                  = { front_door_only = true }
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    front_door_id         = "6C1A9F0E-2B4D-4E8A-9F3C-0D7E5B1A2C3F"
+  }
+
+  assert {
+    condition     = [for f in local.edge_envoy_config.static_resources.listeners[0].filter_chains[0].filters[0].typed_config.http_filters : f.name] == ["envoy.filters.http.rbac", "envoy.filters.http.local_ratelimit", "envoy.filters.http.lua", "envoy.filters.http.router"]
+    error_message = "With edge.front_door_only set, the RBAC filter must come first, before the rate limiter, the Lua and the router."
+  }
+
+  # ALLOW with one policy: everything that does not match it is denied, a missing header included.
+  assert {
+    condition = (
+      local.edge_envoy_config.static_resources.listeners[0].filter_chains[0].filters[0].typed_config.http_filters[0].typed_config["@type"] == "type.googleapis.com/envoy.extensions.filters.http.rbac.v3.RBAC" &&
+      local.edge_envoy_config.static_resources.listeners[0].filter_chains[0].filters[0].typed_config.http_filters[0].typed_config.rules.action == "ALLOW" &&
+      keys(local.edge_envoy_config.static_resources.listeners[0].filter_chains[0].filters[0].typed_config.http_filters[0].typed_config.rules.policies) == ["front-door"] &&
+      local.edge_envoy_config.static_resources.listeners[0].filter_chains[0].filters[0].typed_config.http_filters[0].typed_config.rules.policies["front-door"].permissions == [{
+        header = { name = "x-azure-fdid", string_match = { exact = "6c1a9f0e-2b4d-4e8a-9f3c-0d7e5b1a2c3f", ignore_case = true } }
+      }] &&
+      local.edge_envoy_config.static_resources.listeners[0].filter_chains[0].filters[0].typed_config.http_filters[0].typed_config.rules.policies["front-door"].principals == [{ any = true }]
+    )
+    error_message = "The Front Door lock must be an ALLOW-only RBAC filter with one policy: X-Azure-FDID exactly front_door_id (lowercased, compared ignoring case), from any principal. Anything else, a missing header included, is denied."
+  }
+
+  # No shadow rules, no per-route override: the lock applies to every route, the 413 and 404
+  # answers included, and no route can switch it off.
+  assert {
+    condition = (
+      !contains(keys(local.edge_envoy_config.static_resources.listeners[0].filter_chains[0].filters[0].typed_config.http_filters[0].typed_config), "shadow_rules") &&
+      !strcontains(jsonencode(local.edge_envoy_config.static_resources.listeners[0].filter_chains[0].filters[0].typed_config.route_config), "rbac")
+    )
+    error_message = "The Front Door lock must have no shadow rules and no route may carry RBAC configuration of its own."
+  }
+
+  # The frontend's lock is unchanged, and the api still gets no Front Door id.
+  assert {
+    condition = (
+      local.frontend_env["MASTERLY_FRONT_DOOR_ID"] == "6c1a9f0e-2b4d-4e8a-9f3c-0d7e5b1a2c3f" &&
+      !contains(module.api.env_names, "MASTERLY_FRONT_DOOR_ID")
+    )
+    error_message = "edge.front_door_only must leave ca-frontend's MASTERLY_FRONT_DOOR_ID as front_door_id sets it, and put nothing on ca-api."
+  }
+}
+
+# With the token check on, the lock still runs first: a request Front Door did not relay is
+# refused before its token is looked at or counted.
+run "edge_front_door_only_runs_before_jwt_authn" {
+  command = plan
+
+  variables {
+    edge = {
+      front_door_only = true
+      jwt_authn       = { audiences = ["api://masterly-api", "api://masterly-mcp"] }
+    }
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    oidc_tenant_id        = "11111111-2222-3333-4444-555555555555"
+    front_door_id         = "6c1a9f0e-2b4d-4e8a-9f3c-0d7e5b1a2c3f"
+  }
+
+  assert {
+    condition     = [for f in local.edge_envoy_config.static_resources.listeners[0].filter_chains[0].filters[0].typed_config.http_filters : f.name] == ["envoy.filters.http.rbac", "envoy.filters.http.local_ratelimit", "envoy.filters.http.jwt_authn", "envoy.filters.http.lua", "envoy.filters.http.router"]
+    error_message = "With edge.front_door_only and edge.jwt_authn set, the filters must be rbac, local_ratelimit, jwt_authn, lua and the router, in that order."
+  }
+}
+
+# Threat: the lock asked for with no id to lock to, leaving ca-edge open while the
+# configuration says it is locked.
+run "edge_front_door_only_without_front_door_id_is_refused" {
+  command = plan
+
+  variables {
+    edge                  = { front_door_only = true }
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+  }
+
+  expect_failures = [azurerm_container_app.edge]
+}
+
 # --- Applies: what reaches a running edge ----------------------------------------------------
 # Plan runs against applied state: only a change Terraform does not ignore shows in the plan.
 
