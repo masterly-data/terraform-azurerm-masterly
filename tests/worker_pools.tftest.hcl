@@ -176,6 +176,26 @@ run "worker_pools_default_plans_no_pool" {
     )
     error_message = "With worker_pools = {} no pool app, pool identity or pool grant may be planned, and ca-workers must still be."
   }
+
+  # The pools' health port reaches no other app, and ca-workers keeps its lack of a probe.
+  assert {
+    condition = (
+      !contains(module.api.env_names, "MASTERLY_WORKER_HEALTH_PORT") &&
+      !contains(module.workers[0].env_names, "MASTERLY_WORKER_HEALTH_PORT") &&
+      module.workers[0].liveness_probe == null &&
+      module.workers[0].readiness_probe == null
+    )
+    error_message = "MASTERLY_WORKER_HEALTH_PORT must be on the pool apps alone, and ca-workers must declare no probe."
+  }
+
+  # ca-api's probes keep their path, port and tolerances.
+  assert {
+    condition = (
+      jsonencode(module.api.liveness_probe) == jsonencode({ path = "/healthz", port = 8001, initial_delay = 5, interval_seconds = 20, timeout = 10, failure_count_threshold = 24 }) &&
+      jsonencode(module.api.readiness_probe) == jsonencode({ path = "/readyz", port = 8001, initial_delay = 5, interval_seconds = 10, timeout = 8, failure_count_threshold = 48, success_count_threshold = 1 })
+    )
+    error_message = "ca-api's probes must be unchanged."
+  }
 }
 
 # The production shape with pools and without ca-workers plans, takes ca-api off the job loop, and
@@ -230,6 +250,52 @@ run "worker_pools_in_production_without_ca_workers" {
       module.worker_pool["integration"].memory == "2Gi"
     )
     error_message = "Each pool must have no ingress and no scale rule, ca-workers' grace period, the api image by default, and its own replica bounds and size."
+  }
+
+  # The pool root's health port (ADR 0102 A6; backend docs/deploy.md "Pool worker probes"):
+  # liveness on /healthz, readiness on /readyz, both on 8001, and the env var that opens it.
+  assert {
+    condition = alltrue([
+      for pool in ["core", "integration"] :
+      jsonencode(module.worker_pool[pool].liveness_probe) == jsonencode({ path = "/healthz", port = 8001, initial_delay = 5, interval_seconds = 20, timeout = 10, failure_count_threshold = 24 }) &&
+      jsonencode(module.worker_pool[pool].readiness_probe) == jsonencode({ path = "/readyz", port = 8001, initial_delay = 5, interval_seconds = 10, timeout = 8, failure_count_threshold = 48, success_count_threshold = 1 }) &&
+      module.worker_pool[pool].env_value_sha256["MASTERLY_WORKER_HEALTH_PORT"] == sha256("8001")
+    ])
+    error_message = "Each pool must probe /healthz (liveness) and /readyz (readiness) on 8001 and set MASTERLY_WORKER_HEALTH_PORT = \"8001\"."
+  }
+
+  # Threat: the health port is unauthenticated; no pool app that declares a probe has an ingress.
+  assert {
+    condition = alltrue([
+      for pool in ["core", "integration"] :
+      (module.worker_pool[pool].liveness_probe == null && module.worker_pool[pool].readiness_probe == null) ||
+      module.worker_pool[pool].ingress_enabled == false
+    ])
+    error_message = "A pool app with a probe must have no ingress block: its health port is unauthenticated."
+  }
+
+  # Threat: a slow /readyz (up to 6s) reads as a probe timeout.
+  assert {
+    condition = alltrue([
+      for pool in ["core", "integration"] :
+      module.worker_pool[pool].readiness_probe.timeout >= 7 &&
+      module.worker_pool[pool].readiness_probe.timeout <= module.worker_pool[pool].readiness_probe.interval_seconds
+    ])
+    error_message = "A pool's readiness timeout must be at least 7s and no greater than its interval."
+  }
+
+  # Threat: a restart loop while a pool boots or its heartbeat is late. Every liveness tolerance is
+  # set, and the budget (initial delay + threshold x interval) is at least ca-api's 485s.
+  assert {
+    condition = alltrue([
+      for pool in ["core", "integration"] :
+      module.worker_pool[pool].liveness_probe.initial_delay != null &&
+      module.worker_pool[pool].liveness_probe.interval_seconds != null &&
+      module.worker_pool[pool].liveness_probe.timeout != null &&
+      module.worker_pool[pool].liveness_probe.failure_count_threshold != null &&
+      module.worker_pool[pool].liveness_probe.initial_delay + module.worker_pool[pool].liveness_probe.failure_count_threshold * module.worker_pool[pool].liveness_probe.interval_seconds >= 485
+    ])
+    error_message = "A pool's liveness probe must set every tolerance and keep a budget of at least 485s."
   }
 }
 

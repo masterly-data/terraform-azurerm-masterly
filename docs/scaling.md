@@ -116,6 +116,21 @@ What a pool is:
   `max_replicas`, `cpu` and `memory` size each pool (the 1 vCPU : 2 GiB ratio below applies). The
   pool's `termination_grace_period_seconds` and environment are `ca-workers`' own
   (`workers_termination_grace_period_seconds`, `workers_environment`).
+- **Health probes (ADR 0102 A6).** Each pool has an HTTP liveness probe on `/healthz` and a
+  readiness probe on `/readyz`, both on container port 8001, and `MASTERLY_WORKER_HEALTH_PORT =
+  "8001"` in its env (the backend's "Pool worker probes", `docs/deploy.md`). `ingress_enabled`
+  stays `false`: the port is unauthenticated and nothing outside the replica reaches it.
+  `/healthz` turns 503 when the pool's heartbeat is stale (90 s polling, 60 s Service Bus);
+  `/readyz` checks the primary database and the control-plane store, up to 6 s per answer, so the
+  readiness timeout is 8 s. Both budgets are 485 s of continuous failure (liveness 5 s + 24 × 20 s,
+  readiness 5 s + 48 × 10 s), the same as `ca-api`, and there is no startup probe, so liveness
+  covers a slow boot. A pool image or command override must run a backend release whose pool root
+  answers on `MASTERLY_WORKER_HEALTH_PORT` (the release that ships the backend's
+  `worker-health-port` change); an older image or a non-pool command fails liveness and restarts
+  about every 485 s. The default pool image is the api image this module release pins, and the
+  backend's `worker-health-port` change is not in a tagged release yet, so pools need a backend
+  release that ships it and a module release that pins that image before they are turned on.
+  `ca-workers` has no probe.
 - **`max_replicas` is bounded by ADR 0102 A4.** Count every pool replica in the
   [connection budget](#connection-budget) as a `ca-workers` replica, at its `max_replicas`. On
   the polling binding a pool stays at `min_replicas`; on the Service Bus binding it scales up to

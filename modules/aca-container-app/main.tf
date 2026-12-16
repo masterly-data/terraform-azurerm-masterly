@@ -24,6 +24,10 @@ locals {
   # registry_identity_id null the list is exactly user_assigned_identity_ids.
   pull_identity_attached = var.registry_identity_id != null && local.registry != null && var.registry_username == null
   identity_ids           = local.pull_identity_attached ? concat(var.user_assigned_identity_ids, [var.registry_identity_id]) : var.user_assigned_identity_ids
+
+  # The port both probes target: its own input, else the ingress target port, so a caller that
+  # sets only ingress_target_port plans exactly as before.
+  probe_port = var.probe_port != null ? var.probe_port : var.ingress_target_port
 }
 
 resource "azurerm_container_app" "this" {
@@ -237,7 +241,7 @@ resource "azurerm_container_app" "this" {
         for_each = var.liveness_probe_path != null ? [1] : []
         content {
           path      = var.liveness_probe_path
-          port      = var.ingress_target_port
+          port      = local.probe_port
           transport = "HTTP"
 
           initial_delay           = var.liveness_probe_initial_delay
@@ -254,7 +258,7 @@ resource "azurerm_container_app" "this" {
         for_each = var.readiness_probe_path != null ? [1] : []
         content {
           path      = var.readiness_probe_path
-          port      = var.ingress_target_port
+          port      = local.probe_port
           transport = "HTTP"
 
           initial_delay           = var.readiness_probe_initial_delay
