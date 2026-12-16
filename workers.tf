@@ -516,7 +516,7 @@ module "worker_pool" {
   # Readiness: the timeout clears the backend's 6s worst case (5s per dependency plus 1s slack),
   # so a slow 503 is never read as a probe timeout, and stays within the interval. On an app with
   # no ingress it gates revision activation, not traffic; the 2026-08-31 ca-api ActivationFailed
-  # (main.tf, module.api) is what a Azure-default 1s timeout does. Budget: 5 + 48 x 10 = 485s.
+  # (main.tf, module.api) is what an Azure-default 1s timeout does. Budget: 5 + 48 x 10 = 485s.
   readiness_probe_initial_delay           = 5
   readiness_probe_interval_seconds        = 10
   readiness_probe_timeout                 = 8
