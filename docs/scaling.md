@@ -127,7 +127,10 @@ What a pool is:
   covers a slow boot. A pool image or command override must run a backend release whose pool root
   answers on `MASTERLY_WORKER_HEALTH_PORT` (the release that ships the backend's
   `worker-health-port` change); an older image or a non-pool command fails liveness and restarts
-  about every 485 s. `ca-workers` has no probe.
+  about every 485 s. The default pool image is the api image this module release pins, and the
+  backend's `worker-health-port` change is not in a tagged release yet, so pools need a backend
+  release that ships it and a module release that pins that image before they are turned on.
+  `ca-workers` has no probe.
 - **`max_replicas` is bounded by ADR 0102 A4.** Count every pool replica in the
   [connection budget](#connection-budget) as a `ca-workers` replica, at its `max_replicas`. On
   the polling binding a pool stays at `min_replicas`; on the Service Bus binding it scales up to
