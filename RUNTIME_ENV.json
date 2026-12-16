@@ -264,5 +264,9 @@
         "MASTERLY_LICENSE_TOKEN"
       ]
     }
+  },
+  "organization_binding": {
+    "setting": "MASTERLY_ORG_BINDING",
+    "per_request": "request"
   }
 }

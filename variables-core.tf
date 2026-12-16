@@ -50,10 +50,11 @@ variable "mode" {
   # it answers 403 however the two break-glass inputs are set. Unlike the guards above, this
   # one is not mirrored by the app: at boot it cannot tell a fresh install from one that
   # already has an Owner without reading the control plane, so plan time is the only place
-  # the lockout can be caught.
+  # the lockout can be caught. With org_id = null the install serves many Organizations, and each
+  # one's first Owner is made with the Organization, never from an install-wide setting.
   validation {
-    condition     = var.mode != "production" || var.initial_owner_email != null
-    error_message = "mode=production requires initial_owner_email — the one-shot Owner bootstrap (ADR 0066) is the only way the first Owner of a fresh install is created, so without it the apply yields an install nobody can sign into. Break-glass is not a substitute: it admits an email that already holds the Owner role. On an install that already has an active Owner the input is a harmless no-op (the rule is permanently disarmed)."
+    condition     = var.mode != "production" || var.initial_owner_email != null || var.org_id == null
+    error_message = "mode=production with org_id set requires initial_owner_email — the one-shot Owner bootstrap (ADR 0066) is the only way the first Owner of a fresh install is created, so without it the apply yields an install nobody can sign into. Break-glass is not a substitute: it admits an email that already holds the Owner role. On an install that already has an active Owner the input is a harmless no-op (the rule is permanently disarmed)."
   }
 }
 
@@ -89,10 +90,23 @@ variable "masterly_region" {
 
 variable "org_id" {
   type        = string
-  description = "Logical id of the Organization that owns this Install (ADR 0039), e.g. \"org_acme\". Ties multiple Installs of one customer together in the Org-level registry."
+  description = <<-EOT
+    Logical id of the Organization that owns this Install (ADR 0039), e.g. "org_acme". Ties multiple
+    Installs of one customer together in the Org-level registry. Required: set it on every install
+    that serves one Organization.
+
+    null only for an install that serves many Organizations and takes the Organization from each
+    request (ADR 0139). The module then sets neither MASTERLY_ORG_ID nor the org-id tag, and the
+    plan is refused unless app_settings gives MASTERLY_ORG_BINDING = "request", as a plain value,
+    to every backend role that runs: api, workers (with enable_workers or worker_pools) and migrate
+    (with migrations = "job"). It is also refused with org_name, initial_owner_email,
+    breakglass_owner_email or breakglass_secret_hash set: each acts for one Organization, and the
+    application refuses them under the per-request binding. With org_id set, the plan refuses
+    MASTERLY_ORG_BINDING = "request" on any role.
+  EOT
 
   validation {
-    condition     = can(regex("^[a-z][a-z0-9_-]{1,40}$", var.org_id))
+    condition     = var.org_id == null || can(regex("^[a-z][a-z0-9_-]{1,40}$", var.org_id))
     error_message = "org_id must be lowercase alphanumeric/underscore/hyphen, starting with a letter, max 41 chars."
   }
 }

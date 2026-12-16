@@ -133,9 +133,9 @@ locals {
 
   migrate_env = merge(
     {
-      MASTERLY_ORG_ID = var.org_id
-      MASTERLY_MODE   = var.mode
+      MASTERLY_MODE = var.mode
     },
+    var.org_id != null ? { MASTERLY_ORG_ID = var.org_id } : {},
     var.org_name != null ? { MASTERLY_ORG_NAME = var.org_name } : {},
     var.mode == "production" ? { MASTERLY_CONTROLPLANE_STORE = "postgres" } : {},
     # The licence verification key, as on ca-api (main.tf): public material, plain env. With the
