@@ -234,6 +234,10 @@ is the application's routing table, not a module input. For each pool that sets 
   than the job lease, 900 seconds (the application's default, which the module does not change):
   at or below it the lease could lapse under a running job and a second execution claim it. Size
   it to the longest run-to-completion job you expect.
+- **Needs api `v0.138.0` or later.** That is the first image with `--run-one --pool` (MAS-4482)
+  and the `MASTERLY_WORKER_RUN_TO_COMPLETION_POOLS` routing (MAS-4481), the same release as pools.
+  The plan already refuses an `api_image` tagged below `v0.138.0` with worker pools; it does not
+  read a pool's own `image`, so keep one you set at that release or later.
 - **Not yet proven on a live install**: that queue-scoped Data Owner is enough for a job's
   trigger, that the identity the azapi update sets survives Azure's own handling of the job, and
   that each execution consumes exactly one message. No alert watches the `run_to_completion` queue
