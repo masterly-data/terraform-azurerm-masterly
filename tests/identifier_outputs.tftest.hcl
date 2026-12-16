@@ -312,6 +312,14 @@ run "key_vault_id_and_virtual_network_id_name_the_resources" {
     target = [azurerm_key_vault.this, azurerm_virtual_network.this]
   }
 
+  # Applying the vault applies the data resource group it sits in. Its id must have the real form:
+  # the teardown's destroy plan reads it as the scope of the vault's role definitions, which the
+  # provider refuses unless it starts with /subscriptions/.
+  override_resource {
+    target = azurerm_resource_group.data
+    values = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-data" }
+  }
+
   override_resource {
     target = azurerm_key_vault.this
     values = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-data/providers/Microsoft.KeyVault/vaults/kv-masterly-test" }
