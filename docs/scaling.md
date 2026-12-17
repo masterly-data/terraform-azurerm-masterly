@@ -149,6 +149,7 @@ What each pool's identity is granted:
 | The delivery secrets reader role (`getSecret` alone) on the delivery vault | no | yes |
 | Azure Service Bus Data Receiver and Data Owner on the pool's own queue (`enable_service_bus`) | yes | yes |
 | Azure Service Bus Data Sender on the namespace (`enable_service_bus`) | yes | yes |
+| Azure Service Bus Data Receiver and Data Owner on the pool's own `run_to_completion` queue (the pool's `run_to_completion` set) | if set | if set |
 
 No pool gets the app secrets role, Key Vault Secrets Officer or Crypto Officer, the signing key
 reader, audit head reader or delivery secrets writer role, any Service Bus role other than those
@@ -198,9 +199,10 @@ With `worker_pools` set and `enable_service_bus = true`:
   `mode = "production"` still requires `min_replicas >= 1`.
 - **Routing env.** `ca-api` and every pool get `MASTERLY_SERVICEBUS_QUEUE_PER_POOL = "true"` and
   `MASTERLY_SERVICEBUS_QUEUE_TEMPLATE = "masterly-jobs-{pool}-{mode}"`, from the same module value
-  the queue names come from. Each pool keeps its own `AZURE_CLIENT_ID`. The module does not set
-  `MASTERLY_WORKER_RUN_TO_COMPLETION_POOLS`, so run-to-completion jobs go to the pool's
-  `continuous_worker` queue too.
+  the queue names come from. Each pool keeps its own `AZURE_CLIENT_ID`. Unless a pool sets
+  `run_to_completion` (below), the module does not set `MASTERLY_WORKER_RUN_TO_COMPLETION_POOLS`,
+  so run-to-completion jobs go to the pool's `continuous_worker` queue too, and the pool's
+  continuous worker runs them.
 - **Needs api `v0.138.0` or later.** That is the first image that reads the two routing keys and
   routes per pool (MAS-4644, MAS-4645); an older image ignores them. Worker pools need
   `enable_key_vault`, with which the plan already refuses an `api_image` tagged below `v0.138.0`.
@@ -211,6 +213,50 @@ With `worker_pools` set and `enable_service_bus = true`:
 - **Not yet proven on a live install** (MAS-4467): that Data Owner on the queue alone is enough
   for the scaler, as for `ca-workers` above (namespace scope is the fallback); that each pool
   scales on its own queue; and that a published job reaches the right pool's worker.
+
+**Run-to-completion jobs (`run_to_completion`).** Off by default: a pool without it plans nothing
+new. A job kind the application marks run-to-completion (a full rebuild, rematch or reindex, ADR
+0102 A2) otherwise runs in one of the pool's continuous worker lanes for as long as it takes. Set
+`run_to_completion` on a pool to run those kinds as an event-triggered Container Apps job instead:
+one execution per signal, which claims one job, runs it and exits. Which kinds run to completion
+is the application's routing table, not a module input. For each pool that sets it:
+
+- **A queue.** `masterly-jobs-<pool>-run_to_completion`, from the same template with the mode
+  `run_to_completion`, with the `continuous_worker` queue's delivery settings.
+- **A job.** `caj-workers-<pool>-rtc`, in the pool's environment, running as the pool's identity
+  (`id-<prefix>-workers-<pool>`) on the pool's image, env, secrets, Key Vault references and CA
+  bundle, with the command `["python", "-m", "masterly_app.workers", "--run-one", "--pool",
+  "<pool>"]`. Its event trigger has one `azure-servicebus` rule, on the pool's `run_to_completion`
+  queue alone, authenticated as the pool's identity and never with a SAS or connection-string
+  secret; the pool's app keeps scaling on its `continuous_worker` queue alone, so neither takes the
+  other's signals. azurerm's job resource cannot set a scale rule's identity, so the module sets
+  it with an `azapi_update_resource` on the job, rewritten whenever the job itself is updated.
+  `max_executions` caps the executions running at once; `cpu` and `memory` default to the pool's.
+  An execution does not retry: a failed run abandons its message, which Service Bus delivers again
+  (up to 10 times, then dead-letters it).
+- **Grants on that queue alone.** Azure Service Bus Data Receiver (the execution receives and
+  settles its message) and Data Owner (the trigger reads the queue's length) for the pool's
+  identity, on the `run_to_completion` queue alone, never the namespace. The pool's Data Sender on
+  the namespace covers the sweep that signals the queue again. The job gets no role the pool does
+  not have, and no pool gets the app secrets role.
+- **Routing env.** `ca-api`, every pool and every such job get
+  `MASTERLY_WORKER_RUN_TO_COMPLETION_POOLS`, the pools that set `run_to_completion`, sorted and
+  comma-separated (`core`, or `core,integration`). `ca-api` then sends those pools'
+  run-to-completion signals to their `run_to_completion` queues, the pool's continuous worker
+  leaves those jobs queued for the job, and its sweep signals that queue again. With no pool set the
+  module writes no such env, and no app's environment changes.
+- **Timeout.** `replica_timeout_in_seconds` is how long one execution may run, and must be greater
+  than the job lease, 900 seconds (the application's default, which the module does not change):
+  at or below it the lease could lapse under a running job and a second execution claim it. Size
+  it to the longest run-to-completion job you expect.
+- **Needs api `v0.138.0` or later.** That is the first image with `--run-one --pool` (MAS-4482)
+  and the `MASTERLY_WORKER_RUN_TO_COMPLETION_POOLS` routing (MAS-4481), the same release as pools.
+  The plan already refuses an `api_image` tagged below `v0.138.0` with worker pools; it does not
+  read a pool's own `image`, so keep one you set at that release or later.
+- **Not yet proven on a live install**: that queue-scoped Data Owner is enough for a job's
+  trigger, that the identity the azapi update sets survives Azure's own handling of the job, and
+  that each execution consumes exactly one message. No alert watches the `run_to_completion` queue
+  or failed executions yet.
 
 **No per-pool app alerts yet.** The workers alerts (`diagnostics.tf`) watch `ca-workers`; with
 pools in its place, no alert watches a pool's replicas or memory. Only the pool queues'
@@ -235,7 +281,11 @@ The plan refuses:
 - a pool with `min_replicas` below 1 in `mode = "production"`: on the polling binding nothing
   wakes a pool from zero, and on the Service Bus binding that its scale rule does is not yet
   verified;
-- a key other than `core` or `integration`.
+- a key other than `core` or `integration`;
+- a pool's `run_to_completion` with `enable_service_bus = false`: on the polling binding there is
+  no queue to trigger the job, so the pool's continuous worker runs those jobs;
+- a `run_to_completion.replica_timeout_in_seconds` of 900 or less, the job lease;
+- a `run_to_completion.max_executions` below 1.
 
 If your images pull from a private registry as the module's identities, set `acr_id` or
 `registry_identity_id`: a pool's identity is created in the same apply as its app, so an AcrPull

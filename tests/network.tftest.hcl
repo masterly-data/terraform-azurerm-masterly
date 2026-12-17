@@ -2143,6 +2143,43 @@ run "egress_firewall_is_refused_when_azure_lists_no_workload_profile" {
   expect_failures = [azurerm_subnet_route_table_association.aca]
 }
 
+# virtual_network_id on a network the module builds: the VNet's own id. Planned against the state
+# the apply above left, so the id is known (a mock id is unknown at plan before an apply), and with
+# Azure listing the Consumption profile again, so nothing is refused. A plan leaves the state as it
+# found it.
+run "virtual_network_id_is_the_module_built_vnet" {
+  command   = plan
+  providers = { azurerm = azurerm.egress, random = random, azapi = azapi, time = time }
+
+  variables {
+    ingress_allowed_cidrs      = ["203.0.113.7/32"]
+    aca_internal_load_balancer = true
+    egress_firewall            = { next_hop_ip = "10.0.0.4" }
+  }
+
+  override_data {
+    target = module.aca_env[0].data.azapi_resource.environment
+    values = {
+      output = { properties = { workloadProfiles = [{ name = "Consumption", workloadProfileType = "Consumption" }] } }
+    }
+  }
+
+  assert {
+    condition = (
+      length(azurerm_virtual_network.this) == 1 &&
+      output.virtual_network_id == azurerm_virtual_network.this[0].id &&
+      output.virtual_network_id == local.virtual_network_id &&
+      endswith(output.virtual_network_id, "/providers/Microsoft.Network/virtualNetworks/vnet-masterly")
+    )
+    error_message = "On a network the module builds, virtual_network_id must be the id of the module's own VNet."
+  }
+
+  assert {
+    condition     = !issensitive(output.virtual_network_id)
+    error_message = "virtual_network_id is an id, not a secret: it must not be sensitive."
+  }
+}
+
 # --- A retired install has no runtime subnet (retire_runtime_environment) -------------------------
 # With everything moved off aca-<prefix> and retire_runtime_environment set, neither network shape
 # needs the runtime subnet: the module builds no snet-aca, no NSG for it and no private-endpoint
@@ -2397,6 +2434,34 @@ run "retired_injected_network_may_keep_aca_subnet_id" {
       length(module.aca_env) == 0
     )
     error_message = "With aca_subnet_id kept on a retired install, the VNet must still be read from it, exactly as spelled, and nothing created on it."
+  }
+}
+
+# virtual_network_id on an injected network: the VNet part of the injected subnet ids, read from
+# aca_subnet_id, with no VNet of the module's own.
+run "virtual_network_id_is_the_injected_subnets_vnet" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs       = ["203.0.113.7/32"]
+    aca_subnet_id               = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-hub-spoke/providers/Microsoft.Network/virtualNetworks/vnet-spoke/subnets/snet-aca"
+    private_endpoints_subnet_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-hub-spoke/providers/Microsoft.Network/virtualNetworks/vnet-spoke/subnets/snet-pe"
+  }
+
+  assert {
+    condition = (
+      length(azurerm_virtual_network.this) == 0 &&
+      output.virtual_network_id == local.virtual_network_id &&
+      output.virtual_network_id == "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-hub-spoke/providers/Microsoft.Network/virtualNetworks/vnet-spoke" &&
+      startswith(var.aca_subnet_id, "${output.virtual_network_id}/subnets/") &&
+      startswith(var.private_endpoints_subnet_id, "${output.virtual_network_id}/subnets/")
+    )
+    error_message = "On an injected network, virtual_network_id must be the VNet part of the injected subnet ids."
+  }
+
+  assert {
+    condition     = !issensitive(output.virtual_network_id)
+    error_message = "virtual_network_id is an id, not a secret: it must not be sensitive."
   }
 }
 
