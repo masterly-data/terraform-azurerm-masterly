@@ -659,15 +659,17 @@ run "migrate_app_roles_on_entra_name_their_identities" {
     error_message = "ca-workers must run, pull, scale and resolve its secrets as id-<prefix>-workers alone, and ca-api as the apps identity alone, each with its own AZURE_CLIENT_ID."
   }
 
-  # The rest of the env is the api's: only AZURE_CLIENT_ID differs (workers_env, main.tf).
+  # The rest of the env is the api's: only AZURE_CLIENT_ID differs (workers_env, main.tf), and the
+  # recovery window's expiry, ca-api's alone, is filtered out by name (unset in this run).
   assert {
     condition = (
       toset(keys(local.workers_env)) == toset(keys(local.api_env)) &&
       module.workers[0].env_names == module.api.env_names &&
-      strcontains(regex("(?s)\\n  workers_env = merge\\((.*?)\\n  \\)", file("${path.module}/main.tf"))[0], "local.api_env,") &&
+      strcontains(regex("(?s)\\n  workers_env = merge\\((.*?)\\n  \\)", file("${path.module}/main.tf"))[0], "for name, value in local.api_env : name => value\n      if !contains(local.builtin_auth_recovery_env_names, name)\n    },") &&
+      local.builtin_auth_recovery_env_names == ["MASTERLY_BUILTIN_AUTH_RECOVERY_UNTIL"] &&
       length(regexall("AZURE_CLIENT_ID", regex("(?s)\\n  workers_env = merge\\((.*?)\\n  \\)", file("${path.module}/main.tf"))[0])) == 1
     )
-    error_message = "ca-workers' env must be the api's, with its own AZURE_CLIENT_ID the only difference."
+    error_message = "ca-workers' env must be the api's, with its own AZURE_CLIENT_ID the only difference and MASTERLY_BUILTIN_AUTH_RECOVERY_UNTIL alone filtered out."
   }
 
   # Each app signs in as its own DML role with no password; neither is an administrator role.

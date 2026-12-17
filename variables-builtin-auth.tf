@@ -254,10 +254,18 @@ variable "builtin_auth_recovery_until" {
       (0.0.0.0/0, or ranges that together cover the whole IPv4 space), frontend_ingress_external
       = false, or aca_internal_load_balancer = true.
     - With builtin_auth_api, it turns ca-api's gate off too, so that a caller reaches ca-api
-      without an Entra token at the platform. Only the gates change: the other fields of both
-      authentication configurations, and ca-api's ingress and environment, are as without this
-      input, and the window in which ca-api's own sign-in check is relaxed during an Entra outage
-      is not set here.
+      without an Entra token at the platform, and tells ca-api the window's expiry: ca-api's
+      environment gains MASTERLY_BUILTIN_AUTH_RECOVERY_UNTIL, this input verbatim, only while
+      MASTERLY_L1_TOKEN_REQUIRED is on (with builtin_auth_api) and the window is open. ca-workers
+      and the worker pools never carry it. Nothing else changes: the other fields of both
+      authentication configurations, ca-api's ingress and the rest of its environment are as
+      without this input.
+    - Release dependency: with builtin_auth_api, the fallback needs ca-api v0.146.0 or later
+      (the api image). The module only supplies the expiry. From that release the application
+      reads it and, until that time, serves a verified session's request that carries no workload
+      token instead of refusing it. An older api image does not read it: there the application
+      still refuses those requests while the window is open, the break-glass and BFF sessions
+      among them, so the window lets nobody in.
     - Terraform cannot act at the time itself: the gates come back at the first plan and apply
       after the time has passed. A plan that still sets a passed time restores them and warns;
       remove the input then.

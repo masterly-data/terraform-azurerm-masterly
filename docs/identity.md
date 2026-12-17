@@ -312,12 +312,15 @@ the api's gate. The application still authenticates every caller as `identity_bi
 - **The recovery fallback turns it off too.** While `builtin_auth_recovery_until` is open, at most
   60 minutes and only behind a network restriction, it turns this gate off along with
   `ca-frontend`'s, so that under an Entra outage a caller reaches `ca-api` with the application's
-  own authentication alone in front of it (ADR 0117, amended 2026-11-02). Only the gate changes:
-  the rest of the api's configuration, its ingress and its environment stay as they are, and
-  `MASTERLY_L1_TOKEN_REQUIRED` stays `"true"`, so a request in the window that carries no workload
-  token is refused by the application until it learns the window (MAS-5233, MAS-5228). Every
-  write to the api's auth configuration raises the activity-log alert
-  `alert-<prefix>-api-auth-config-write`, which exists whenever the switch is on. See
+  own authentication alone in front of it (ADR 0117, amended 2026-11-02).
+  `MASTERLY_L1_TOKEN_REQUIRED` stays `"true"`, and the api is told the window's expiry: its
+  environment gains `MASTERLY_BUILTIN_AUTH_RECOVERY_UNTIL`, the input as given. This needs ca-api
+  v0.146.0 or later: from that release, until that time, the application serves a verified
+  session's request that carries no workload token instead of refusing it (ADR 0119); an older
+  api image does not read the variable and still refuses those requests. The rest of the api's
+  configuration, its ingress and the rest of its environment stay as they are. Every write to the
+  api's auth configuration raises the activity-log alert `alert-<prefix>-api-auth-config-write`,
+  which exists whenever the switch is on. See
   [Recovery fallback](#recovery-fallback-turning-the-gates-off-builtin_auth_recovery_until).
 - **A hand-made configuration is imported once.** An install that configured built-in auth on
   `ca-api` by hand imports it in the first apply that sets `builtin_auth_api`, as for the frontend
@@ -499,11 +502,41 @@ application's own sign-in, including its break-glass path. Set it to an RFC 3339
 - **The api's gate with `builtin_auth_api`, and nothing else.** Without `builtin_auth_api`,
   `ca-api` has no gate and the window changes nothing on it. With it, the window turns the api's
   gate off as well: under an Entra outage neither `ca-frontend`'s nor `ca-edge`'s
-  workload-identity token can be issued, so the gate would otherwise refuse every call. Only the
-  gates' `platform.enabled` changes; the rest of both configurations, and `ca-api`'s ingress and
-  environment, stay as they are, so the application is not told the gate is off and its own
-  authentication stays in front. Relaxing the api's own sign-in check during an Entra outage is
-  not set by this input. With `edge`, ca-api stays internal in the aca environment.
+  workload-identity token can be issued, so the gate would otherwise refuse every call. The gates'
+  `platform.enabled` changes; the rest of both configurations, and `ca-api`'s ingress, stay as
+  they are. With `edge`, ca-api stays internal in the aca environment.
+- **The api is told the window's expiry, and nothing else is.** With `builtin_auth_api`, `ca-api`'s
+  environment carries `MASTERLY_BUILTIN_AUTH_RECOVERY_UNTIL`, set to `builtin_auth_recovery_until`
+  verbatim, only while `MASTERLY_L1_TOKEN_REQUIRED` is on and the window is open (ADR 0117 item 5,
+  ADR 0119). Without `builtin_auth_api`, or at the first plan after the time, it is not set.
+  `ca-workers` and the worker pools never carry it. Opening, extending and closing the window each
+  change `ca-api`'s environment, so each starts a new `ca-api` revision (see "The new `ca-api`
+  revision must start during the outage" below).
+- **Release dependency: api `v0.146.0` or later.** With `builtin_auth_api`, the fallback needs
+  ca-api v0.146.0 or later (MAS-5664). The module only supplies the expiry. From that release the
+  application reads it on each request and, until that time, serves a verified session's request
+  that carries no workload token instead of refusing it; its own authentication stays in front.
+  An older api image does not read the variable: there the application still refuses those
+  requests while the window is open, the break-glass and BFF sessions among them, so the window
+  lets nobody in. Module 0.28.0's default api image is `v0.144.0`, which is older. On an install
+  that runs `builtin_auth_api` with an api image below `v0.146.0`, upgrade `ca-api` before you
+  need the fallback: an outage is too late to find out.
+- **The new `ca-api` revision must start during the outage.** With `builtin_auth_api`, opening
+  the window rolls a new `ca-api` revision during the outage the fallback is for, because it
+  changes `ca-api`'s environment. Before this variable existed, the window wrote only the gates'
+  configurations and started no revision. That revision must start with managed-identity tokens:
+  as `id-<prefix>-apps` it resolves its Key Vault secret references (`enable_key_vault`), pulls
+  its image where the registry is read with a managed identity, and on `database_auth = "entra"`
+  or `redis_auth = "entra"` signs in to PostgreSQL or Redis with one; its readiness probe opens
+  PostgreSQL, Redis and Key Vault. Entra issues those tokens too, so an outage that stops user
+  sign-in may stop them as well. Until the new revision is ready,
+  the previous one keeps all traffic, without `MASTERLY_BUILTIN_AUTH_RECOVERY_UNTIL`: the
+  gates are off, and the application still refuses the break-glass and BFF sessions. After the
+  apply that opens the window, check that `ca-api`'s newest revision is ready and holds the
+  traffic (`az containerapp revision list -n ca-api -g <resource group>`) before you rely on the
+  fallback. That such a revision starts has not yet been confirmed on a live install, nor what
+  an Entra outage does to the tokens it starts with: the check is open in
+  [releasing.md](releasing.md#live-checks-before-the-next-tag).
 - **Restored at the next plan, not at the time itself.** Terraform does not run on its own: the
   gates come back at the first plan and apply after the time has passed. Run that apply as soon
   as the window ends. A plan that still sets a passed time turns the gates back on and warns

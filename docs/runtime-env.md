@@ -92,7 +92,7 @@ image with a different command and reads the same settings. So does each worker 
 (`ca-workers-${each.key}`), with its own identity's client id as `AZURE_CLIENT_ID`; the shared
 entry is `core`'s list, and every other pool carries it without the install credential
 (`MASTERLY_TELEMETRY_CLIENT_ID`, `MASTERLY_TELEMETRY_URL`, `MASTERLY_LICENSE_ISSUER_URL` and
-`MASTERLY_TELEMETRY_CLIENT_SECRET`, ADR 0120 §6). Two names only `ca-api` carries:
+`MASTERLY_TELEMETRY_CLIENT_SECRET`, ADR 0120 §6). Two role settings only `ca-api` carries:
 `MASTERLY_API_WORKERS_ROLE` and `MASTERLY_API_WORKERS_ROLE_OBJECT_ID` name the role it creates for
 `ca-workers` at start with `migrations = "start"` on `database_auth = "entra"`, and the backend
 refuses them on `ca-workers`, which then runs with `MASTERLY_MIGRATIONS=job`.
@@ -109,11 +109,25 @@ pool's continuous worker leaves those jobs to the job. The pool's identity gets 
 Data Receiver and Data Owner on that queue alone. The job's `replica_timeout_in_seconds` must be
 greater than the 900-second job lease, and the plan refuses `run_to_completion` with
 `enable_service_bus = false`, as the polling binding has no queue to trigger it.
-See [scaling.md](scaling.md), "Worker pools". `caj-migrate` runs the same image
-too, with its install context, database settings and Key Vault binding for BYO-DB connections. The
-module creates `caj-migrate`, and sets `MASTERLY_MIGRATIONS` on the other two, only with
-`migrations = "job"` (and on `ca-workers` alone with `"start"` on `database_auth = "entra"`); both
-are listed because that input can make the module set them.
+See [scaling.md](scaling.md), "Worker pools".
+
+Another name is `ca-api`'s alone, though the manifest lists it under `ca-workers`,
+`ca-workers-${each.key}` and `caj-workers-${each.key}-rtc` too:
+`MASTERLY_BUILTIN_AUTH_RECOVERY_UNTIL`, the recovery window's expiry, which the module sets on
+`ca-api` only with `builtin_auth_api` (so while `MASTERLY_L1_TOKEN_REQUIRED` is on) and while
+`builtin_auth_recovery_until` is open
+([identity](identity.md#recovery-fallback-turning-the-gates-off-builtin_auth_recovery_until)).
+The api reads it from v0.146.0; an older api image does not.
+`ca-workers` and every worker pool copy the api's env with that name filtered out
+(`workers_env` and `worker_pools_env` in `main.tf`); run-to-completion jobs inherit their pool's
+filtered environment. The generator reads the `.tf` text and does not follow the filter, so it
+lists the name wherever `local.api_env` is copied.
+
+`caj-migrate` runs the same image too, with its install context, database settings and Key Vault
+binding for BYO-DB connections. The module creates `caj-migrate`, and sets `MASTERLY_MIGRATIONS`
+on `ca-api` and `ca-workers`, with `migrations = "job"`. With `migrations = "start"` on
+`database_auth = "entra"`, `ca-workers` alone also receives `MASTERLY_MIGRATIONS=job` when
+it uses its own role; `ca-api` keeps migrating at start. The manifest lists names set by either shape.
 
 
 ## The Organization binding
