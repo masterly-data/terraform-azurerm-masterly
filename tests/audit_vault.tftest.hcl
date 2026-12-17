@@ -446,7 +446,7 @@ run "audit_vault_production_with_workers_own_identity" {
 
   # The list above names every role assignment in the module, so a new one must be added to it.
   assert {
-    condition     = length(regexall("resource \"azurerm_role_assignment\"", join("\n", [for f in fileset(path.module, "*.tf") : file("${path.module}/${f}")]))) == 37
+    condition     = length(regexall("resource \"azurerm_role_assignment\"", join("\n", [for f in fileset(path.module, "*.tf") : file("${path.module}/${f}")]))) == 40
     error_message = "A role assignment was added or removed: name it in this file's lists."
   }
 

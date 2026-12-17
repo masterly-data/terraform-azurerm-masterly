@@ -42,12 +42,17 @@ output "workers_identity_principal_id" {
 
 output "serve_identity_principal_id" {
   value       = one(module.serve_identity[*].principal_id)
-  description = "Principal (object) id of ca-serve's own user-assigned identity (id-<prefix>-serve), with mode = \"production\"; null otherwise. ca-serve runs as it once a serve image is known; it holds image pull only (in the token mode, read of the registry-password secret instead). Grant AcrPull on your registry scope to this principal too when acr_id is left null in the managed_identity or customer_registry mode, or ca-serve cannot pull its image; not with registry_identity_id set, when ca-serve pulls as that identity."
+  description = "Principal (object) id of ca-serve's own user-assigned identity (id-<prefix>-serve), with mode = \"production\"; null otherwise. ca-serve runs as it once a serve image is known; it holds image pull (in the token mode, read of the registry-password secret instead) and, with migrations = \"job\" on the starter server, read of ca-serve's two database URL secrets alone, and on database_auth = \"entra\" it is the read-only Postgres role masterly_serve. Grant AcrPull on your registry scope to this principal too when acr_id is left null in the managed_identity or customer_registry mode, or ca-serve cannot pull its image; not with registry_identity_id set, when ca-serve pulls as that identity."
 }
 
 output "serve_identity_client_id" {
   value       = one(module.serve_identity[*].client_id)
   description = "Client id of ca-serve's own user-assigned identity, id-<prefix>-serve (DefaultAzureCredential's AZURE_CLIENT_ID), with mode = \"production\"; null otherwise."
+}
+
+output "serve_audit_identity_principal_id" {
+  value       = one(module.serve_audit_identity[*].principal_id)
+  description = "Principal (object) id of ca-serve's audit identity (id-<prefix>-serve-audit), the identity the migrate job binds the Postgres role masterly_serve_audit to (INSERT only on audit_events, audit_event_scopes and dbu_events). Created only with ca-serve on migrations = \"job\" on the starter server and database_auth = \"entra\"; null otherwise. It holds no Azure role, and needs none: grant it nothing."
 }
 
 # Every role identity the module creates, in one place: what a root needs to attach an identity,
@@ -68,5 +73,5 @@ output "identities" {
       for pool, i in module.worker_pool_identity : pool => { id = i.id, name = i.name, principal_id = i.principal_id, client_id = i.client_id }
     }
   }
-  description = "The install's user-assigned managed identities, each as id (resource ID), name, principal_id (object id) and client_id: apps (ca-api, id-<prefix>-apps), frontend (ca-frontend), migrate (caj-migrate, with migrations = \"job\"), workers (the identity ca-workers runs as, where that is its own; null where ca-workers does not run or runs as the apps identity, even where id-<prefix>-workers exists for the migrate job's database role), serve (ca-serve, with mode = \"production\"), edge (ca-edge, with edge set), and worker_pools, a map of each pool's identity keyed by pool name (empty with worker_pools = {}). A role's value is null where the module creates no identity for it. For granting an identity a role on a resource your configuration owns, or federating it, without looking it up by name. Identifiers, not credentials: none of them lets anyone act as the identity. The *_identity_principal_id and *_identity_client_id outputs are unchanged."
+  description = "The install's user-assigned managed identities, each as id (resource ID), name, principal_id (object id) and client_id: apps (ca-api, id-<prefix>-apps), frontend (ca-frontend), migrate (caj-migrate, with migrations = \"job\"), workers (the identity ca-workers runs as, where that is its own; null where ca-workers does not run or runs as the apps identity, even where id-<prefix>-workers exists for the migrate job's database role), serve (ca-serve, with mode = \"production\"), edge (ca-edge, with edge set), and worker_pools, a map of each pool's identity keyed by pool name (empty with worker_pools = {}). A role's value is null where the module creates no identity for it. For granting an identity a role on a resource your configuration owns, or federating it, without looking it up by name. Identifiers, not credentials: none of them lets anyone act as the identity. The *_identity_principal_id and *_identity_client_id outputs are unchanged. ca-serve's audit identity (id-<prefix>-serve-audit) is not in this map: it is a database principal only, needs no grant, and is in serve_audit_identity_principal_id."
 }

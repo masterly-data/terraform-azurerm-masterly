@@ -937,6 +937,165 @@ run "api_image_without_a_readable_tag_warns" {
   }
 }
 
+# ca-serve's roles (migrate.tf, migrate_serve_roles): with "job" on the starter server and ca-serve
+# created, the migrate job must create masterly_serve and masterly_serve_audit, which api v0.146.0
+# and later do. An older job ignores MASTERLY_MIGRATE_SERVE_* and creates neither, so v0.145.0 is
+# refused at plan, as every floor is.
+run "api_image_below_the_serve_roles_floor_is_refused" {
+  command = plan
+
+  variables {
+    mode                           = "production"
+    identity_binding               = "oidc"
+    oidc_allowed_issuers           = "https://login.microsoftonline.com/aaa/v2.0"
+    oidc_audience                  = "api-client-id"
+    oidc_jwks_uri                  = "https://login.microsoftonline.com/organizations/discovery/v2.0/keys"
+    oidc_client_id                 = "bff-client-id"
+    oidc_client_secret             = "s3cret"
+    oidc_authority                 = "https://login.microsoftonline.com/organizations/v2.0"
+    oidc_redirect_uri              = "https://app.example.com/api/auth/callback"
+    license_token                  = "eyJ.fake.jwt"
+    license_public_jwk             = "{\"kty\":\"EC\"}"
+    initial_owner_email            = "owner@example.com"
+    enable_key_vault               = true
+    enable_redis                   = true
+    redis_offering                 = "cache"
+    enable_workers                 = true
+    api_max_replicas               = 3
+    postgres_sku_name              = "GP_Standard_D2ds_v5"
+    postgres_backup_retention_days = 14
+    migrations                     = "job"
+    api_image                      = "masterly.azurecr.io/release/api:v0.145.0"
+    serve_image                    = "masterly.azurecr.io/release/serve:v0.146.0"
+
+    # A refusal under test, not the sign-in gate: builtin_auth meets production's gate rule
+    # without the opt-out's warning.
+    builtin_auth_opt_out = null
+    builtin_auth = {
+      tenant_id = "11111111-1111-1111-1111-111111111111"
+      client_id = "22222222-2222-2222-2222-222222222222"
+    }
+    builtin_auth_client_secret = "test-only-not-a-secret"
+  }
+
+  expect_failures = [azurerm_resource_group.aca]
+}
+
+run "api_image_at_the_serve_roles_floor_plans" {
+  command = plan
+
+  variables {
+    mode                           = "production"
+    identity_binding               = "oidc"
+    oidc_allowed_issuers           = "https://login.microsoftonline.com/aaa/v2.0"
+    oidc_audience                  = "api-client-id"
+    oidc_jwks_uri                  = "https://login.microsoftonline.com/organizations/discovery/v2.0/keys"
+    oidc_client_id                 = "bff-client-id"
+    oidc_client_secret             = "s3cret"
+    oidc_authority                 = "https://login.microsoftonline.com/organizations/v2.0"
+    oidc_redirect_uri              = "https://app.example.com/api/auth/callback"
+    license_token                  = "eyJ.fake.jwt"
+    license_public_jwk             = "{\"kty\":\"EC\"}"
+    initial_owner_email            = "owner@example.com"
+    enable_key_vault               = true
+    enable_redis                   = true
+    redis_offering                 = "cache"
+    enable_workers                 = true
+    api_max_replicas               = 3
+    postgres_sku_name              = "GP_Standard_D2ds_v5"
+    postgres_backup_retention_days = 14
+    migrations                     = "job"
+    api_image                      = "masterly.azurecr.io/release/api:v0.146.0"
+    serve_image                    = "masterly.azurecr.io/release/serve:v0.146.0"
+  }
+
+  assert {
+    condition = (
+      local.migrate_serve_roles &&
+      local.api_image_version == "0.146.0" &&
+      local.api_image_floor == "0.146.0" &&
+      startswith(local.api_image_floor_reason, "ca-serve with migrations = \"job\" on the starter server:") &&
+      local.api_image_meets_floor
+    )
+    error_message = "With ca-serve's roles the floor must be the serve roles' v0.146.0, with its reason, and api v0.146.0 must meet it."
+  }
+
+  expect_failures = [check.builtin_auth_opted_out_in_production]
+}
+
+# The same install with no serve image has no serve roles, so v0.145.0 plans under the vault's floor.
+run "api_image_below_the_serve_roles_floor_plans_without_a_serve_image" {
+  command = plan
+
+  variables {
+    mode                           = "production"
+    identity_binding               = "oidc"
+    oidc_allowed_issuers           = "https://login.microsoftonline.com/aaa/v2.0"
+    oidc_audience                  = "api-client-id"
+    oidc_jwks_uri                  = "https://login.microsoftonline.com/organizations/discovery/v2.0/keys"
+    oidc_client_id                 = "bff-client-id"
+    oidc_client_secret             = "s3cret"
+    oidc_authority                 = "https://login.microsoftonline.com/organizations/v2.0"
+    oidc_redirect_uri              = "https://app.example.com/api/auth/callback"
+    license_token                  = "eyJ.fake.jwt"
+    license_public_jwk             = "{\"kty\":\"EC\"}"
+    initial_owner_email            = "owner@example.com"
+    enable_key_vault               = true
+    enable_redis                   = true
+    redis_offering                 = "cache"
+    enable_workers                 = true
+    api_max_replicas               = 3
+    postgres_sku_name              = "GP_Standard_D2ds_v5"
+    postgres_backup_retention_days = 14
+    migrations                     = "job"
+    api_image                      = "masterly.azurecr.io/release/api:v0.145.0"
+  }
+
+  assert {
+    condition     = !local.migrate_serve_roles && local.api_image_floor == "0.138.0" && local.api_image_meets_floor
+    error_message = "Without a serve image there are no serve roles, so the floor must stay the vault's and api v0.145.0 must meet it."
+  }
+
+  expect_failures = [check.builtin_auth_opted_out_in_production]
+}
+
+# A digest alone with ca-serve's roles: the plan cannot judge it, so it warns and names their floor.
+run "api_image_without_a_readable_tag_warns_with_the_serve_roles_floor" {
+  command = plan
+
+  variables {
+    mode                           = "production"
+    identity_binding               = "oidc"
+    oidc_allowed_issuers           = "https://login.microsoftonline.com/aaa/v2.0"
+    oidc_audience                  = "api-client-id"
+    oidc_jwks_uri                  = "https://login.microsoftonline.com/organizations/discovery/v2.0/keys"
+    oidc_client_id                 = "bff-client-id"
+    oidc_client_secret             = "s3cret"
+    oidc_authority                 = "https://login.microsoftonline.com/organizations/v2.0"
+    oidc_redirect_uri              = "https://app.example.com/api/auth/callback"
+    license_token                  = "eyJ.fake.jwt"
+    license_public_jwk             = "{\"kty\":\"EC\"}"
+    initial_owner_email            = "owner@example.com"
+    enable_key_vault               = true
+    enable_redis                   = true
+    redis_offering                 = "cache"
+    enable_workers                 = true
+    api_max_replicas               = 3
+    postgres_sku_name              = "GP_Standard_D2ds_v5"
+    postgres_backup_retention_days = 14
+    migrations                     = "job"
+    api_image                      = "mirror.example.com/masterly/api@sha256:00b0c775ff83cd4b1d0a9c79e9290d3166f471b5576f43e4272ab0d031a9ed04"
+    serve_image                    = "masterly.azurecr.io/release/serve:v0.146.0"
+  }
+
+  expect_failures = [check.api_image_version_is_known, check.builtin_auth_opted_out_in_production]
+
+  assert {
+    condition     = local.api_image_version == null && local.api_image_floor == "0.146.0" && local.api_image_meets_floor
+    error_message = "A reference with no semver tag must warn with the serve roles' floor, not refuse."
+  }
+}
+
 # Outside the Key Vault and the job there is no floor, so an old image plans as before.
 run "api_image_has_no_floor_without_the_vault_or_the_job" {
   command = plan

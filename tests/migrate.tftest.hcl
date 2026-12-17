@@ -1496,6 +1496,234 @@ run "migrate_app_roles_absent_on_byo_database" {
   expect_failures = [check.builtin_auth_opted_out_in_production]
 }
 
+# --- ca-serve's roles ------------------------------------------------------------------------------
+#
+# With migrations = "job" on the starter server and ca-serve created (a serve image in production),
+# the job also creates ca-serve's two login roles (ADR 0120 §2 and §6): masterly_serve, read-only,
+# and masterly_serve_audit, which may only INSERT into the audit and DBU tables. Each signs in its
+# own way: its identity's object id on "entra" (id-<prefix>-serve and id-<prefix>-serve-audit), its
+# own vault-held password on "password". Needs api v0.146.0 or later (identity.tf, the floor).
+
+run "migrate_serve_roles_on_entra_name_their_identities" {
+  command = plan
+
+  variables {
+    database_auth = "entra"
+    redis_auth    = "entra"
+    api_image     = "masterly.azurecr.io/release/api:v0.146.0"
+    serve_image   = "masterly.azurecr.io/release/serve:v0.146.0"
+  }
+
+  override_module {
+    target  = module.apps_identity
+    outputs = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-aca/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-masterly-apps", principal_id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", client_id = "aaaaaaaa-aaaa-aaaa-aaaa-cccccccccccc", tenant_id = "00000000-0000-0000-0000-000000000000", name = "id-masterly-apps" }
+  }
+
+  override_module {
+    target  = module.migrate_identity
+    outputs = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-aca/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-masterly-migrate", principal_id = "dddddddd-dddd-dddd-dddd-dddddddddddd", client_id = "dddddddd-dddd-dddd-dddd-cccccccccccc", tenant_id = "00000000-0000-0000-0000-000000000000", name = "id-masterly-migrate" }
+  }
+
+  override_module {
+    target  = module.workers_identity
+    outputs = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-aca/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-masterly-workers", principal_id = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", client_id = "bbbbbbbb-bbbb-bbbb-bbbb-cccccccccccc", tenant_id = "00000000-0000-0000-0000-000000000000", name = "id-masterly-workers" }
+  }
+
+  override_module {
+    target  = module.serve_identity
+    outputs = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-aca/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-masterly-serve", principal_id = "5e5e5e5e-5e5e-5e5e-5e5e-5e5e5e5e5e5e", client_id = "5e5e5e5e-5e5e-5e5e-5e5e-cccccccccccc", tenant_id = "00000000-0000-0000-0000-000000000000", name = "id-masterly-serve" }
+  }
+
+  override_module {
+    target  = module.serve_audit_identity
+    outputs = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-aca/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-masterly-serve-audit", principal_id = "5a5a5a5a-5a5a-5a5a-5a5a-5a5a5a5a5a5a", client_id = "5a5a5a5a-5a5a-5a5a-5a5a-cccccccccccc", tenant_id = "00000000-0000-0000-0000-000000000000", name = "id-masterly-serve-audit" }
+  }
+
+  # Names the backend accepts: valid Postgres identifiers, distinct from each other, from the app
+  # roles and from both administrator roles, in the job's local env and in its container's env.
+  assert {
+    condition = (
+      local.migrate_serve_roles &&
+      local.migrate_env["MASTERLY_MIGRATE_SERVE_ROLE"] == "masterly_serve" &&
+      local.migrate_env["MASTERLY_MIGRATE_SERVE_AUDIT_ROLE"] == "masterly_serve_audit" &&
+      one([for e in azurerm_container_app_job.migrate[0].template[0].container[0].env : e.value if e.name == "MASTERLY_MIGRATE_SERVE_ROLE"]) == "masterly_serve" &&
+      one([for e in azurerm_container_app_job.migrate[0].template[0].container[0].env : e.value if e.name == "MASTERLY_MIGRATE_SERVE_AUDIT_ROLE"]) == "masterly_serve_audit" &&
+      local.migrate_env["MASTERLY_MIGRATE_SERVE_ROLE"] != local.migrate_env["MASTERLY_MIGRATE_SERVE_AUDIT_ROLE"] &&
+      alltrue([
+        for role in [local.migrate_env["MASTERLY_MIGRATE_SERVE_ROLE"], local.migrate_env["MASTERLY_MIGRATE_SERVE_AUDIT_ROLE"]] :
+        can(regex("^[a-z_][a-z0-9_]{0,62}$", role)) &&
+        !contains(["masterly_api", "masterly_workers", "masterly_admin", local.migrate_database_role, local.database_role, local.migrate_api_role, local.migrate_workers_role], role)
+      ])
+    )
+    error_message = "ca-serve's roles must be masterly_serve and masterly_serve_audit: valid Postgres identifiers, distinct from each other and from masterly_api, masterly_workers, masterly_admin and the migrate and apps roles."
+  }
+
+  # On "entra" each role is its identity's object id: the read role id-<prefix>-serve's, the audit
+  # role id-<prefix>-serve-audit's. No password, vault secret, grant or password ref.
+  assert {
+    condition = (
+      local.migrate_env["MASTERLY_MIGRATE_SERVE_ROLE_OBJECT_ID"] == "5e5e5e5e-5e5e-5e5e-5e5e-5e5e5e5e5e5e" &&
+      local.migrate_env["MASTERLY_MIGRATE_SERVE_AUDIT_ROLE_OBJECT_ID"] == "5a5a5a5a-5a5a-5a5a-5a5a-5a5a5a5a5a5a" &&
+      one([for e in azurerm_container_app_job.migrate[0].template[0].container[0].env : e.value if e.name == "MASTERLY_MIGRATE_SERVE_ROLE_OBJECT_ID"]) == module.serve_identity[0].principal_id &&
+      one([for e in azurerm_container_app_job.migrate[0].template[0].container[0].env : e.value if e.name == "MASTERLY_MIGRATE_SERVE_AUDIT_ROLE_OBJECT_ID"]) == module.serve_audit_identity[0].principal_id &&
+      length(module.serve_audit_identity) == 1 &&
+      length([for k in keys(local.migrate_env) : k if endswith(k, "_PASSWORD_REF")]) == 0 &&
+      length([for e in azurerm_container_app_job.migrate[0].template[0].container[0].env : e if endswith(e.name, "_PASSWORD_REF")]) == 0 &&
+      length(random_password.migrate_serve_role) + length(random_password.migrate_serve_audit_role) +
+      length(azurerm_key_vault_secret.migrate_serve_role_password) + length(azurerm_key_vault_secret.migrate_serve_audit_role_password) +
+      length(azurerm_role_assignment.kv_secrets_user_migrate_serve_role_password) + length(azurerm_role_assignment.kv_secrets_user_migrate_serve_audit_role_password) == 0
+    )
+    error_message = "On entra the job must get id-<prefix>-serve's object id for masterly_serve and id-<prefix>-serve-audit's for masterly_serve_audit, and no serve role password, vault secret, grant or password ref."
+  }
+
+  # Threat, read and audit sessions swapped: the read DSN names masterly_serve, the audit DSN
+  # masterly_serve_audit, with no password, and the audit pool's token is the audit identity's.
+  assert {
+    condition = (
+      startswith(nonsensitive(local.serve_database_url), "postgresql+asyncpg://masterly_serve@") &&
+      startswith(nonsensitive(local.serve_audit_database_url), "postgresql+asyncpg://masterly_serve_audit@") &&
+      local.serve_env["MASTERLY_DATABASE_AUTH"] == "entra" &&
+      local.serve_env["MASTERLY_SERVE_AUDIT_CLIENT_ID"] == "5a5a5a5a-5a5a-5a5a-5a5a-cccccccccccc" &&
+      local.serve_env["AZURE_CLIENT_ID"] == "5e5e5e5e-5e5e-5e5e-5e5e-cccccccccccc" &&
+      module.serve[0].user_assigned_identity_ids == tolist([module.serve_identity[0].id, module.serve_audit_identity[0].id])
+    )
+    error_message = "On entra ca-serve's read DSN must sign in as masterly_serve and its audit DSN as masterly_serve_audit, with MASTERLY_DATABASE_AUTH = entra, the audit identity's client id in MASTERLY_SERVE_AUDIT_CLIENT_ID and its own in AZURE_CLIENT_ID; both identities attached."
+  }
+
+  # The serve roles' floor is the highest, and this api image meets it.
+  assert {
+    condition     = local.api_image_floor == "0.146.0" && local.api_image_meets_floor
+    error_message = "With ca-serve's roles the api image floor must be 0.146.0, and api v0.146.0 must meet it."
+  }
+
+  expect_failures = [check.builtin_auth_opted_out_in_production]
+}
+
+# On "password" each role gets its own 32-character password, held in its own vault secret and
+# handed to the job by name, read by the job's identity on that secret alone.
+run "migrate_serve_roles_on_password_read_their_vault_secrets" {
+  command = plan
+
+  variables {
+    api_image   = "masterly.azurecr.io/release/api:v0.146.0"
+    serve_image = "masterly.azurecr.io/release/serve:v0.146.0"
+  }
+
+  override_module {
+    target  = module.migrate_identity
+    outputs = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-aca/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-masterly-migrate", principal_id = "dddddddd-dddd-dddd-dddd-dddddddddddd", client_id = "dddddddd-dddd-dddd-dddd-cccccccccccc", tenant_id = "00000000-0000-0000-0000-000000000000", name = "id-masterly-migrate" }
+  }
+
+  override_module {
+    target  = module.serve_identity
+    outputs = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-aca/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-masterly-serve", principal_id = "5e5e5e5e-5e5e-5e5e-5e5e-5e5e5e5e5e5e", client_id = "5e5e5e5e-5e5e-5e5e-5e5e-cccccccccccc", tenant_id = "00000000-0000-0000-0000-000000000000", name = "id-masterly-serve" }
+  }
+
+  # No keepers: the job never alters an existing role, so a regenerated password would no longer
+  # match the database's.
+  assert {
+    condition = (
+      length(random_password.migrate_serve_role) == 1 && length(random_password.migrate_serve_audit_role) == 1 &&
+      alltrue([for p in [random_password.migrate_serve_role[0], random_password.migrate_serve_audit_role[0]] : p.length == 32 && !p.special && p.keepers == null]) &&
+      !strcontains(regex("(?s)resource \"random_password\" \"migrate_serve_role\" \\{(.*?)\\n\\}", file("${path.module}/migrate.tf"))[0], "keepers") &&
+      !strcontains(regex("(?s)resource \"random_password\" \"migrate_serve_audit_role\" \\{(.*?)\\n\\}", file("${path.module}/migrate.tf"))[0], "keepers") &&
+      azurerm_key_vault_secret.migrate_serve_role_password[0].name == "install-migrate-serve-role-password" &&
+      azurerm_key_vault_secret.migrate_serve_audit_role_password[0].name == "install-migrate-serve-audit-role-password"
+    )
+    error_message = "On password each serve role must get a 32-character generated password with no keepers, held in its own vault secret."
+  }
+
+  # Names, never values: each password ref is its vault secret's name, and no object id is set.
+  assert {
+    condition = (
+      local.migrate_env["MASTERLY_MIGRATE_SERVE_ROLE"] == "masterly_serve" &&
+      local.migrate_env["MASTERLY_MIGRATE_SERVE_AUDIT_ROLE"] == "masterly_serve_audit" &&
+      local.migrate_env["MASTERLY_MIGRATE_SERVE_ROLE_PASSWORD_REF"] == "install-migrate-serve-role-password" &&
+      local.migrate_env["MASTERLY_MIGRATE_SERVE_AUDIT_ROLE_PASSWORD_REF"] == "install-migrate-serve-audit-role-password" &&
+      one([for e in azurerm_container_app_job.migrate[0].template[0].container[0].env : e.value if e.name == "MASTERLY_MIGRATE_SERVE_ROLE_PASSWORD_REF"]) == "install-migrate-serve-role-password" &&
+      one([for e in azurerm_container_app_job.migrate[0].template[0].container[0].env : e.value if e.name == "MASTERLY_MIGRATE_SERVE_AUDIT_ROLE_PASSWORD_REF"]) == "install-migrate-serve-audit-role-password" &&
+      length([for k in keys(local.migrate_env) : k if endswith(k, "_OBJECT_ID")]) == 0 &&
+      length([for e in azurerm_container_app_job.migrate[0].template[0].container[0].env : e if startswith(e.name, "MASTERLY_MIGRATE_") && e.secret_name != null]) == 0 &&
+      length(module.serve_audit_identity) == 0
+    )
+    error_message = "On password the job's plain env must name each serve role's vault secret, with no object id, no ACA secret reference and no id-<prefix>-serve-audit."
+  }
+
+  # Threat, password readers: one Secrets User grant per password secret, to the migrate identity.
+  # Their scopes are known only at apply (migrate_serve_role_secrets_are_read_one_by_one).
+  assert {
+    condition = (
+      length(azurerm_role_assignment.kv_secrets_user_migrate_serve_role_password) == 1 &&
+      length(azurerm_role_assignment.kv_secrets_user_migrate_serve_audit_role_password) == 1 &&
+      alltrue([
+        for ra in [azurerm_role_assignment.kv_secrets_user_migrate_serve_role_password[0], azurerm_role_assignment.kv_secrets_user_migrate_serve_audit_role_password[0]] :
+        ra.role_definition_name == "Key Vault Secrets User" && ra.principal_id == "dddddddd-dddd-dddd-dddd-dddddddddddd"
+      ]) &&
+      # Nothing else in the module reads either password secret.
+      length(regexall("azurerm_key_vault_secret\\.migrate_serve_role_password\\[0\\]\\.resource_versionless_id", join("\n", [for f in fileset(path.module, "*.tf") : file("${path.module}/${f}")]))) == 1 &&
+      length(regexall("azurerm_key_vault_secret\\.migrate_serve_audit_role_password\\[0\\]\\.resource_versionless_id", join("\n", [for f in fileset(path.module, "*.tf") : file("${path.module}/${f}")]))) == 1
+    )
+    error_message = "On password the migrate identity must hold exactly one Key Vault Secrets User grant on each serve role password secret, and nothing else may be scoped to either."
+  }
+
+  # The job waits for both grants before its first execution reads the secrets. `terraform test`
+  # cannot read depends_on, so this reads the job's own configuration.
+  assert {
+    condition = alltrue([
+      for ref in ["azurerm_role_assignment.kv_secrets_user_migrate_serve_role_password,", "azurerm_role_assignment.kv_secrets_user_migrate_serve_audit_role_password,"] :
+      strcontains(regex("(?s)depends_on = \\[([^\\]]*)\\]", regex("(?s)resource \"azurerm_container_app_job\" \"migrate\" \\{(.*?)\\n\\}", file("${path.module}/migrate.tf"))[0])[0], ref)
+    ])
+    error_message = "caj-migrate must depend on both serve role password grants."
+  }
+
+  # Threat, read and audit sessions swapped: each DSN names its own role, then its own password.
+  # The URLs themselves carry the generated passwords, unknown at plan, so their users are asserted
+  # at apply (migrate_serve_role_secrets_are_read_one_by_one); here, the wiring that composes them.
+  assert {
+    condition = (
+      strcontains(regex("(?s)module \"postgres_connection_urls_serve\" \\{(.*?)\\n\\}", file("${path.module}/main.tf"))[0], "random_password.migrate_serve_role[0].result") &&
+      strcontains(regex("(?s)module \"postgres_connection_urls_serve_audit\" \\{(.*?)\\n\\}", file("${path.module}/main.tf"))[0], "random_password.migrate_serve_audit_role[0].result") &&
+      !strcontains(regex("(?s)module \"postgres_connection_urls_serve\" \\{(.*?)\\n\\}", file("${path.module}/main.tf"))[0], "migrate_serve_audit_role") &&
+      !contains(keys(local.serve_env), "MASTERLY_DATABASE_AUTH") &&
+      !contains(keys(local.serve_env), "MASTERLY_SERVE_AUDIT_CLIENT_ID") &&
+      module.serve[0].user_assigned_identity_ids == tolist([module.serve_identity[0].id])
+    )
+    error_message = "On password ca-serve's read DSN must sign in as masterly_serve with its own password and its audit DSN as masterly_serve_audit with its own; MASTERLY_DATABASE_AUTH and MASTERLY_SERVE_AUDIT_CLIENT_ID must be unset, and ca-serve must attach its own identity alone."
+  }
+
+  expect_failures = [check.builtin_auth_opted_out_in_production]
+}
+
+# On BYO-DB with a serve image: no serve roles, as no app roles.
+run "migrate_serve_roles_absent_on_byo_database" {
+  command = plan
+
+  variables {
+    external_database_url = "postgresql+asyncpg://masterly:pw@pg.example.com:5432/postgres?ssl=require"
+    serve_image           = "masterly.azurecr.io/release/serve:v0.146.0"
+  }
+
+  assert {
+    condition = (
+      length(module.serve) == 1 &&
+      !local.migrate_serve_roles &&
+      !anytrue([for k in keys(local.migrate_env) : startswith(k, "MASTERLY_MIGRATE_SERVE")]) &&
+      !anytrue([for e in azurerm_container_app_job.migrate[0].template[0].container[0].env : startswith(e.name, "MASTERLY_MIGRATE_SERVE")]) &&
+      length(module.serve_audit_identity) + length(random_password.migrate_serve_role) + length(random_password.migrate_serve_audit_role) +
+      length(azurerm_key_vault_secret.migrate_serve_role_password) + length(azurerm_key_vault_secret.migrate_serve_audit_role_password) +
+      length(azurerm_role_assignment.kv_secrets_user_migrate_serve_role_password) + length(azurerm_role_assignment.kv_secrets_user_migrate_serve_audit_role_password) +
+      length(azurerm_role_assignment.kv_secrets_user_serve_database) + length(module.postgres_connection_urls_serve) + length(module.postgres_connection_urls_serve_audit) == 0 &&
+      !anytrue([for name in keys(azurerm_key_vault_secret.install) : startswith(name, "serve-")]) &&
+      length(module.serve[0].env_secret_refs) == 0 &&
+      tolist(keys(local.serve_env)) == tolist(["AZURE_CLIENT_ID"]) &&
+      local.api_image_floor != "0.146.0"
+    )
+    error_message = "On BYO-DB there must be no MASTERLY_MIGRATE_SERVE_* key, serve role password, vault secret, grant or DSN secret and no id-<prefix>-serve-audit, and ca-serve's env and refs must be as before its roles."
+  }
+
+  expect_failures = [check.builtin_auth_opted_out_in_production]
+}
+
 # The upgrade uses real modules, including ACA and identities, with shared ARM-shaped IDs.
 mock_provider "azurerm" {
   alias  = "upgrade"
@@ -1889,6 +2117,121 @@ run "migrate_app_role_secrets_are_read_one_by_one" {
       !contains(output.vault_backed_secret_names, "migrate-workers-role-password")
     )
     error_message = "The job must get the app-role passwords only as vault secret names, with its ACA secrets as on main."
+  }
+
+  expect_failures = [check.builtin_auth_opted_out_in_production]
+}
+
+# The same for ca-serve's two role passwords, applied so their values and the secrets' ARM ids are
+# known: each grant is scoped to its own secret, and each password appears only in its own vault
+# secret and its own DSN secret, never in an env, an ACA value secret or a module output.
+run "migrate_serve_role_secrets_are_read_one_by_one" {
+  command = apply
+  providers = {
+    azurerm = azurerm.upgrade
+    random  = random
+    azapi   = azapi
+    time    = time
+  }
+
+  variables {
+    api_image   = "masterly.azurecr.io/release/api:v0.146.0"
+    serve_image = "masterly.azurecr.io/release/serve:v0.146.0"
+  }
+
+  override_resource {
+    target = azurerm_key_vault_secret.migrate_serve_role_password
+    values = {
+      versionless_id          = "https://kv-masterly-before.vault.azure.net/secrets/install-migrate-serve-role-password"
+      resource_versionless_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-data/providers/Microsoft.KeyVault/vaults/kv-masterly-before/secrets/install-migrate-serve-role-password"
+    }
+  }
+
+  override_resource {
+    target = azurerm_key_vault_secret.migrate_serve_audit_role_password
+    values = {
+      versionless_id          = "https://kv-masterly-before.vault.azure.net/secrets/install-migrate-serve-audit-role-password"
+      resource_versionless_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-data/providers/Microsoft.KeyVault/vaults/kv-masterly-before/secrets/install-migrate-serve-audit-role-password"
+    }
+  }
+
+  # Threat, password readers: each grant is on its own secret, for the migrate identity alone.
+  assert {
+    condition = (
+      azurerm_key_vault_secret.migrate_serve_role_password[0].key_vault_id == azurerm_key_vault.this[0].id &&
+      azurerm_key_vault_secret.migrate_serve_audit_role_password[0].key_vault_id == azurerm_key_vault.this[0].id &&
+      azurerm_role_assignment.kv_secrets_user_migrate_serve_role_password[0].scope == azurerm_key_vault_secret.migrate_serve_role_password[0].resource_versionless_id &&
+      azurerm_role_assignment.kv_secrets_user_migrate_serve_audit_role_password[0].scope == azurerm_key_vault_secret.migrate_serve_audit_role_password[0].resource_versionless_id &&
+      azurerm_role_assignment.kv_secrets_user_migrate_serve_role_password[0].scope != azurerm_role_assignment.kv_secrets_user_migrate_serve_audit_role_password[0].scope &&
+      alltrue([
+        for ra in [azurerm_role_assignment.kv_secrets_user_migrate_serve_role_password[0], azurerm_role_assignment.kv_secrets_user_migrate_serve_audit_role_password[0]] :
+        ra.scope != azurerm_key_vault.this[0].id && startswith(ra.scope, "${azurerm_key_vault.this[0].id}/secrets/install-migrate-serve-") &&
+        ra.role_definition_name == "Key Vault Secrets User" && ra.principal_id == module.migrate_identity[0].principal_id
+      ])
+    )
+    error_message = "Each serve role password grant must be one Key Vault Secrets User grant for the migrate identity, scoped to its own secret's ARM id, never to the vault."
+  }
+
+  # Threat, a password leaks: each password reaches ca-serve only inside its own DSN vault secret.
+  assert {
+    condition = (
+      azurerm_key_vault_secret.migrate_serve_role_password[0].value == random_password.migrate_serve_role[0].result &&
+      azurerm_key_vault_secret.migrate_serve_audit_role_password[0].value == random_password.migrate_serve_audit_role[0].result &&
+      issensitive(random_password.migrate_serve_role[0].result) && issensitive(random_password.migrate_serve_audit_role[0].result) &&
+      random_password.migrate_serve_role[0].result != random_password.migrate_serve_audit_role[0].result &&
+      # Threat, read and audit sessions swapped: the read DSN's user is masterly_serve, the audit
+      # DSN's masterly_serve_audit, each with its own role's password.
+      startswith(nonsensitive(local.serve_database_url), "postgresql+asyncpg://masterly_serve:${nonsensitive(random_password.migrate_serve_role[0].result)}@") &&
+      startswith(nonsensitive(local.serve_audit_database_url), "postgresql+asyncpg://masterly_serve_audit:${nonsensitive(random_password.migrate_serve_audit_role[0].result)}@") &&
+      strcontains(azurerm_key_vault_secret.install["serve-database-url"].value, "://masterly_serve:${random_password.migrate_serve_role[0].result}@") &&
+      strcontains(azurerm_key_vault_secret.install["serve-audit-database-url"].value, "://masterly_serve_audit:${random_password.migrate_serve_audit_role[0].result}@") &&
+      alltrue(flatten([
+        for pair in [
+          { password = random_password.migrate_serve_role[0].result, own = ["serve-database-url"] },
+          { password = random_password.migrate_serve_audit_role[0].result, own = ["serve-audit-database-url"] },
+          ] : concat(
+          [for e in azurerm_container_app_job.migrate[0].template[0].container[0].env : !strcontains(coalesce(e.value, "-"), pair.password)],
+          [for s in azurerm_container_app_job.migrate[0].secret : !strcontains(coalesce(s.value, "-"), pair.password)],
+          [for v in values(local.migrate_env) : !strcontains(v, pair.password)],
+          [for v in values(local.api_env) : !strcontains(v, pair.password)],
+          [for v in values(local.workers_env) : !strcontains(v, pair.password)],
+          [for v in values(local.frontend_env) : !strcontains(v, pair.password)],
+          [for v in values(local.serve_env) : !strcontains(v, pair.password)],
+          [for name, v in local.secret_values : !strcontains(v, pair.password) if v != null && !contains(pair.own, name)],
+          [for name, s in azurerm_key_vault_secret.install : !strcontains(s.value, pair.password) if !contains(pair.own, name)],
+          [for name in concat(keys(module.serve[0].env_secret_refs), values(module.serve[0].env_secret_refs), module.serve[0].vault_backed_secret_names) : !strcontains(name, pair.password)],
+        )
+      ])) &&
+      length(module.api.value_secret_names) + length(module.workers[0].value_secret_names) + length(module.frontend.value_secret_names) + length(module.serve[0].value_secret_names) == 0 &&
+      tolist(module.serve[0].vault_backed_secret_names) == tolist(["serve-audit-database-url", "serve-database-url"]) &&
+      !anytrue([for name in concat(module.api.vault_backed_secret_names, module.workers[0].vault_backed_secret_names, module.frontend.vault_backed_secret_names) : startswith(name, "serve-")])
+    )
+    error_message = "Each serve role password must appear only in its own vault secret and its own DSN secret: in no job or app env, no ACA secret, no other install secret, and no other app may carry ca-serve's DSNs."
+  }
+
+  # No module output names a password, ca-serve's URLs or their composition, and the job gets the
+  # passwords only as vault secret names.
+  assert {
+    condition = (
+      alltrue(flatten([
+        for f in fileset(path.module, "*.tf") : [
+          for m in regexall("(?s)\\noutput \"[^\"]+\" \\{(.*?)\\n\\}", file("${path.module}/${f}")) :
+          length(regexall("random_password\\.migrate_|serve(_audit)?_database_url|postgres_connection_urls_serve|serve_database_secret_names", m[0])) == 0
+        ]
+      ])) &&
+      alltrue([
+        for f in fileset(path.module, "*.tf") :
+        length(regexall("random_password\\.migrate_serve_(audit_)?role", file("${path.module}/${f}"))) == 0 if !contains(["keyvault.tf", "main.tf"], f)
+      ]) &&
+      length(regexall("random_password\\.migrate_serve_(audit_)?role", file("${path.module}/keyvault.tf"))) == 2 &&
+      length(regexall("random_password\\.migrate_serve_(audit_)?role", file("${path.module}/main.tf"))) == 2 &&
+      !contains(output.vault_backed_secret_names, "migrate-serve-role-password") &&
+      !contains(output.vault_backed_secret_names, "migrate-serve-audit-role-password") &&
+      tolist(local.migrate_secret_names) == tolist(["migrate-database-url", "license-token"]) &&
+      local.migrate_env["MASTERLY_MIGRATE_SERVE_ROLE_PASSWORD_REF"] == "install-migrate-serve-role-password" &&
+      local.migrate_env["MASTERLY_MIGRATE_SERVE_AUDIT_ROLE_PASSWORD_REF"] == "install-migrate-serve-audit-role-password"
+    )
+    error_message = "No output may name a serve role password or ca-serve's URLs; only their vault secrets and URL compositions may read the passwords; the job must get them only as vault secret names."
   }
 
   expect_failures = [check.builtin_auth_opted_out_in_production]

@@ -152,8 +152,13 @@ locals {
 
   # ca-serve's whole env (module.serve, main.tf): the identity it runs as, and the same L1 trust
   # ca-api verifies, so the two agree on every key. AZURE_CLIENT_ID names the serve identity because
-  # ca-serve can carry a second one, the pull identity (registry_identity_id). Nothing else: its data,
-  # queue, signing-key and ACS settings wait for their grants (MAS-5678, MAS-5679). Not
+  # ca-serve can carry a second one, the pull identity (registry_identity_id), and on "entra" with
+  # its roles a third, the audit identity. With its roles on "entra" (migrate.tf,
+  # migrate_serve_roles) it mints a token per pool: the read pool's as AZURE_CLIENT_ID (masterly_serve)
+  # and the audit pool's as MASTERLY_SERVE_AUDIT_CLIENT_ID, id-<prefix>-serve-audit
+  # (masterly_serve_audit); on "password" each DSN carries its own role's password and neither key is
+  # set. Its DSNs are secret refs (serve_env_secret_refs, main.tf). Nothing else: its Redis, export,
+  # queue, signing-key and ACS settings wait for their grants (MAS-5678). Not
   # MASTERLY_SERVE_AUDIENCE either: that is the caller's, ca-frontend's (frontend_serve_token_env
   # above), and the value ca-serve checks it against is this env's MASTERLY_WORKLOAD_API_AUDIENCE.
   # Here rather than in main.tf, so main.tf still reads local.workload_trust_env once, through
@@ -161,6 +166,10 @@ locals {
   serve_env = local.serve_app ? merge(
     { AZURE_CLIENT_ID = module.serve_identity[0].client_id },
     local.workload_trust_env,
+    local.migrate_serve_roles && nonsensitive(local.database_entra) ? {
+      MASTERLY_DATABASE_AUTH         = "entra"
+      MASTERLY_SERVE_AUDIT_CLIENT_ID = module.serve_audit_identity[0].client_id
+    } : {},
   ) : {}
 
   # Per app: whether the gate is on, what an unauthenticated request gets, which paths skip the

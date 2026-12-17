@@ -268,8 +268,10 @@ names the host the job presents the administrator's token to, so only this modul
 **The app roles.** On the starter server (not on BYO-DB, where the database is yours), the job
 also creates two DML-only login roles, `masterly_api` for `ca-api` and `masterly_workers` for
 `ca-workers`, and re-applies their grants on each run. It never alters a role that already exists.
-The job carries `MASTERLY_MIGRATE_API_ROLE` and `MASTERLY_MIGRATE_WORKERS_ROLE` (the names), and
-how each role signs in:
+Where `ca-serve` exists it creates two more, `masterly_serve` (read-only) and
+`masterly_serve_audit` (`INSERT` only on `audit_events`, `audit_event_scopes` and `dbu_events`),
+from api v0.146.0 (see "`ca-serve`'s roles" below). The job carries `MASTERLY_MIGRATE_API_ROLE` and
+`MASTERLY_MIGRATE_WORKERS_ROLE` (the names), and how each role signs in:
 
 - on `database_auth = "entra"`, `MASTERLY_MIGRATE_API_ROLE_OBJECT_ID` (the `id-<prefix>-apps`
   object id) and `MASTERLY_MIGRATE_WORKERS_ROLE_OBJECT_ID` (the object id of `id-<prefix>-workers`,
@@ -291,6 +293,69 @@ secret: never in env, an ACA value secret or an output. Neither app carries the 
 `ca-frontend` and `caj-migrate` carry neither. `id-<prefix>-workers` holds the backend grants
 `ca-workers` needs (see [What the module creates](../README.md#what-the-module-creates)). These grants, its
 Redis policy and the `workers-*` URL secrets exist only while `enable_workers` is on.
+
+**`ca-serve`'s roles.** Where the job creates the app roles and `ca-serve` exists (`mode =
+"production"` with a serve image), it also creates two login roles for `ca-serve` (ADR 0120 §2 and
+§6), each with its own credential:
+
+- `masterly_serve` only reads. `ca-serve`'s read pool signs in as it.
+- `masterly_serve_audit` may only `INSERT` into `audit_events`, `audit_event_scopes` and
+  `dbu_events` (and use `audit_chain_seq`). `ca-serve`'s audit pool signs in as it, so the read
+  session and the audit session never share a credential.
+
+The job carries `MASTERLY_MIGRATE_SERVE_ROLE` and `MASTERLY_MIGRATE_SERVE_AUDIT_ROLE` (the names),
+and how each signs in:
+
+- on `"entra"`, `MASTERLY_MIGRATE_SERVE_ROLE_OBJECT_ID` (the object id of `id-<prefix>-serve`,
+  `ca-serve`'s own identity) and `MASTERLY_MIGRATE_SERVE_AUDIT_ROLE_OBJECT_ID` (the object id of
+  `id-<prefix>-serve-audit`, a new user-assigned identity that exists only for this role and holds
+  no Azure role: no image pull, Key Vault, storage or queue right);
+- on `"password"`, `MASTERLY_MIGRATE_SERVE_ROLE_PASSWORD_REF` and
+  `MASTERLY_MIGRATE_SERVE_AUDIT_ROLE_PASSWORD_REF`: the names of two new vault secrets,
+  `install-migrate-serve-role-password` and `install-migrate-serve-audit-role-password`, each a
+  generated 32-character password, read by the job's identity on that secret alone, as for the app
+  roles.
+
+`ca-serve` reads `MASTERLY_DATABASE_URL` from `serve-database-url` (user `masterly_serve`) and
+`MASTERLY_SERVE_AUDIT_DATABASE_URL` from `serve-audit-database-url` (user `masterly_serve_audit`),
+both on the pooler, in `ca-api`'s form; it gets no direct URL. It reads each through a Key Vault
+Secrets User grant for `id-<prefix>-serve` on that one secret, never on the vault, and carries no
+other app's URL. On `"entra"` it attaches `id-<prefix>-serve-audit` beside its own identity and gets
+`MASTERLY_DATABASE_AUTH = "entra"` and `MASTERLY_SERVE_AUDIT_CLIENT_ID` (the audit identity's client
+id), so it mints its read pool's token as `AZURE_CLIENT_ID` and its audit pool's as the audit
+identity. On `"password"` each URL carries its own role's password, only inside its own vault
+secret, and neither key is set. The job creates these roles from api v0.146.0, the release after
+v0.145.0 that adds the `MASTERLY_MIGRATE_SERVE_*` settings; an older job ignores them and creates
+neither role, so the plan refuses an older tagged `api_image` with a serve image, `"job"` and the
+starter server.
+
+`ca-serve` needs the serve image from MAS-5674 to use these settings. On both `"entra"` and
+`"password"`, it needs that image to use the audit URL: an earlier serve image does not read it. On
+`"entra"`, it also needs that image to start: an earlier serve image refuses
+`MASTERLY_DATABASE_AUTH = "entra"`. Nothing routes to `ca-serve` until its gate is recorded, so the
+settings are in place ahead of that image.
+
+Removing `ca-serve` and adding it back gives its roles new credentials. The module keeps them only
+while the job creates the app roles and `ca-serve` exists. When that stops holding and later holds
+again (for example the serve image is dropped, or the install moves to a release without
+`images.serve`, and a serve image returns later), the module makes them anew:
+
+- on `"password"`, both generated passwords, so neither URL signs in;
+- on `"entra"`, `id-<prefix>-serve-audit`, with a new object id, so the audit URL does not sign in.
+  `id-<prefix>-serve` stays (it exists with `mode = "production"`), so `masterly_serve` still does.
+
+The job never alters a role that already exists, so the roles in the database keep the old
+credentials. The plan reports no error; `ca-serve`'s sign-in to Postgres fails. Before the job's
+next run, drop the existing roles in the database, with their grants (`masterly_serve` and
+`masterly_serve_audit` on `"password"`, `masterly_serve_audit` on `"entra"`), so that the job
+creates them again from the new credentials.
+
+| Install shape | `ca-serve`'s database URLs | Identities it attaches |
+|---|---|---|
+| `"job"` on the starter server, `"entra"` | `serve-database-url` as `masterly_serve` and `serve-audit-database-url` as `masterly_serve_audit`, no password | `id-<prefix>-serve` and `id-<prefix>-serve-audit` |
+| `"job"` on the starter server, `"password"` | The same two, each with its own role's password | `id-<prefix>-serve` |
+| BYO-DB, or `"start"` | None (the job makes no serve roles) | `id-<prefix>-serve` |
+| No serve image, or not `mode = "production"` | No `ca-serve` | — |
 
 **Which identity `ca-workers` runs as.** Its own wherever it can, so a grant made for it alone
 never reaches `ca-api` (through 0.26.0 an install without the vault kept it on `id-<prefix>-apps`). Its database role follows the app roles above, which only `"job"`
