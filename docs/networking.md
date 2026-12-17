@@ -696,6 +696,9 @@ Front Door's addresses in `edge_ingress_allowed_cidrs` (or leave it unset to sha
 not exactly `front_door_id`, before it counts, checks or routes it, so nothing reaches `ca-api`
 except through your profile. Nothing on `ca-edge` is exempt: its health probes are TCP, not HTTP.
 The plan is refused with `edge.front_door_only` set and `front_door_id` null.
+When `front_door_id` is set, `ca-edge` shares `ingress_allowed_cidrs`, and
+`edge.front_door_only` is unset, the plan warns (`edge_shares_a_front_door_allowlist_unchecked`):
+set `edge.front_door_only`, or give `ca-edge` its own allowlist.
 
 - **Front Door's health probes.** Front Door counts only `200 OK` as healthy, and `ca-edge` has
   no health path of its own: `/` and every path outside `/v1` and `/mcp` get `404`, and a probe
@@ -713,6 +716,11 @@ The plan is refused with `edge.front_door_only` set and `front_door_id` null.
   `ca-edge`'s access log records `response_code_details` as
   `rbac_access_denied_matched_policy[none]`. A `403` for a token whose audience the edge does not
   accept (`edge.jwt_authn`) is logged with a different detail.
+
+**No recovery window behind Front Door.** `builtin_auth_recovery_until` is refused with
+`front_door_id` set: the profile is public, so turning the gate off would open the application's
+sign-in to everyone. [Recovery fallback](identity.md#recovery-fallback-turning-the-gates-off-builtin_auth_recovery_until)
+says how to use the window on such an install.
 
 **Only with the proxy in front.** `forward_proxy` trusts a header. Set it only when every request
 reaches `ca-frontend` through a proxy that overwrites that header; a client that reaches the app

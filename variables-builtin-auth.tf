@@ -253,19 +253,17 @@ variable "builtin_auth_recovery_until" {
       ca-frontend: an ingress_allowed_cidrs that is not empty and does not admit every address
       (0.0.0.0/0, or ranges that together cover the whole IPv4 space), frontend_ingress_external
       = false, or aca_internal_load_balancer = true.
+    - It is refused with front_door_id set. Every request then reaches ca-frontend through your
+      Azure Front Door profile, which anyone on the internet can reach, so neither the Front Door
+      addresses in ingress_allowed_cidrs nor private ingress behind the profile restricts who
+      reaches the application's sign-in. To use the window behind Front Door, first take
+      ca-frontend off it: set ingress_allowed_cidrs to the networks that need it, unset
+      front_door_id, and apply; then set this input.
     - With builtin_auth_api, it turns ca-api's gate off too, so that a caller reaches ca-api
-      without an Entra token at the platform, and tells ca-api the window's expiry: ca-api's
-      environment gains MASTERLY_BUILTIN_AUTH_RECOVERY_UNTIL, this input verbatim, only while
-      MASTERLY_L1_TOKEN_REQUIRED is on (with builtin_auth_api) and the window is open. ca-workers
-      and the worker pools never carry it. Nothing else changes: the other fields of both
-      authentication configurations, ca-api's ingress and the rest of its environment are as
-      without this input.
-    - Release dependency: with builtin_auth_api, the fallback needs ca-api v0.146.0 or later
-      (the api image). The module only supplies the expiry. From that release the application
-      reads it and, until that time, serves a verified session's request that carries no workload
-      token instead of refusing it. An older api image does not read it: there the application
-      still refuses those requests while the window is open, the break-glass and BFF sessions
-      among them, so the window lets nobody in.
+      without an Entra token at the platform. Only the gates change: the other fields of both
+      authentication configurations, and ca-api's ingress and environment, are as without this
+      input, and the window in which ca-api's own sign-in check is relaxed during an Entra outage
+      is not set here.
     - Terraform cannot act at the time itself: the gates come back at the first plan and apply
       after the time has passed. A plan that still sets a passed time restores them and warns;
       remove the input then.
@@ -288,6 +286,11 @@ variable "builtin_auth_recovery_until" {
   validation {
     condition     = var.builtin_auth_recovery_until == null || (length(var.ingress_allowed_cidrs) > 0 && !local.allowlist_admits_everyone.ingress) || !var.frontend_ingress_external || var.aca_internal_load_balancer
     error_message = "builtin_auth_recovery_until turns off ca-frontend's gate, which is refused while ca-frontend is open to the internet: set ingress_allowed_cidrs to the networks that need it (not empty, and not a list that admits every address, such as 0.0.0.0/0), or use private ingress (frontend_ingress_external = false or aca_internal_load_balancer = true)."
+  }
+
+  validation {
+    condition     = var.builtin_auth_recovery_until == null || var.front_door_id == null
+    error_message = "builtin_auth_recovery_until turns off ca-frontend's gate, which is refused with front_door_id set: every request then reaches ca-frontend through your Front Door profile, which anyone on the internet can reach, so the gate would be off for the whole internet. Take ca-frontend off Front Door first (ingress_allowed_cidrs set to the networks that need it, front_door_id unset, applied), then set builtin_auth_recovery_until."
   }
 
   validation {

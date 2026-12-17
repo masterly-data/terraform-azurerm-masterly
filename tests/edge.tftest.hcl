@@ -2468,9 +2468,10 @@ run "edge_front_door_only_unset_renders_as_before" {
   command = plan
 
   variables {
-    edge                  = {}
-    ingress_allowed_cidrs = ["203.0.113.7/32"]
-    front_door_id         = "6c1a9f0e-2b4d-4e8a-9f3c-0d7e5b1a2c3f"
+    edge                       = {}
+    ingress_allowed_cidrs      = ["203.0.113.7/32"]
+    edge_ingress_allowed_cidrs = ["198.51.100.0/24"]
+    front_door_id              = "6c1a9f0e-2b4d-4e8a-9f3c-0d7e5b1a2c3f"
   }
 
   assert {
@@ -2789,5 +2790,50 @@ run "edge_reads_the_registry_token_from_the_vault" {
       azurerm_role_assignment.kv_secrets_user_edge[0].principal_id == module.edge_identity[0].principal_id
     )
     error_message = "ca-edge's identity must hold Key Vault Secrets User on registry-password alone."
+  }
+}
+
+# front_door_id on the frontend with the edge on the same allowlist and no lock of its own warns.
+run "edge_sharing_a_front_door_allowlist_unchecked_warns" {
+  command = plan
+
+  variables {
+    edge                  = {}
+    ingress_allowed_cidrs = ["13.107.246.0/24"]
+    front_door_id         = "6c1a9f0e-2b4d-4e8a-9f3c-0d7e5b1a2c3f"
+  }
+
+  expect_failures = [check.edge_shares_a_front_door_allowlist_unchecked]
+}
+
+# Either way out of the warning plans cleanly: the edge's own lock, or its own allowlist.
+run "edge_with_its_own_front_door_lock_does_not_warn" {
+  command = plan
+
+  variables {
+    edge                  = { front_door_only = true }
+    ingress_allowed_cidrs = ["13.107.246.0/24"]
+    front_door_id         = "6c1a9f0e-2b4d-4e8a-9f3c-0d7e5b1a2c3f"
+  }
+
+  assert {
+    condition     = local.edge_front_door_only
+    error_message = "edge.front_door_only must reach the edge's lock."
+  }
+}
+
+run "edge_with_its_own_allowlist_behind_front_door_does_not_warn" {
+  command = plan
+
+  variables {
+    edge                       = {}
+    ingress_allowed_cidrs      = ["13.107.246.0/24"]
+    edge_ingress_allowed_cidrs = ["203.0.113.7/32"]
+    front_door_id              = "6c1a9f0e-2b4d-4e8a-9f3c-0d7e5b1a2c3f"
+  }
+
+  assert {
+    condition     = !local.edge_front_door_only
+    error_message = "With its own allowlist and no edge.front_door_only, the edge has no Front Door lock."
   }
 }
