@@ -266,6 +266,36 @@ that section gives, and separately on one moving from `"start"` straight to `"jo
 When it passes, replace the "has not yet been confirmed" sentences in docs/data-plane.md's "The migrate
 job" and in the 0.24.0 changelog entry with what the run showed.
 
+**The recovery window's `ca-api` revision** (MAS-5233; in `changelog.d/` until the next version
+folds it into the [changelog](../CHANGELOG.md)). With `builtin_auth_api`, opening the window now
+changes `ca-api`'s environment (`MASTERLY_BUILTIN_AUTH_RECOVERY_UNTIL`), so it rolls a new
+`ca-api` revision during the outage the fallback is for. Mock providers cannot show whether that
+revision starts. On a live install with `builtin_auth_api = true` and an api image at `v0.146.0`
+or later, with `builtin_auth_recovery_until` set to a time within 60 minutes, planned and applied
+from the candidate:
+
+1. **The plan changes `ca-api`'s environment and the two gates.** It updates `ca-api` in place,
+   adding `MASTERLY_BUILTIN_AUTH_RECOVERY_UNTIL`, and turns both gates' `platform.enabled` off.
+   It shows no change to `ca-workers`, a worker pool, `ca-frontend`'s environment or `ca-edge`.
+2. **The new revision starts with managed-identity tokens.** As `id-<prefix>-apps` it resolves
+   its Key Vault secret references, pulls its image where the registry is read with a managed
+   identity, and on `database_auth = "entra"` or `redis_auth = "entra"` signs in to PostgreSQL
+   or Redis. It becomes ready and takes all traffic, and the previous revision is deactivated.
+   Note how long that took out of the window's 60 minutes.
+3. **The application admits the recovery session.** With the window open, a break-glass sign-in
+   and a signed-in session's call through the BFF succeed on the new revision. Note what the
+   previous revision answered them with while the new one was starting.
+4. **Closing rolls it back.** The first plan and apply after the time removes the variable,
+   starts another `ca-api` revision that becomes ready, and turns both gates back on.
+
+This run is made with Entra working, so it does not show what an Entra outage does to the
+managed-identity tokens the revision starts with. Record that separately if it can be observed,
+and say which of the two the run showed.
+
+When it passes, replace the "has not yet been confirmed on a live install" sentence in
+docs/identity.md's "Recovery fallback", and the matching sentence in the changelog entry, with
+what the run showed.
+
 ## What makes the workflow the only path
 
 On its own, the workflow is the documented path, not an enforced one: without further settings,

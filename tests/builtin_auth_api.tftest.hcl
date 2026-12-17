@@ -1122,7 +1122,8 @@ run "builtin_auth_api_alerts_on_api_auth_config_writes" {
 
 # ADR 0117 (amended 2026-11-02, item 5): under an Entra outage the window turns ca-api's gate off
 # too, and only the gate: every other field of both configurations, and ca-api's container app,
-# are the window-closed literals of builtin_auth_api_on_admits_only_the_frontend_identity.
+# are the window-closed literals of builtin_auth_api_on_admits_only_the_frontend_identity, but for
+# the window's expiry in ca-api's env (MASTERLY_BUILTIN_AUTH_RECOVERY_UNTIL, ADR 0119).
 run "plan_time" {
   command = plan
 
@@ -1194,11 +1195,12 @@ run "builtin_auth_recovery_turns_off_the_frontend_and_api_gates" {
     error_message = "With the recovery window open, ca-api's configuration must still be on ca-api, and both auth-config alerts must exist."
   }
 
-  # Threat: the window hands the application (L2) an L1-off signal the module does not own; that
-  # is MAS-5233/MAS-5228's. ca-api's container app, its env and ingress included, is the
-  # window-closed literal of builtin_auth_api_on_admits_only_the_frontend_identity: the L1 trust,
-  # and MASTERLY_L1_TOKEN_REQUIRED = "true" with it, stay as they are, so ADR 0119's open question
-  # 1 does not arise.
+  # Threat: during an Entra outage L2 is never told the window is open, so with
+  # MASTERLY_L1_TOKEN_REQUIRED on it refuses the break-glass and BFF sessions; or the window widens
+  # anything else on ca-api. ca-api's container app, its env and ingress included, is the
+  # window-closed literal of builtin_auth_api_on_admits_only_the_frontend_identity with one entry
+  # added: MASTERLY_BUILTIN_AUTH_RECOVERY_UNTIL, once, the input verbatim, beside the L1 trust and
+  # MASTERLY_L1_TOKEN_REQUIRED = "true", which stay as they are (ADR 0117 item 5, ADR 0119).
   assert {
     condition = nonsensitive(jsonencode({
       name                       = module.api.name
@@ -1236,9 +1238,10 @@ run "builtin_auth_recovery_turns_off_the_frontend_and_api_gates" {
       ingress_external           = false
       ingress_allow_insecure     = true
       ingress_allowed_ip_ranges  = []
-      env_names                  = ["MASTERLY_ALLOWED_REGIONS", "MASTERLY_DPOP_INTERNAL_ORIGIN", "MASTERLY_ERASURE_BACKUP_RETENTION_DAYS", "MASTERLY_IDENTITY_BINDING", "MASTERLY_INSTALL_ID", "MASTERLY_L1_TOKEN_REQUIRED", "MASTERLY_MODE", "MASTERLY_ORG_ID", "MASTERLY_REGION", "MASTERLY_WORKLOAD_API_AUDIENCE", "MASTERLY_WORKLOAD_EDGE_CLIENT_ID", "MASTERLY_WORKLOAD_FRONTEND_CLIENT_ID", "MASTERLY_WORKLOAD_ISSUER", "MASTERLY_WORKLOAD_JWKS_URI", "MASTERLY_WORKLOAD_RECOVERY_CLIENT_ID"]
+      env_names                  = ["MASTERLY_ALLOWED_REGIONS", "MASTERLY_BUILTIN_AUTH_RECOVERY_UNTIL", "MASTERLY_DPOP_INTERNAL_ORIGIN", "MASTERLY_ERASURE_BACKUP_RETENTION_DAYS", "MASTERLY_IDENTITY_BINDING", "MASTERLY_INSTALL_ID", "MASTERLY_L1_TOKEN_REQUIRED", "MASTERLY_MODE", "MASTERLY_ORG_ID", "MASTERLY_REGION", "MASTERLY_WORKLOAD_API_AUDIENCE", "MASTERLY_WORKLOAD_EDGE_CLIENT_ID", "MASTERLY_WORKLOAD_FRONTEND_CLIENT_ID", "MASTERLY_WORKLOAD_ISSUER", "MASTERLY_WORKLOAD_JWKS_URI", "MASTERLY_WORKLOAD_RECOVERY_CLIENT_ID"]
       env_value_sha256 = {
         MASTERLY_ALLOWED_REGIONS               = sha256("eu")
+        MASTERLY_BUILTIN_AUTH_RECOVERY_UNTIL   = sha256(run.plan_time.in_30_minutes)
         MASTERLY_DPOP_INTERNAL_ORIGIN          = sha256("http://ca-api")
         MASTERLY_ERASURE_BACKUP_RETENTION_DAYS = sha256("7")
         MASTERLY_IDENTITY_BINDING              = sha256("dev")
@@ -1263,7 +1266,17 @@ run "builtin_auth_recovery_turns_off_the_frontend_and_api_gates" {
       secret_refs               = {}
       secret_file_mounts        = {}
     })
-    error_message = "The recovery window must leave ca-api's container app, its env, secrets and ingress included, as it is with the window closed."
+    error_message = "With the recovery window open, ca-api's container app, its env, secrets and ingress included, must be its window-closed literal plus MASTERLY_BUILTIN_AUTH_RECOVERY_UNTIL, once, set to builtin_auth_recovery_until verbatim, beside MASTERLY_L1_TOKEN_REQUIRED = \"true\"."
+  }
+
+  # The window's expiry is the input itself, once, and never without MASTERLY_L1_TOKEN_REQUIRED.
+  assert {
+    condition = (
+      lookup(local.api_env, "MASTERLY_BUILTIN_AUTH_RECOVERY_UNTIL", "") == var.builtin_auth_recovery_until &&
+      lookup(local.api_env, "MASTERLY_L1_TOKEN_REQUIRED", "") == "true" &&
+      length([for k in module.api.env_names : k if k == "MASTERLY_BUILTIN_AUTH_RECOVERY_UNTIL"]) == 1
+    )
+    error_message = "With builtin_auth_api = true and the window open, ca-api's env must carry MASTERLY_BUILTIN_AUTH_RECOVERY_UNTIL once, equal to builtin_auth_recovery_until, beside MASTERLY_L1_TOKEN_REQUIRED = \"true\"."
   }
 
   # The L1 trust, whole or absent (the header).
@@ -1288,9 +1301,10 @@ run "builtin_auth_recovery_turns_off_the_frontend_and_api_gates" {
   }
 }
 
-# Threat (continued): ca-workers runs the same backend, so the window must not reach its env
-# either. The baseline run pins the window-closed values, and the run after it, with the window
-# open, checks they are unchanged.
+# Threat: the window reaches an app with no use for it. ca-workers runs the same backend but serves
+# no request, so the window's expiry, which ca-api's env carries, must not reach its env. The
+# baseline run pins the window-closed values, and the run after it, with the window open, checks
+# they are unchanged.
 run "builtin_auth_api_workers_env_with_the_window_closed" {
   command = apply
 
@@ -1416,6 +1430,122 @@ run "builtin_auth_recovery_leaves_the_workers_env_unchanged" {
   }
 }
 
+# Threat (continued): the worker pools copy ca-api's env as ca-workers does, so with the window
+# open no pool's env carries its expiry, while ca-api's does. A plan: the keys are known there.
+run "builtin_auth_recovery_keeps_the_window_off_the_worker_pools" {
+  command = plan
+
+  variables {
+    builtin_auth_api            = true
+    builtin_auth_recovery_until = run.plan_time.in_30_minutes
+    enable_key_vault            = true
+    database_auth               = "password"
+    worker_pools = {
+      core        = { min_replicas = 1, max_replicas = 1, cpu = 0.5, memory = "1Gi" }
+      integration = { min_replicas = 1, max_replicas = 2, cpu = 1, memory = "2Gi" }
+    }
+  }
+
+  assert {
+    condition = (
+      local.builtin_auth_recovery_open &&
+      jsonencode(sort(keys(local.worker_pools_env))) == jsonencode(["core", "integration"]) &&
+      contains(keys(local.api_env), "MASTERLY_BUILTIN_AUTH_RECOVERY_UNTIL") &&
+      contains(module.api.env_names, "MASTERLY_BUILTIN_AUTH_RECOVERY_UNTIL")
+    )
+    error_message = "This run needs the recovery window open, both pools planned, and ca-api's env carrying MASTERLY_BUILTIN_AUTH_RECOVERY_UNTIL."
+  }
+
+  assert {
+    condition = (
+      alltrue([for pool, env in local.worker_pools_env : !contains(keys(env), "MASTERLY_BUILTIN_AUTH_RECOVERY_UNTIL")]) &&
+      alltrue([for pool, env in local.worker_pools_env : contains(keys(env), "MASTERLY_L1_TOKEN_REQUIRED")]) &&
+      alltrue([for pool, app in module.worker_pool : !contains(app.env_names, "MASTERLY_BUILTIN_AUTH_RECOVERY_UNTIL")]) &&
+      !contains(keys(local.workers_env), "MASTERLY_BUILTIN_AUTH_RECOVERY_UNTIL")
+    )
+    error_message = "With the recovery window open, no worker pool's env (local.worker_pools_env, module.worker_pool) and not local.workers_env may carry MASTERLY_BUILTIN_AUTH_RECOVERY_UNTIL; the rest of ca-api's env, MASTERLY_L1_TOKEN_REQUIRED included, still reaches them."
+  }
+
+  # The L1 trust, whole or absent (the header).
+  assert {
+    condition = (
+      length([for k in keys(local.api_env) : k if startswith(k, "MASTERLY_WORKLOAD_")]) == 0 ? (
+        !contains(keys(local.api_env), "MASTERLY_L1_TOKEN_REQUIRED") &&
+        length(setintersection(keys(local.frontend_env), ["MASTERLY_API_AUDIENCE", "AZURE_CLIENT_ID"])) == 0
+        ) : (
+        length(setintersection(keys(local.api_env), ["MASTERLY_WORKLOAD_ISSUER", "MASTERLY_WORKLOAD_API_AUDIENCE", "MASTERLY_WORKLOAD_FRONTEND_CLIENT_ID", "MASTERLY_WORKLOAD_EDGE_CLIENT_ID", "MASTERLY_WORKLOAD_RECOVERY_CLIENT_ID", "MASTERLY_WORKLOAD_JWKS_URI"])) == 6 &&
+        length([for k in keys(local.api_env) : k if startswith(k, "MASTERLY_WORKLOAD_")]) == 6 &&
+        alltrue([for k in ["ISSUER", "API_AUDIENCE", "FRONTEND_CLIENT_ID", "JWKS_URI"] : lookup(local.api_env, "MASTERLY_WORKLOAD_${k}", "") != ""]) &&
+        (lookup(local.api_env, "MASTERLY_WORKLOAD_EDGE_CLIENT_ID", "") == "") == !local.edge_enabled &&
+        lookup(local.api_env, "MASTERLY_WORKLOAD_RECOVERY_CLIENT_ID", "-") == "" &&
+        length(compact([for k in ["API_AUDIENCE", "FRONTEND_CLIENT_ID", "EDGE_CLIENT_ID", "RECOVERY_CLIENT_ID"] : lookup(local.api_env, "MASTERLY_WORKLOAD_${k}", "")])) == length(distinct(compact([for k in ["API_AUDIENCE", "FRONTEND_CLIENT_ID", "EDGE_CLIENT_ID", "RECOVERY_CLIENT_ID"] : lookup(local.api_env, "MASTERLY_WORKLOAD_${k}", "")]))) &&
+        lookup(local.api_env, "MASTERLY_L1_TOKEN_REQUIRED", "") == "true" &&
+        lookup(local.frontend_env, "MASTERLY_API_AUDIENCE", "") == lookup(local.api_env, "MASTERLY_WORKLOAD_API_AUDIENCE", "") &&
+        lookup(local.frontend_env, "AZURE_CLIENT_ID", "") == lookup(local.api_env, "MASTERLY_WORKLOAD_FRONTEND_CLIENT_ID", "")
+      )
+    ) && !contains(keys(local.frontend_env), "MASTERLY_SERVE_AUDIENCE")
+    error_message = "ca-api's L1 trust must be whole or absent: none of the six MASTERLY_WORKLOAD_* settings, or all six with the issuer, audience, frontend client id and JWKS URI non-empty, the edge client id empty exactly without edge, the recovery client id empty, the non-empty client ids distinct, MASTERLY_L1_TOKEN_REQUIRED = \"true\" with them, and ca-frontend's audience and identity the ones ca-api verifies. MASTERLY_SERVE_AUDIENCE is not set without a recorded serve gate."
+  }
+}
+
+# The module only supplies the expiry: what the application does with it needs an api release that
+# reads it, ca-api v0.146.0 or later (MAS-5664), and module 0.28.0's default api image is older.
+# On an older image the window opens the gate and the application still refuses. So each text that
+# says what the application does during the window names that release before it says so, and says
+# that an older image does not read the variable: the input's description, the header of
+# builtin-auth.tf, the two bullets of docs/identity.md, and the changelog entry (the fragment, or
+# CHANGELOG.md once a release has folded it in).
+run "builtin_auth_recovery_documentation_names_the_api_release" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for text in [
+        for raw in [
+          try(regex("(?s)variable \"builtin_auth_recovery_until\" \\{.*?\\n\\}", file("${path.module}/variables-builtin-auth.tf")), ""),
+          try(regex("(?s)# builtin_auth_recovery_until is the recovery fallback.*?\n#\n", file("${path.module}/builtin-auth.tf")), ""),
+          try(regex("(?s)\\*\\*The recovery fallback turns it off too\\.\\*\\*(.*?)\\[Recovery fallback\\]", file("${path.module}/docs/identity.md"))[0], ""),
+          try(regex("(?s)#### Recovery fallback: turning the gates off(.*?)\nThe configuration is written with", file("${path.module}/docs/identity.md"))[0], ""),
+          try(regex("(?s)now tells `ca-api` the recovery\\s+window's expiry.*?docs/runtime-env\\.md", join("\n", concat([file("${path.module}/CHANGELOG.md")], [for fragment in fileset(path.module, "changelog.d/*.md") : file("${path.module}/${fragment}")]))), ""),
+        ] : replace(raw, "/[\\s#]+/", " ")
+      ] :
+      strcontains(text, "ca-api v0.146.0 or later") &&
+      strcontains(lower(text), "older api image does not read") &&
+      length(split("v0.146.0 or later", text)[0]) < length(split("serves a verified session", text)[0])
+    ])
+    error_message = "The builtin_auth_recovery_until description, the header of builtin-auth.tf, both recovery-fallback bullets of docs/identity.md and the changelog entry must each say the fallback needs ca-api v0.146.0 or later, before any statement that the application serves a verified session's request, and that an older api image does not read the variable."
+  }
+}
+
+# The variable is in ca-api's template env, so opening the window starts a new ca-api revision
+# during the outage the fallback is for; before it, the window wrote only the gates' configurations.
+# If that revision cannot become ready, the previous one keeps serving without the variable and the
+# application still refuses. No run here can show that it starts: the providers are mocks. So
+# docs/identity.md says what the revision needs, and for as long as it says this is unconfirmed on a
+# live install, docs/releasing.md lists the live check that settles it (and the reverse).
+run "builtin_auth_recovery_documentation_says_the_new_revision_must_start" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for phrase in [
+        "rolls a new `ca-api` revision during the outage",
+        "must start with managed-identity tokens",
+        "the previous one keeps all traffic, without `MASTERLY_BUILTIN_AUTH_RECOVERY_UNTIL`",
+      ] : strcontains(replace(try(regex("(?s)#### Recovery fallback: turning the gates off(.*?)\nThe configuration is written with", file("${path.module}/docs/identity.md"))[0], ""), "/[\\s#]+/", " "), phrase)
+    ])
+    error_message = "docs/identity.md's recovery fallback must say that opening the window rolls a new ca-api revision during the outage, that the revision must start with managed-identity tokens, and that the previous revision keeps the traffic without MASTERLY_BUILTIN_AUTH_RECOVERY_UNTIL until it is ready."
+  }
+
+  assert {
+    condition = (
+      strcontains(replace(try(regex("(?s)#### Recovery fallback: turning the gates off(.*?)\nThe configuration is written with", file("${path.module}/docs/identity.md"))[0], ""), "/[\\s#]+/", " "), "has not yet been confirmed on a live install") ==
+      strcontains(replace(try(regex("(?s)\n### Open\n(.*?)\n## ", file("${path.module}/docs/releasing.md"))[0], ""), "/\\s+/", " "), "**The new revision starts with managed-identity tokens.**")
+    )
+    error_message = "docs/identity.md's recovery fallback must say the new ca-api revision's start has not yet been confirmed on a live install exactly while docs/releasing.md's open live checks list \"The new revision starts with managed-identity tokens\"."
+  }
+}
+
 # Without builtin_auth_api the window turns off ca-frontend's gate alone, as before: there is no
 # ca-api configuration to turn off, and no ca-api alert.
 run "builtin_auth_recovery_without_builtin_auth_api_turns_off_the_frontend_only" {
@@ -1441,6 +1571,17 @@ run "builtin_auth_recovery_without_builtin_auth_api_turns_off_the_frontend_only"
       length(azurerm_monitor_activity_log_alert.builtin_auth_config_write) == 1
     )
     error_message = "With builtin_auth_api unset and the window open, there must be no ca-api auth-config alert, and the frontend's alert must remain."
+  }
+
+  # Threat: a window set while the transition setting is off reaches L2. Both names hang on
+  # local.workload_trust_enabled, so without builtin_auth_api ca-api carries neither.
+  assert {
+    condition = (
+      !local.workload_trust_enabled &&
+      length(setintersection(keys(local.api_env), ["MASTERLY_L1_TOKEN_REQUIRED", "MASTERLY_BUILTIN_AUTH_RECOVERY_UNTIL"])) == 0 &&
+      length(setintersection(module.api.env_names, ["MASTERLY_L1_TOKEN_REQUIRED", "MASTERLY_BUILTIN_AUTH_RECOVERY_UNTIL"])) == 0
+    )
+    error_message = "With builtin_auth_api unset and the window open, ca-api's env must carry neither MASTERLY_L1_TOKEN_REQUIRED nor MASTERLY_BUILTIN_AUTH_RECOVERY_UNTIL."
   }
 
   # The L1 trust, whole or absent (the header).
@@ -1483,6 +1624,17 @@ run "builtin_auth_recovery_expired_restores_the_frontend_and_api_gates" {
       azapi_resource.builtin_auth["api"].body.properties.platform.enabled == true
     )
     error_message = "With builtin_auth_api = true and a passed builtin_auth_recovery_until, ca-frontend's and ca-api's gates must both be back on."
+  }
+
+  # Threat: an expired window still reaches L2. A passed time takes the window's expiry out of
+  # ca-api's env at this plan, and MASTERLY_L1_TOKEN_REQUIRED stays on.
+  assert {
+    condition = (
+      !contains(keys(local.api_env), "MASTERLY_BUILTIN_AUTH_RECOVERY_UNTIL") &&
+      !contains(module.api.env_names, "MASTERLY_BUILTIN_AUTH_RECOVERY_UNTIL") &&
+      lookup(local.api_env, "MASTERLY_L1_TOKEN_REQUIRED", "") == "true"
+    )
+    error_message = "With builtin_auth_api = true and a passed builtin_auth_recovery_until, ca-api's env must not carry MASTERLY_BUILTIN_AUTH_RECOVERY_UNTIL, and MASTERLY_L1_TOKEN_REQUIRED must stay \"true\"."
   }
 
   # The L1 trust, whole or absent (the header).
