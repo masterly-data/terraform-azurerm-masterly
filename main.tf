@@ -1499,6 +1499,9 @@ locals {
         if pool == "core" || !contains(local.install_credential_env_names, name)
       },
       { AZURE_CLIENT_ID = module.worker_pool_identity[pool].client_id },
+      # The pool root's health port (ADR 0102 A6), the port module.worker_pool probes. Pools only:
+      # ca-api, ca-serve and ca-workers do not open it.
+      { MASTERLY_WORKER_HEALTH_PORT = "8001" },
     )
   }
 

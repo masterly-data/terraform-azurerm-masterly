@@ -141,10 +141,17 @@ variable "edge" {
     jwt_authn = optional(object({
       audiences = optional(list(string))
     }))
-    workload_token = optional(bool)
+    workload_token  = optional(bool)
+    front_door_only = optional(bool)
   })
   default     = null
-  description = "Run ca-edge, the machine entry point for the Python SDK and MCP clients: edge = {} for its defaults. Null (the default) creates nothing. Needs ingress_allowed_cidrs. jwt_authn = { audiences = [...] } makes ca-edge validate the caller's token before it forwards; with trusted_issuer set, jwt_authn = {} takes the audiences from it. workload_token = true makes it send its own workload-identity token to ca-api and the caller's in X-Masterly-Credential: it needs jwt_authn, builtin_auth and builtin_auth_api = true, and an api release that reads X-Masterly-Credential."
+  description = "Run ca-edge, the machine entry point for the Python SDK and MCP clients: edge = {} for its defaults. Null (the default) creates nothing. Needs ingress_allowed_cidrs. jwt_authn = { audiences = [...] } makes ca-edge validate the caller's token before it forwards; with trusted_issuer set, jwt_authn = {} takes the audiences from it. workload_token = true makes it send its own workload-identity token to ca-api and the caller's in X-Masterly-Credential: it needs jwt_authn, builtin_auth and builtin_auth_api = true, and an api release that reads X-Masterly-Credential. front_door_only = true makes ca-edge refuse every request your Front Door profile did not relay; it needs front_door_id."
+}
+
+variable "front_door_id" {
+  type        = string
+  default     = null
+  description = "Your Azure Front Door profile's id (az afd profile show ... --query frontDoorId), when ca-frontend, and with edge.front_door_only ca-edge, are reached through it: each then refuses every request whose X-Azure-FDID is not exactly this id. Null (the default) sets nothing. docs/networking.md, \"Behind a reverse proxy\"."
 }
 
 variable "edge_custom_domain" {

@@ -78,6 +78,7 @@ output "env_secret_refs" {
 output "readiness_probe" {
   value = var.readiness_probe_path == null ? null : {
     path                    = var.readiness_probe_path
+    port                    = local.probe_port
     initial_delay           = var.readiness_probe_initial_delay
     interval_seconds        = var.readiness_probe_interval_seconds
     timeout                 = var.readiness_probe_timeout
@@ -93,6 +94,7 @@ output "readiness_probe" {
 output "liveness_probe" {
   value = var.liveness_probe_path == null ? null : {
     path                    = var.liveness_probe_path
+    port                    = local.probe_port
     initial_delay           = var.liveness_probe_initial_delay
     interval_seconds        = var.liveness_probe_interval_seconds
     timeout                 = var.liveness_probe_timeout
