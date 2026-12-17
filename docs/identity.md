@@ -312,12 +312,15 @@ the api's gate. The application still authenticates every caller as `identity_bi
 - **The recovery fallback turns it off too.** While `builtin_auth_recovery_until` is open, at most
   60 minutes and only behind a network restriction, it turns this gate off along with
   `ca-frontend`'s, so that under an Entra outage a caller reaches `ca-api` with the application's
-  own authentication alone in front of it (ADR 0117, amended 2026-11-02). Only the gate changes:
-  the rest of the api's configuration, its ingress and its environment stay as they are, and
-  `MASTERLY_L1_TOKEN_REQUIRED` stays `"true"`, so a request in the window that carries no workload
-  token is refused by the application until it learns the window (MAS-5233, MAS-5228). Every
-  write to the api's auth configuration raises the activity-log alert
-  `alert-<prefix>-api-auth-config-write`, which exists whenever the switch is on. See
+  own authentication alone in front of it (ADR 0117, amended 2026-11-02).
+  `MASTERLY_L1_TOKEN_REQUIRED` stays `"true"`, and the api is told the window's expiry: its
+  environment gains `MASTERLY_BUILTIN_AUTH_RECOVERY_UNTIL`, the input as given. This needs ca-api
+  v0.146.0 or later: from that release, until that time, the application serves a verified
+  session's request that carries no workload token instead of refusing it (ADR 0119); an older
+  api image does not read the variable and still refuses those requests. The rest of the api's
+  configuration, its ingress and the rest of its environment stay as they are. Every write to the
+  api's auth configuration raises the activity-log alert `alert-<prefix>-api-auth-config-write`,
+  which exists whenever the switch is on. See
   [Recovery fallback](#recovery-fallback-turning-the-gates-off-builtin_auth_recovery_until).
 - **A hand-made configuration is imported once.** An install that configured built-in auth on
   `ca-api` by hand imports it in the first apply that sets `builtin_auth_api`, as for the frontend
@@ -505,11 +508,41 @@ application's own sign-in, including its break-glass path. Set it to an RFC 3339
 - **The api's gate with `builtin_auth_api`, and nothing else.** Without `builtin_auth_api`,
   `ca-api` has no gate and the window changes nothing on it. With it, the window turns the api's
   gate off as well: under an Entra outage neither `ca-frontend`'s nor `ca-edge`'s
-  workload-identity token can be issued, so the gate would otherwise refuse every call. Only the
-  gates' `platform.enabled` changes; the rest of both configurations, and `ca-api`'s ingress and
-  environment, stay as they are, so the application is not told the gate is off and its own
-  authentication stays in front. Relaxing the api's own sign-in check during an Entra outage is
-  not set by this input. With `edge`, ca-api stays internal in the aca environment.
+  workload-identity token can be issued, so the gate would otherwise refuse every call. The gates'
+  `platform.enabled` changes; the rest of both configurations, and `ca-api`'s ingress, stay as
+  they are. With `edge`, ca-api stays internal in the aca environment.
+- **The api is told the window's expiry, and nothing else is.** With `builtin_auth_api`, `ca-api`'s
+  environment carries `MASTERLY_BUILTIN_AUTH_RECOVERY_UNTIL`, set to `builtin_auth_recovery_until`
+  verbatim, only while `MASTERLY_L1_TOKEN_REQUIRED` is on and the window is open (ADR 0117 item 5,
+  ADR 0119). Without `builtin_auth_api`, or at the first plan after the time, it is not set.
+  `ca-workers` and the worker pools never carry it. Opening, extending and closing the window each
+  change `ca-api`'s environment, so each starts a new `ca-api` revision (see "The new `ca-api`
+  revision must start during the outage" below).
+- **Release dependency: api `v0.146.0` or later.** With `builtin_auth_api`, the fallback needs
+  ca-api v0.146.0 or later (MAS-5664). The module only supplies the expiry. From that release the
+  application reads it on each request and, until that time, serves a verified session's request
+  that carries no workload token instead of refusing it; its own authentication stays in front.
+  An older api image does not read the variable: there the application still refuses those
+  requests while the window is open, the break-glass and BFF sessions among them, so the window
+  lets nobody in. Module 0.28.0's default api image is `v0.144.0`, which is older. On an install
+  that runs `builtin_auth_api` with an api image below `v0.146.0`, upgrade `ca-api` before you
+  need the fallback: an outage is too late to find out.
+- **The new `ca-api` revision must start during the outage.** With `builtin_auth_api`, opening
+  the window rolls a new `ca-api` revision during the outage the fallback is for, because it
+  changes `ca-api`'s environment. Before this variable existed, the window wrote only the gates'
+  configurations and started no revision. That revision must start with managed-identity tokens:
+  as `id-<prefix>-apps` it resolves its Key Vault secret references (`enable_key_vault`), pulls
+  its image where the registry is read with a managed identity, and on `database_auth = "entra"`
+  or `redis_auth = "entra"` signs in to PostgreSQL or Redis with one; its readiness probe opens
+  PostgreSQL, Redis and Key Vault. Entra issues those tokens too, so an outage that stops user
+  sign-in may stop them as well. Until the new revision is ready,
+  the previous one keeps all traffic, without `MASTERLY_BUILTIN_AUTH_RECOVERY_UNTIL`: the
+  gates are off, and the application still refuses the break-glass and BFF sessions. After the
+  apply that opens the window, check that `ca-api`'s newest revision is ready and holds the
+  traffic (`az containerapp revision list -n ca-api -g <resource group>`) before you rely on the
+  fallback. That such a revision starts has not yet been confirmed on a live install, nor what
+  an Entra outage does to the tokens it starts with: the check is open in
+  [releasing.md](releasing.md#live-checks-before-the-next-tag).
 - **Restored at the next plan, not at the time itself.** Terraform does not run on its own: the
   gates come back at the first plan and apply after the time has passed. Run that apply as soon
   as the window ends. A plan that still sets a passed time turns the gates back on and warns
@@ -710,9 +743,9 @@ table below is then not held.
 | Identity | Runs | Holds | Never holds |
 |---|---|---|---|
 | `id-<prefix>-frontend` | `ca-frontend` | `AcrPull`; Key Vault Secrets User on each of its own secrets only | Any vault-scope role, Service Bus, Redis, ACS, database access |
-| `id-<prefix>-apps` | `ca-api` | `AcrPull`; the app secrets role on the vault; the signing key reader role on the vault (`keys/read`: a key's public half, for the audit signing-key, export and verify routes); on the audit vault, the signing key reader role and the audit head reader role (`getSecret`); on the delivery vault, the delivery secrets writer role, and the delivery secrets reader role only where delivery jobs run as this identity (`ca-workers` on it); Service Bus Data Sender; the email sender role on the ACS resource (no access keys, key rotation or delete); on `redis_auth = "entra"` a Redis data access policy; with `migrations = "job"` on the starter server, the DML-only database role `masterly_api` | Key Vault Crypto Officer or any key create or sign right; the ACS access keys (`listKeys`), key rotation or delete of the Communication Service; Service Bus receive; with `worker_pools` or `ca-workers` on its own identity, the delivery secrets reader role; with `migrations = "job"`, any Postgres administrator |
-| `id-<prefix>-workers` | `ca-workers` | `AcrPull`; the app secrets role and the signing keys role on the vault, each conditioned to read only its own `install-*` secrets and to write or delete none; the signing keys role on the audit vault; the delivery secrets reader role on the delivery vault; Service Bus Data Sender and Data Receiver, and Data Owner on the jobs queue only while `ca-workers` scales on it; the email sender role on the ACS resource; on `redis_auth = "entra"` a Redis data access policy; with `migrations = "job"` on the starter server, the DML-only database role `masterly_workers` | Key Vault Crypto Officer; the ACS access keys, key rotation or delete; any Postgres administrator; read of another identity's `install-*` secret (`ca-frontend`'s, `ca-api`'s, the migrate job's DSNs and the app roles' passwords), or any write or delete of an `install-*` secret |
-| `id-<prefix>-workers-<pool>` | `ca-workers-<pool>`, one per `worker_pools` entry (`core`, `integration`); none by default (see [scaling.md](scaling.md), "Worker pools") | `AcrPull`; Key Vault Secrets User on the vault, conditioned to read only the pool's own `install-*` secrets; on `redis_auth = "entra"` a Redis data access policy; `core` only: the signing keys role on the vault (with the same condition, and no write of an `install-*` secret) and on the audit vault, and the install credential (`MASTERLY_TELEMETRY_CLIENT_ID`, the telemetry and licence-refresh URLs, and the `telemetry-client-secret` reference: licence refresh and the fleet snapshot run there, ADR 0120 §6); `integration` only: the email sender role on the ACS resource and the delivery secrets reader role on the delivery vault | The app secrets role, Key Vault Secrets Officer or Crypto Officer; the signing key reader, audit head reader or delivery secrets writer role; Service Bus; any role at a resource group's or subscription's scope; any Postgres administrator; for `core`, any role on the delivery vault; for `integration`, any key right, any role on the audit vault, and the install credential's env, Key Vault reference or secret (its Secrets User's condition refuses `install-telemetry-client-secret`) |
+| `id-<prefix>-apps` | `ca-api` | `AcrPull`; the app secrets role on the vault; the signing key reader role on the vault (`keys/read`: a key's public half, for the audit signing-key, export and verify routes); on the audit vault, the signing key reader role and the audit head reader role (`getSecret`); on the delivery vault, the delivery secrets writer role, and the delivery secrets reader role only where delivery jobs run as this identity (`ca-workers` on it); Service Bus Data Sender, and Service Bus Data Receiver on the namespace only where the job loop runs as this identity (`ca-api` in-process, or `ca-workers` on it); the email sender role on the ACS resource (no access keys, key rotation or delete); on `redis_auth = "entra"` a Redis data access policy; with `migrations = "job"` on the starter server, the DML-only database role `masterly_api` | Key Vault Crypto Officer or any key create or sign right; the ACS access keys (`listKeys`), key rotation or delete of the Communication Service; with `worker_pools` or `ca-workers` on its own identity, Service Bus Data Receiver or Data Owner at any scope (it holds Data Sender alone, and so cannot receive from a pool's queue or `masterly-jobs`) and the delivery secrets reader role; with `migrations = "job"`, any Postgres administrator |
+| `id-<prefix>-workers` | `ca-workers` | `AcrPull`; the app secrets role and the signing keys role on the vault, each conditioned to read only its own `install-*` secrets and to write or delete none; the signing keys role on the audit vault; the delivery secrets reader role on the delivery vault; Service Bus Data Sender and Data Receiver, and Data Owner on the jobs queue only while `ca-workers` scales on it; the email sender role on the ACS resource; on `redis_auth = "entra"` a Redis data access policy; with `migrations = "job"` on the starter server, or with `migrations = "start"` on `database_auth = "entra"` there, the DML-only database role `masterly_workers` | Key Vault Crypto Officer; the ACS access keys, key rotation or delete; any Postgres administrator; read of another identity's `install-*` secret (`ca-frontend`'s, `ca-api`'s, the migrate job's DSNs and the app roles' passwords), or any write or delete of an `install-*` secret |
+| `id-<prefix>-workers-<pool>` | `ca-workers-<pool>`, one per `worker_pools` entry (`core`, `integration`); none by default (see [scaling.md](scaling.md), "Worker pools") | `AcrPull`; Key Vault Secrets User on the vault, conditioned to read only the pool's own `install-*` secrets; on `redis_auth = "entra"` a Redis data access policy; `core` only: the signing keys role on the vault (with the same condition, and no write of an `install-*` secret) and on the audit vault, and the install credential (`MASTERLY_TELEMETRY_CLIENT_ID`, the telemetry and licence-refresh URLs, and the `telemetry-client-secret` reference: licence refresh and the fleet snapshot run there, ADR 0120 §6); `integration` only: the email sender role on the ACS resource and the delivery secrets reader role on the delivery vault; with `enable_service_bus`, Service Bus Data Receiver and Data Owner on the pool's own queue (`masterly-jobs-<pool>-continuous_worker`) alone, and Service Bus Data Sender on the namespace | The app secrets role, Key Vault Secrets Officer or Crypto Officer; the signing key reader, audit head reader or delivery secrets writer role; any Service Bus role on another pool's queue or on `masterly-jobs`, and any Service Bus role at the namespace's scope other than Data Sender; any role at a resource group's or subscription's scope; any Postgres administrator; for `core`, any role on the delivery vault; for `integration`, any key right, any role on the audit vault, and the install credential's env, Key Vault reference or secret (its Secrets User's condition refuses `install-telemetry-client-secret`) |
 | `id-<prefix>-migrate` | `caj-migrate`, with `migrations = "job"`; attached to no Container App and no ingress | `AcrPull`; Key Vault Secrets User on each of its own secrets and on the BYO-DB secrets named in `migrate_byo_database_secret_names`; on `database_auth = "entra"`, the starter server's only Microsoft Entra administrator | Any vault-scope role, any key right, Service Bus, Redis, ACS |
 | `id-<prefix>-edge` | `ca-edge`, with `edge` set | `AcrPull` at most, for an image on the install's registry | Data, queue, secret or key rights |
 | `id-<prefix>-serve` | `ca-serve` (ADR 0120 §6), the only app that runs as it; it exists with `mode = "production"` only, and `ca-serve` once a serve image is known (`serve_image`, or the release's `images.serve`). No other app attaches it | `AcrPull`, only where the module grants its own identities pull (`acr_id` set in an identity mode, no `registry_identity_id`); in the token mode with `ca-serve` created, Key Vault Secrets User on the `registry-password` secret alone (`kv_secrets_user_serve`), which `ca-serve` reads as a vault reference to pull its image (owner's decision, 2026-11-30) | Data, queue, key rights; any other secret, or any vault-scope role; any database access |
@@ -792,12 +825,93 @@ identities and you grant AcrPull yourself, `ca-workers` also stays on `id-<prefi
 `id-<prefix>-workers` would be created in the apply that moves `ca-workers` to it, before you could
 grant it AcrPull. Set `acr_id` or `registry_identity_id`, or turn the vault on, and it moves.
 
-**The one shape where two apps share an identity in production.** With `migrations = "start"` and
-`database_auth = "entra"` on the starter server, both `ca-api` and `ca-workers` migrate at start
-and sign in to Postgres as the server's Entra administrator, `id-<prefix>-apps`, so `ca-workers`
-runs as that identity, which then also holds the signing keys role (key signing and secret-write
-permissions on both the main and audit vaults), Service Bus Data Receiver and the jobs
-queue's Data Owner. This is a departure from ADR 0120 §6, and in `mode = "production"`
-every plan warns about it (the check `production_migrations_at_start`). `migrations = "job"`, what
-a new production install sets, removes it: see
-[The migrate job](data-plane.md#the-migrate-job).
+**`migrations = "start"` with `database_auth = "entra"`.** On the starter server `ca-api` migrates
+at start and signs in to Postgres as the server's Entra administrator, `id-<prefix>-apps`. This is
+a departure from ADR 0120 §6, and in `mode = "production"` every plan warns about it (the check
+`production_migrations_at_start`). `migrations = "job"`, what a new production install sets,
+removes it: see [The migrate job](data-plane.md#the-migrate-job). `ca-workers` runs as its own
+identity, `id-<prefix>-workers`, with the same grants it holds on `migrations = "job"` and no
+database administrator rights. It signs in as `masterly_workers`, a DML-only role that `ca-api`
+creates at each start as an Entra principal for `id-<prefix>-workers`' object id, then grants on
+the control plane and on every Environment's database. The module tells `ca-api` the role through
+`MASTERLY_API_WORKERS_ROLE` and `MASTERLY_API_WORKERS_ROLE_OBJECT_ID`. `ca-workers` reads its own
+DSN secrets, `workers-database-url` (and `workers-database-direct-url` with `postgres_pgbouncer`),
+with no password in them, and runs with `MASTERLY_MIGRATIONS = "job"`: it leaves the migrations to
+`ca-api` and only checks the schema stamps. This needs api v0.147.0 or later, the first release
+that grants the role on every Environment's database; the plan refuses an `api_image` tagged below
+it on this shape.
+
+*Upgrading an install on this shape.* Module releases up to 0.28.0 ran `ca-workers` here as
+`id-<prefix>-apps`, the only production shape where two apps shared an identity.
+
+Before applying the identity transition, deploy api v0.147.0 or later to `ca-api` through the
+install's image rollout/CD process. Verify that the active `ca-api` revision is running that
+supported image and has started successfully. Also set `api_image` to that release or later, or
+select a module channel whose api image meets the floor. The image floor checks the configured
+reference; it neither upgrades nor verifies the running image, because Terraform ignores changes
+to the container image. Changing `api_image` or the channel alone can leave an existing v0.146.0
+revision running without the Environment grants that `masterly_workers` needs.
+
+The first apply of a later module release:
+
+- creates `id-<prefix>-workers` and its grants (the same ones as on `migrations = "job"`), and
+  removes the grants `id-<prefix>-apps` held only for `ca-workers`: Service Bus Data Receiver, the
+  jobs queue's Data Owner, the signing keys roles on the main and audit vaults, and the delivery
+  vault's reader role, each after `ca-workers` has been updated;
+- writes `workers-database-url` (and `workers-database-direct-url`) to the vault, and moves
+  `ca-workers` to `id-<prefix>-workers`, to those secrets and to `MASTERLY_MIGRATIONS = "job"`;
+- gives `ca-api` the two role settings, and updates `ca-workers` after `ca-api`.
+
+After applying, `ca-workers` can sign in only once `ca-api`'s new revision has started with the two
+role settings and granted `masterly_workers` access to the control plane and every Environment's
+database. A `ca-workers` replica that starts first cannot sign in and restarts until then;
+Terraform orders the updates, but waits for `ca-api`'s update only, not its start. With `acr_id`
+null and no `registry_identity_id`, grant AcrPull to `id-<prefix>-workers` before `ca-workers`
+moves, as in 0.24.0: apply `-target=module.workers_identity` first, grant it (the output
+`workers_identity_principal_id`), then apply in full.
+
+### Extra application settings (`app_settings`)
+
+`app_settings` adds environment variables the module has no input for, per role: `api`
+(`ca-api`), `workers` (`ca-workers` and every worker pool), `frontend` (`ca-frontend`) and
+`migrate` (`caj-migrate`). Each role takes `values`, plain settings stored in the app's
+configuration as written, and `key_vault_secrets`, references to secrets in the install's own Key
+Vault. Unset, nothing changes.
+
+A reference is the secret's versionless id, as `azurerm_key_vault_secret`'s `versionless_id` gives
+it. Create the secret in the install's vault with the `key_vault_id` output. The app holds a Key
+Vault reference, never the value, and resolves it as the identity it runs as. For each identity
+that resolves it, the module adds **Key Vault Secrets User on that one secret**: never on the vault,
+and never a write role. That is the only grant `app_settings` adds to the table above.
+
+```hcl
+resource "azurerm_key_vault_secret" "example" {
+  name         = "example-api-token"
+  value        = var.example_api_token
+  key_vault_id = module.masterly.key_vault_id
+}
+
+module "masterly" {
+  # ...
+  app_settings = {
+    api = {
+      values            = { EXAMPLE_FEATURE_FLAG = "on" }
+      key_vault_secrets = { EXAMPLE_API_TOKEN = azurerm_key_vault_secret.example.versionless_id }
+    }
+  }
+}
+```
+
+The plan is refused when:
+
+- a name is one the module sets on that role's app, in any letter case. `RUNTIME_ENV.json` lists
+  those names per app, so the pass-through can add settings but never replace one the module
+  decided, such as the bootstrap owner or break-glass account;
+- a reference names a secret in another vault, names a version, or is not a secret's id;
+- a reference names a secret the module itself keeps in the vault (`install-*`), or one the
+  application seals there at runtime (`<name>-<ULID>`), in any letter case. Those hold other roles'
+  credentials, such as the database URLs, and `app_settings` must not hand them to a role that
+  would otherwise never read them. Name your own secrets in neither form;
+- references are given without `enable_key_vault`;
+- settings are given for a role that does not run: `workers` without `enable_workers` and without
+  `worker_pools`, or `migrate` without `migrations = "job"`.
