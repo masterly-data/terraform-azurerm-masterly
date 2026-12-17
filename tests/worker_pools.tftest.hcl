@@ -744,6 +744,68 @@ run "worker_pools_count_in_the_zone_redundancy_warning" {
   }
 }
 
+# The identities output's worker_pools entry: one key per pool, each the pool identity's id, name,
+# principal id and client id (outputs-identity.tf). The other roles are asserted in
+# identifier_outputs.tftest.hcl.
+run "identities_output_has_one_entry_per_pool" {
+  command         = plan
+  expect_failures = [check.builtin_auth_opted_out_in_production]
+
+  override_module {
+    target  = module.worker_pool_identity["core"]
+    outputs = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-aca/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-masterly-workers-core", principal_id = "c0c0c0c0-c0c0-c0c0-c0c0-c0c0c0c0c0c0", client_id = "c0c0c0c0-c0c0-c0c0-c0c0-cccccccccccc", tenant_id = "00000000-0000-0000-0000-000000000000", name = "id-masterly-workers-core" }
+  }
+
+  override_module {
+    target  = module.worker_pool_identity["integration"]
+    outputs = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-aca/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-masterly-workers-integration", principal_id = "1a1a1a1a-1a1a-1a1a-1a1a-1a1a1a1a1a1a", client_id = "1a1a1a1a-1a1a-1a1a-1a1a-cccccccccccc", tenant_id = "00000000-0000-0000-0000-000000000000", name = "id-masterly-workers-integration" }
+  }
+
+  assert {
+    condition = (
+      toset(keys(output.identities.worker_pools)) == toset(keys(var.worker_pools)) &&
+      toset(keys(output.identities.worker_pools)) == toset(["core", "integration"])
+    )
+    error_message = "identities.worker_pools must have one key per worker_pools pool."
+  }
+
+  assert {
+    condition = alltrue([
+      for pool in ["core", "integration"] :
+      output.identities.worker_pools[pool].id == module.worker_pool_identity[pool].id &&
+      output.identities.worker_pools[pool].name == module.worker_pool_identity[pool].name &&
+      output.identities.worker_pools[pool].principal_id == module.worker_pool_identity[pool].principal_id &&
+      output.identities.worker_pools[pool].client_id == module.worker_pool_identity[pool].client_id &&
+      output.identities.worker_pools[pool].principal_id == output.worker_pools_identity_principal_ids[pool]
+    ])
+    error_message = "Each identities.worker_pools entry must be its pool identity's id, name, principal id and client id."
+  }
+
+  assert {
+    condition = (
+      output.identities.worker_pools["core"].principal_id == "c0c0c0c0-c0c0-c0c0-c0c0-c0c0c0c0c0c0" &&
+      output.identities.worker_pools["integration"].principal_id == "1a1a1a1a-1a1a-1a1a-1a1a-1a1a1a1a1a1a"
+    )
+    error_message = "Each pool's entry must carry its own identity, not another pool's."
+  }
+}
+
+# Without worker_pools, the entry is an empty map.
+run "identities_output_has_no_pool_entry_without_pools" {
+  command         = plan
+  expect_failures = [check.builtin_auth_opted_out_in_production]
+
+  variables {
+    worker_pools   = {}
+    enable_workers = true
+  }
+
+  assert {
+    condition     = length(module.worker_pool_identity) == 0 && length(output.identities.worker_pools) == 0
+    error_message = "Without worker_pools, identities.worker_pools must be empty."
+  }
+}
+
 # --- Each pool's identity and grants (applies) ----------------------------------------------------
 
 run "worker_pools_each_run_as_their_own_identity_with_their_own_grants" {

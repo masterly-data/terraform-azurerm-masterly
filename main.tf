@@ -1072,10 +1072,12 @@ resource "azurerm_servicebus_queue" "jobs" {
 # One queue per worker pool (ADR 0102 A3), so a pool's worker never takes another pool's signals.
 # The application names a pool's queue from one template, MASTERLY_SERVICEBUS_QUEUE_TEMPLATE, with
 # exactly the placeholders {pool} and {mode}; a pool's worker receives on its continuous_worker
-# queue, and with no pool named in MASTERLY_WORKER_RUN_TO_COMPLETION_POOLS the run-to-completion
-# kinds are sent there too. The queue names below and the env the apps read
-# (worker_pools_servicebus_env, further down) both come from this one local, so the two cannot
-# drift. In an HCL string only "${" and "%{" start a template, so these braces are literal.
+# queue, and for a pool not named in MASTERLY_WORKER_RUN_TO_COMPLETION_POOLS the run-to-completion
+# kinds are sent there too. A pool with run_to_completion set (workers.tf) also has a
+# run_to_completion queue, which its event-triggered job alone receives from (ADR 0102 A2). The
+# queue names below and the env the apps read (worker_pools_servicebus_env, further down) all come
+# from this one local, so they cannot drift. In an HCL string only "${" and "%{" start a template,
+# so these braces are literal.
 locals {
   servicebus_queue_template = "masterly-jobs-{pool}-{mode}"
 
@@ -1083,11 +1085,31 @@ locals {
     for pool in keys(local.worker_pools_planned) :
     pool => replace(replace(local.servicebus_queue_template, "{pool}", pool), "{mode}", "continuous_worker")
   }
+
+  worker_pools_run_to_completion_queue_names = {
+    for pool in keys(local.worker_pools_run_to_completion) :
+    pool => replace(replace(local.servicebus_queue_template, "{pool}", pool), "{mode}", "run_to_completion")
+  }
 }
 
 # The same delivery settings as the jobs queue above.
 resource "azurerm_servicebus_queue" "worker_pool" {
   for_each = var.enable_service_bus ? local.worker_pools_servicebus_queue_names : {}
+
+  name         = each.value
+  namespace_id = azurerm_servicebus_namespace.this[0].id
+
+  max_delivery_count                   = 10
+  dead_lettering_on_message_expiration = true
+  lock_duration                        = "PT5M"
+}
+
+# A pool's run_to_completion queue, with the same delivery settings. Only the pool's
+# run_to_completion job receives from it (workers.tf); the job renews the message's lock while it
+# runs, so PT5M is the margin after a failed renewal here too. Empty unless a pool sets
+# run_to_completion, which the plan refuses off the Service Bus binding.
+resource "azurerm_servicebus_queue" "worker_pool_run_to_completion" {
+  for_each = local.worker_pools_run_to_completion_queue_names
 
   name         = each.value
   namespace_id = azurerm_servicebus_namespace.this[0].id
@@ -1328,6 +1350,16 @@ locals {
     MASTERLY_SERVICEBUS_QUEUE_TEMPLATE = local.servicebus_queue_template
   } : {}
 
+  # The pools with a run_to_completion job (ADR 0102 A2), comma-separated and sorted. ca-api then
+  # sends those pools' run-to-completion signals to their run_to_completion queues, each pool's
+  # continuous worker leaves those jobs queued for its job, and its sweep re-signals that queue. The
+  # same value reaches ca-api, every pool and every job (all through api_env), so no publisher and
+  # no receiver disagrees on where a kind goes. Unset when no pool sets run_to_completion: an install
+  # that does not opt in plans exactly as before.
+  worker_pools_run_to_completion_env = length(local.worker_pools_run_to_completion) > 0 ? {
+    MASTERLY_WORKER_RUN_TO_COMPLETION_POOLS = join(",", sort(keys(local.worker_pools_run_to_completion)))
+  } : {}
+
   # Install identity + mode (ADR 0039/0066): org/install ids are cross-checked against
   # the license sub claim in production; allowed_regions gates Environment creation in
   # every mode.
@@ -1436,15 +1468,16 @@ locals {
     # MASTERLY_API_BASE_URL so the two cannot disagree; ca-workers reads it too and ignores it.
     { MASTERLY_DPOP_INTERNAL_ORIGIN = local.api_internal_origin },
     local.servicebus_env,
-    local.worker_pools_servicebus_env, # per-pool queues (ADR 0102 A3), empty unless pools run on Service Bus
-    local.acs_email_env,               # ACS endpoint + sender auto-wired when email is enabled (ADR 0040)
-    local.keyvault_env,                # durable secret store when the Key Vault is enabled (ADR 0066)
-    local.redis_env,                   # redis session registry when Redis is enabled (ADR 0066)
-    local.entra_auth_env,              # Entra token authentication to Postgres / Redis, empty unless "entra"
-    local.workers_inprocess_env,       # the api hands the loop to ca-workers when enabled (ADR 0066)
-    local.install_credential_env,      # the install credential, shared by refresh and telemetry
-    local.telemetry_env,               # usage reporting to the control plane, off unless configured
-    local.license_refresh_env,         # daily licence refresh from the control plane (ADR 0074), off unless configured
+    local.worker_pools_servicebus_env,        # per-pool queues (ADR 0102 A3), empty unless pools run on Service Bus
+    local.worker_pools_run_to_completion_env, # pools with a run_to_completion job (ADR 0102 A2), empty unless set
+    local.acs_email_env,                      # ACS endpoint + sender auto-wired when email is enabled (ADR 0040)
+    local.keyvault_env,                       # durable secret store when the Key Vault is enabled (ADR 0066)
+    local.redis_env,                          # redis session registry when Redis is enabled (ADR 0066)
+    local.entra_auth_env,                     # Entra token authentication to Postgres / Redis, empty unless "entra"
+    local.workers_inprocess_env,              # the api hands the loop to ca-workers when enabled (ADR 0066)
+    local.install_credential_env,             # the install credential, shared by refresh and telemetry
+    local.telemetry_env,                      # usage reporting to the control plane, off unless configured
+    local.license_refresh_env,                # daily licence refresh from the control plane (ADR 0074), off unless configured
     # The license verification key (ADR 0013) is public material — plain env.
     var.license_public_jwk != null ? { MASTERLY_LICENSE_PUBLIC_JWK = var.license_public_jwk } : {},
     # The backup horizon an erasure's completion record states (ADR 0081): how long a

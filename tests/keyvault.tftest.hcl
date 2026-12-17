@@ -685,6 +685,22 @@ run "key_vault_default_off" {
   }
 }
 
+# key_vault_id without the vault: null, beside key_vault_uri. Its value with the vault is asserted
+# at the end of the file, where the vault's id is known.
+run "key_vault_id_is_null_without_the_vault" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["203.0.113.7/32"]
+    enable_key_vault      = false
+  }
+
+  assert {
+    condition     = length(azurerm_key_vault.this) == 0 && output.key_vault_id == null && output.key_vault_uri == null
+    error_message = "With enable_key_vault off, key_vault_id must be null, as key_vault_uri is."
+  }
+}
+
 # --- The Key Vault needs a workers process (workers.tf, enable_workers) ----------------------
 # Threat: an install with the vault and the job loop in ca-api. The audit checkpoint signer and
 # the expired audit event sweep run in the workers process only, so that install signs no audit
@@ -2220,6 +2236,79 @@ run "migrate_job_runs_the_migrate_role_as_its_own_identity" {
       length(local.migrate_value_secrets) == 0
     )
     error_message = "The migrate job must carry MASTERLY_DATABASE_URL from its own secret, and no direct URL without the pooler."
+  }
+
+  expect_failures = [check.builtin_auth_opted_out_in_production]
+}
+
+# key_vault_id with the vault: the install vault's own id, the vault key_vault_uri names. Planned
+# against the state the apply above leaves, with the vault's id fixed, because a mock id is unknown
+# at plan; the variables are migrate_job_runs_the_migrate_role_as_its_own_identity's, so the plan
+# is the one that run already proves.
+run "key_vault_id_is_the_install_vault" {
+  command = plan
+
+  variables {
+    migrations                        = "job"
+    ingress_allowed_cidrs             = ["203.0.113.7/32"]
+    mode                              = "production"
+    identity_binding                  = "oidc"
+    oidc_allowed_issuers              = "https://login.microsoftonline.com/aaa/v2.0"
+    oidc_audience                     = "api-client-id"
+    oidc_jwks_uri                     = "https://login.microsoftonline.com/organizations/discovery/v2.0/keys"
+    oidc_client_id                    = "bff-client-id"
+    oidc_client_secret                = "test-only"
+    oidc_authority                    = "https://login.microsoftonline.com/organizations/v2.0"
+    oidc_redirect_uri                 = "https://app.example.com/api/auth/callback"
+    license_token                     = "eyJ.fake.jwt"
+    license_public_jwk                = jsonencode({ kty = "EC" })
+    initial_owner_email               = "owner@example.com"
+    enable_key_vault                  = true
+    enable_redis                      = true
+    redis_offering                    = "managed"
+    enable_workers                    = true
+    api_max_replicas                  = 2
+    postgres_sku_name                 = "GP_Standard_D2ds_v5"
+    postgres_zone_redundant_ha        = true
+    postgres_backup_retention_days    = 14
+    database_auth                     = "password"
+    org_id                            = "org_migrate_regression"
+    org_name                          = "Migration regression organization"
+    migrate_byo_database_secret_names = ["environment-a-connection", "environment-b-connection"]
+  }
+
+  override_module {
+    target = module.migrate_identity
+    outputs = {
+      id           = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-aca/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-masterly-migrate"
+      principal_id = "dddddddd-dddd-dddd-dddd-dddddddddddd"
+      client_id    = "dddddddd-dddd-dddd-dddd-cccccccccccc"
+      tenant_id    = "00000000-0000-0000-0000-000000000000"
+      name         = "id-masterly-migrate"
+    }
+  }
+
+  override_resource {
+    target = azurerm_key_vault.this[0]
+    values = {
+      id        = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-data/providers/Microsoft.KeyVault/vaults/kv-masterly-test"
+      vault_uri = "https://kv-masterly-test.vault.azure.net/"
+    }
+  }
+
+  assert {
+    condition = (
+      length(azurerm_key_vault.this) == 1 &&
+      output.key_vault_id == azurerm_key_vault.this[0].id &&
+      output.key_vault_id == "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-data/providers/Microsoft.KeyVault/vaults/kv-masterly-test" &&
+      output.key_vault_uri == azurerm_key_vault.this[0].vault_uri
+    )
+    error_message = "With enable_key_vault on, key_vault_id must be the id of the install's Key Vault, the vault key_vault_uri names."
+  }
+
+  assert {
+    condition     = !issensitive(output.key_vault_id)
+    error_message = "key_vault_id is an id, not a secret: it must not be sensitive."
   }
 
   expect_failures = [check.builtin_auth_opted_out_in_production]
