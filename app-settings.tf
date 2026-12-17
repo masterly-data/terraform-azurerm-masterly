@@ -103,6 +103,15 @@ variable "app_settings" {
     error_message = "app_settings: a reference may not name a secret the module keeps in the vault (install-*) or one the application seals there at runtime (<name>-<ULID>): those hold other roles' credentials. Store the value under a name of your own."
   }
 
+  # The Organization binding is checked against org_id at plan (organization-binding.tf), which a
+  # Key Vault reference would hide; and it is not a secret.
+  validation {
+    condition = alltrue(flatten([
+      for role, s in var.app_settings : [for name in keys(s.key_vault_secrets) : upper(name) != local.org_binding_setting]
+    ]))
+    error_message = "app_settings: ${local.org_binding_setting} is not a secret and is checked at plan against org_id: give it in values, not in key_vault_secrets."
+  }
+
   validation {
     condition = var.enable_key_vault || alltrue([
       for role, s in var.app_settings : length(s.key_vault_secrets) == 0

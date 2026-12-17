@@ -36,10 +36,12 @@ locals {
 
   # ADR 0039: every resource carries the Install + Organization identity (cost attribution,
   # the Org-level Install registry). Tag changes apply in-place — no resource replacement.
-  tags = merge(var.tags, {
-    "install-id" = var.install_id
-    "org-id"     = var.org_id
-  })
+  # With org_id = null the install serves many Organizations, so no single org-id tag is true.
+  tags = merge(
+    var.tags,
+    { "install-id" = var.install_id },
+    var.org_id != null ? { "org-id" = var.org_id } : {},
+  )
 
   # Subnet layout: derived from the first VNet prefix (the /16-default layout the demo
   # runs: first /23 for the runtime, the /24 at index 4 for private endpoints) unless
@@ -492,6 +494,26 @@ resource "azurerm_resource_group" "aca" {
   # The first resource of the install, so a residency mismatch is refused at plan — before
   # any resource exists, and long before an Environment records a region it cannot honour.
   lifecycle {
+    # The Organization binding (organization-binding.tf), checked here rather than on var.org_id
+    # because it reads app_settings and the roles that run, whose own checks read other inputs.
+    # Threat: a backend app that starts with neither an Organization nor the per-request binding, or
+    # with the binding on some apps and not others, so they disagree on whose data a request touches.
+    precondition {
+      condition     = var.org_id != null || length(local.org_binding_missing) == 0
+      error_message = "org_id = null needs app_settings.<role>.values.${local.org_binding_setting} = \"${local.org_binding_per_request}\", set once, on every backend role that runs. Missing or different on: ${join(", ", local.org_binding_missing)}. Set org_id instead for an install that serves one Organization."
+    }
+
+    precondition {
+      condition     = var.org_id == null || length(local.org_binding_per_request_roles) == 0
+      error_message = "org_id names the install's one Organization, so ${local.org_binding_setting} = \"${local.org_binding_per_request}\" is refused (set on: ${join(", ", local.org_binding_per_request_roles)}). Remove it, or set org_id = null for an install that serves many Organizations."
+    }
+
+    # Threat: the bootstrap owner or break-glass acting across every Organization on the install.
+    precondition {
+      condition     = var.org_id != null || length(local.org_install_wide_inputs) == 0
+      error_message = "org_id = null refuses ${join(", ", local.org_install_wide_inputs)}: each acts for the install's one Organization, and with the Organization taken from each request it would act for all of them. Unset them."
+    }
+
     precondition {
       condition     = local.install_geo != null
       error_message = "This module does not know which Masterly geo the Azure location \"${var.location}\" belongs to, so it cannot check the install's data-residency claim. Set location_geo to the geo whose residency this location actually satisfies (\"eu\" or \"us\") — a deliberate statement, because for locations outside the EU and the US (UK, Switzerland, and others) that is a legal question, not a lookup."
@@ -1313,10 +1335,11 @@ locals {
     {
       MASTERLY_MODE            = var.mode
       MASTERLY_REGION          = var.masterly_region
-      MASTERLY_ORG_ID          = var.org_id
       MASTERLY_INSTALL_ID      = var.install_id
       MASTERLY_ALLOWED_REGIONS = join(",", local.allowed_regions)
     },
+    # Null when the Organization comes from each request (organization-binding.tf).
+    var.org_id != null ? { MASTERLY_ORG_ID = var.org_id } : {},
     var.org_name != null ? { MASTERLY_ORG_NAME = var.org_name } : {},
     var.initial_owner_email != null ? { MASTERLY_INITIAL_OWNER_EMAIL = var.initial_owner_email } : {},
     # The durable control-plane store (Environments/memberships survive restarts).
