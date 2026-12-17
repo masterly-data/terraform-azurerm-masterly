@@ -499,6 +499,12 @@ application's own sign-in, including its break-glass path. Set it to an RFC 3339
   address (`0.0.0.0/0`, or ranges that together cover the whole IPv4 space),
   `frontend_ingress_external = false`, or `aca_internal_load_balancer = true`. It is also refused
   without `builtin_auth`.
+- **Not behind Azure Front Door.** It is refused with `front_door_id` set, whatever the allowlist
+  or ingress. Every request then reaches `ca-frontend` through your Front Door profile, which
+  anyone on the internet can reach, so the Front Door addresses in `ingress_allowed_cidrs` restrict
+  nothing. To use the window on such an install, first take `ca-frontend` off Front Door: set
+  `ingress_allowed_cidrs` to the networks that need it, unset `front_door_id`, and apply. Put both
+  back once the window has closed.
 - **The api's gate with `builtin_auth_api`, and nothing else.** Without `builtin_auth_api`,
   `ca-api` has no gate and the window changes nothing on it. With it, the window turns the api's
   gate off as well: under an Entra outage neither `ca-frontend`'s nor `ca-edge`'s

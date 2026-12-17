@@ -816,6 +816,46 @@ run "builtin_auth_recovery_is_refused_without_a_network_restriction" {
   expect_failures = [var.builtin_auth_recovery_until]
 }
 
+# Threat: an open gate behind a public proxy. With front_door_id set, every request reaches
+# ca-frontend through the customer's Front Door, which anyone can reach, so an allowlist of Front
+# Door's addresses restricts nothing, and neither does private ingress behind the profile. The
+# window is refused with either; the same allowlist without front_door_id opens it
+# (builtin_auth_recovery_opens_only_the_frontend_gate).
+run "builtin_auth_recovery_is_refused_behind_front_door" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs = ["13.107.246.0/24"]
+    front_door_id         = "6c1a9f0e-2b4d-4e8a-9f3c-0d7e5b1a2c3f"
+    builtin_auth = {
+      tenant_id = "11111111-1111-1111-1111-111111111111"
+      client_id = "22222222-2222-2222-2222-222222222222"
+    }
+    builtin_auth_client_secret  = "test-only-not-a-secret"
+    builtin_auth_recovery_until = run.plan_time.in_30_minutes
+  }
+
+  expect_failures = [var.builtin_auth_recovery_until]
+}
+
+run "builtin_auth_recovery_is_refused_behind_front_door_with_private_ingress" {
+  command = plan
+
+  variables {
+    ingress_allowed_cidrs      = ["13.107.246.0/24"]
+    aca_internal_load_balancer = true
+    front_door_id              = "6c1a9f0e-2b4d-4e8a-9f3c-0d7e5b1a2c3f"
+    builtin_auth = {
+      tenant_id = "11111111-1111-1111-1111-111111111111"
+      client_id = "22222222-2222-2222-2222-222222222222"
+    }
+    builtin_auth_client_secret  = "test-only-not-a-secret"
+    builtin_auth_recovery_until = run.plan_time.in_30_minutes
+  }
+
+  expect_failures = [var.builtin_auth_recovery_until]
+}
+
 # An allowlist that admits every address is no network restriction either: 0.0.0.0/0, or ranges
 # that only together cover the whole IPv4 space.
 run "builtin_auth_recovery_is_refused_with_an_allowlist_of_every_address" {
