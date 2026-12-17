@@ -737,9 +737,9 @@ table below is then not held.
 | Identity | Runs | Holds | Never holds |
 |---|---|---|---|
 | `id-<prefix>-frontend` | `ca-frontend` | `AcrPull`; Key Vault Secrets User on each of its own secrets only | Any vault-scope role, Service Bus, Redis, ACS, database access |
-| `id-<prefix>-apps` | `ca-api` | `AcrPull`; the app secrets role on the vault; the signing key reader role on the vault (`keys/read`: a key's public half, for the audit signing-key, export and verify routes); on the audit vault, the signing key reader role and the audit head reader role (`getSecret`); on the delivery vault, the delivery secrets writer role, and the delivery secrets reader role only where delivery jobs run as this identity (`ca-workers` on it); Service Bus Data Sender; ACS Email Owner; on `redis_auth = "entra"` a Redis data access policy; with `migrations = "job"` on the starter server, the DML-only database role `masterly_api` | Key Vault Crypto Officer or any key create or sign right; Service Bus receive; with `worker_pools` or `ca-workers` on its own identity, the delivery secrets reader role; with `migrations = "job"`, any Postgres administrator |
-| `id-<prefix>-workers` | `ca-workers` | `AcrPull`; the app secrets role and the signing keys role on the vault, each conditioned to read only its own `install-*` secrets and to write or delete none; the signing keys role on the audit vault; the delivery secrets reader role on the delivery vault; Service Bus Data Sender and Data Receiver, and Data Owner on the jobs queue only while `ca-workers` scales on it; ACS Email Owner; on `redis_auth = "entra"` a Redis data access policy; with `migrations = "job"` on the starter server, the DML-only database role `masterly_workers` | Key Vault Crypto Officer; any Postgres administrator; read of another identity's `install-*` secret (`ca-frontend`'s, `ca-api`'s, the migrate job's DSNs and the app roles' passwords), or any write or delete of an `install-*` secret |
-| `id-<prefix>-workers-<pool>` | `ca-workers-<pool>`, one per `worker_pools` entry (`core`, `integration`); none by default (see [scaling.md](scaling.md), "Worker pools") | `AcrPull`; Key Vault Secrets User on the vault, conditioned to read only the pool's own `install-*` secrets; on `redis_auth = "entra"` a Redis data access policy; `core` only: the signing keys role on the vault (with the same condition, and no write of an `install-*` secret) and on the audit vault, and the install credential (`MASTERLY_TELEMETRY_CLIENT_ID`, the telemetry and licence-refresh URLs, and the `telemetry-client-secret` reference: licence refresh and the fleet snapshot run there, ADR 0120 §6); `integration` only: ACS Email Owner and the delivery secrets reader role on the delivery vault | The app secrets role, Key Vault Secrets Officer or Crypto Officer; the signing key reader, audit head reader or delivery secrets writer role; Service Bus; any role at a resource group's or subscription's scope; any Postgres administrator; for `core`, any role on the delivery vault; for `integration`, any key right, any role on the audit vault, and the install credential's env, Key Vault reference or secret (its Secrets User's condition refuses `install-telemetry-client-secret`) |
+| `id-<prefix>-apps` | `ca-api` | `AcrPull`; the app secrets role on the vault; the signing key reader role on the vault (`keys/read`: a key's public half, for the audit signing-key, export and verify routes); on the audit vault, the signing key reader role and the audit head reader role (`getSecret`); on the delivery vault, the delivery secrets writer role, and the delivery secrets reader role only where delivery jobs run as this identity (`ca-workers` on it); Service Bus Data Sender, and Service Bus Data Receiver on the namespace only where the job loop runs as this identity (`ca-api` in-process, or `ca-workers` on it); the email sender role on the ACS resource (no access keys, key rotation or delete); on `redis_auth = "entra"` a Redis data access policy; with `migrations = "job"` on the starter server, the DML-only database role `masterly_api` | Key Vault Crypto Officer or any key create or sign right; the ACS access keys (`listKeys`), key rotation or delete of the Communication Service; with `worker_pools` or `ca-workers` on its own identity, Service Bus Data Receiver or Data Owner at any scope (it holds Data Sender alone, and so cannot receive from a pool's queue or `masterly-jobs`) and the delivery secrets reader role; with `migrations = "job"`, any Postgres administrator |
+| `id-<prefix>-workers` | `ca-workers` | `AcrPull`; the app secrets role and the signing keys role on the vault, each conditioned to read only its own `install-*` secrets and to write or delete none; the signing keys role on the audit vault; the delivery secrets reader role on the delivery vault; Service Bus Data Sender and Data Receiver, and Data Owner on the jobs queue only while `ca-workers` scales on it; the email sender role on the ACS resource; on `redis_auth = "entra"` a Redis data access policy; with `migrations = "job"` on the starter server, the DML-only database role `masterly_workers` | Key Vault Crypto Officer; the ACS access keys, key rotation or delete; any Postgres administrator; read of another identity's `install-*` secret (`ca-frontend`'s, `ca-api`'s, the migrate job's DSNs and the app roles' passwords), or any write or delete of an `install-*` secret |
+| `id-<prefix>-workers-<pool>` | `ca-workers-<pool>`, one per `worker_pools` entry (`core`, `integration`); none by default (see [scaling.md](scaling.md), "Worker pools") | `AcrPull`; Key Vault Secrets User on the vault, conditioned to read only the pool's own `install-*` secrets; on `redis_auth = "entra"` a Redis data access policy; `core` only: the signing keys role on the vault (with the same condition, and no write of an `install-*` secret) and on the audit vault, and the install credential (`MASTERLY_TELEMETRY_CLIENT_ID`, the telemetry and licence-refresh URLs, and the `telemetry-client-secret` reference: licence refresh and the fleet snapshot run there, ADR 0120 §6); `integration` only: the email sender role on the ACS resource and the delivery secrets reader role on the delivery vault; with `enable_service_bus`, Service Bus Data Receiver and Data Owner on the pool's own queue (`masterly-jobs-<pool>-continuous_worker`) alone, and Service Bus Data Sender on the namespace | The app secrets role, Key Vault Secrets Officer or Crypto Officer; the signing key reader, audit head reader or delivery secrets writer role; any Service Bus role on another pool's queue or on `masterly-jobs`, and any Service Bus role at the namespace's scope other than Data Sender; any role at a resource group's or subscription's scope; any Postgres administrator; for `core`, any role on the delivery vault; for `integration`, any key right, any role on the audit vault, and the install credential's env, Key Vault reference or secret (its Secrets User's condition refuses `install-telemetry-client-secret`) |
 | `id-<prefix>-migrate` | `caj-migrate`, with `migrations = "job"`; attached to no Container App and no ingress | `AcrPull`; Key Vault Secrets User on each of its own secrets and on the BYO-DB secrets named in `migrate_byo_database_secret_names`; on `database_auth = "entra"`, the starter server's only Microsoft Entra administrator | Any vault-scope role, any key right, Service Bus, Redis, ACS |
 | `id-<prefix>-edge` | `ca-edge`, with `edge` set | `AcrPull` at most, for an image on the install's registry | Data, queue, secret or key rights |
 | `id-<prefix>-serve` | `ca-serve` (ADR 0120 §6), the only app that runs as it; it exists with `mode = "production"` only, and `ca-serve` once a serve image is known (`serve_image`, or the release's `images.serve`). No other app attaches it | `AcrPull`, only where the module grants its own identities pull (`acr_id` set in an identity mode, no `registry_identity_id`); in the token mode with `ca-serve` created, Key Vault Secrets User on the `registry-password` secret alone (`kv_secrets_user_serve`), which `ca-serve` reads as a vault reference to pull its image (owner's decision, 2026-11-30) | Data, queue, key rights; any other secret, or any vault-scope role; any database access |
@@ -810,7 +810,7 @@ read erasure fails. With the Key Vault on, the plan refuses an `api_image` tagge
 (the release channel's default is checked through `MANIFEST.json`), and warns when the reference
 names no tag it can read, such as a digest alone.
 
-**`ca-api` keeps ACS Email Owner.** api v0.138.0 sends organization invitations and notification
+**`ca-api` keeps the email sender role.** api v0.138.0 sends organization invitations and notification
 verification codes from `ca-api` itself, while it handles the request, so the grant stays with
 `ca-api` until a release moves those emails to the workers.
 
@@ -828,3 +828,49 @@ queue's Data Owner. This is a departure from ADR 0120 §6, and in `mode = "produ
 every plan warns about it (the check `production_migrations_at_start`). `migrations = "job"`, what
 a new production install sets, removes it: see
 [The migrate job](data-plane.md#the-migrate-job).
+
+### Extra application settings (`app_settings`)
+
+`app_settings` adds environment variables the module has no input for, per role: `api`
+(`ca-api`), `workers` (`ca-workers` and every worker pool), `frontend` (`ca-frontend`) and
+`migrate` (`caj-migrate`). Each role takes `values`, plain settings stored in the app's
+configuration as written, and `key_vault_secrets`, references to secrets in the install's own Key
+Vault. Unset, nothing changes.
+
+A reference is the secret's versionless id, as `azurerm_key_vault_secret`'s `versionless_id` gives
+it. Create the secret in the install's vault with the `key_vault_id` output. The app holds a Key
+Vault reference, never the value, and resolves it as the identity it runs as. For each identity
+that resolves it, the module adds **Key Vault Secrets User on that one secret**: never on the vault,
+and never a write role. That is the only grant `app_settings` adds to the table above.
+
+```hcl
+resource "azurerm_key_vault_secret" "example" {
+  name         = "example-api-token"
+  value        = var.example_api_token
+  key_vault_id = module.masterly.key_vault_id
+}
+
+module "masterly" {
+  # ...
+  app_settings = {
+    api = {
+      values            = { EXAMPLE_FEATURE_FLAG = "on" }
+      key_vault_secrets = { EXAMPLE_API_TOKEN = azurerm_key_vault_secret.example.versionless_id }
+    }
+  }
+}
+```
+
+The plan is refused when:
+
+- a name is one the module sets on that role's app, in any letter case. `RUNTIME_ENV.json` lists
+  those names per app, so the pass-through can add settings but never replace one the module
+  decided, such as the bootstrap owner or break-glass account;
+- a reference names a secret in another vault, names a version, or is not a secret's id;
+- a reference names a secret the module itself keeps in the vault (`install-*`), or one the
+  application seals there at runtime (`<name>-<ULID>`), in any letter case. Those hold other roles'
+  credentials, such as the database URLs, and `app_settings` must not hand them to a role that
+  would otherwise never read them. Name your own secrets in neither form;
+- references are given without `enable_key_vault`;
+- settings are given for a role that does not run: `workers` without `enable_workers` and without
+  `worker_pools`, or `migrate` without `migrations = "job"`.

@@ -283,8 +283,8 @@ run "builtin_auth_api_off_gates_the_frontend_only" {
         MASTERLY_REGION                        = sha256("eu")
       }
       env_secret_refs           = { MASTERLY_BFF_SHARED_SECRET = "bff-shared-secret", MASTERLY_DATABASE_URL = "database-url", MASTERLY_SESSION_SECRET = "session-secret" }
-      readiness_probe           = { path = "/readyz", initial_delay = 5, interval_seconds = 10, timeout = 8, failure_count_threshold = 48, success_count_threshold = 1 }
-      liveness_probe            = { path = "/healthz", initial_delay = 5, interval_seconds = 20, timeout = 10, failure_count_threshold = 24 }
+      readiness_probe           = { path = "/readyz", port = 8001, initial_delay = 5, interval_seconds = 10, timeout = 8, failure_count_threshold = 48, success_count_threshold = 1 }
+      liveness_probe            = { path = "/healthz", port = 8001, initial_delay = 5, interval_seconds = 20, timeout = 10, failure_count_threshold = 24 }
       value_secret_names        = ["bff-shared-secret", "database-url", "microsoft-provider-authentication-secret", "session-secret"]
       vault_backed_secret_names = []
       secret_ref_identity_ids   = []
@@ -339,8 +339,8 @@ run "builtin_auth_api_off_gates_the_frontend_only" {
         MASTERLY_REGION            = sha256("eu")
       }
       env_secret_refs           = { MASTERLY_BFF_SHARED_SECRET = "bff-shared-secret" }
-      readiness_probe           = { path = "/api/readyz", initial_delay = 5, interval_seconds = 10, timeout = 8, failure_count_threshold = 48, success_count_threshold = 1 }
-      liveness_probe            = { path = "/api/healthz", initial_delay = null, interval_seconds = null, timeout = null, failure_count_threshold = null }
+      readiness_probe           = { path = "/api/readyz", port = 3000, initial_delay = 5, interval_seconds = 10, timeout = 8, failure_count_threshold = 48, success_count_threshold = 1 }
+      liveness_probe            = { path = "/api/healthz", port = 3000, initial_delay = null, interval_seconds = null, timeout = null, failure_count_threshold = null }
       value_secret_names        = ["bff-shared-secret", "microsoft-provider-authentication-secret"]
       vault_backed_secret_names = []
       secret_ref_identity_ids   = []
@@ -757,8 +757,8 @@ run "builtin_auth_api_on_admits_only_the_frontend_identity" {
         MASTERLY_WORKLOAD_RECOVERY_CLIENT_ID   = sha256("")
       }
       env_secret_refs           = { MASTERLY_BFF_SHARED_SECRET = "bff-shared-secret", MASTERLY_DATABASE_URL = "database-url", MASTERLY_SESSION_SECRET = "session-secret" }
-      readiness_probe           = { path = "/readyz", initial_delay = 5, interval_seconds = 10, timeout = 8, failure_count_threshold = 48, success_count_threshold = 1 }
-      liveness_probe            = { path = "/healthz", initial_delay = 5, interval_seconds = 20, timeout = 10, failure_count_threshold = 24 }
+      readiness_probe           = { path = "/readyz", port = 8001, initial_delay = 5, interval_seconds = 10, timeout = 8, failure_count_threshold = 48, success_count_threshold = 1 }
+      liveness_probe            = { path = "/healthz", port = 8001, initial_delay = 5, interval_seconds = 20, timeout = 10, failure_count_threshold = 24 }
       value_secret_names        = ["bff-shared-secret", "database-url", "microsoft-provider-authentication-secret", "session-secret"]
       vault_backed_secret_names = []
       secret_ref_identity_ids   = []
@@ -815,8 +815,8 @@ run "builtin_auth_api_on_admits_only_the_frontend_identity" {
         MASTERLY_REGION            = sha256("eu")
       }
       env_secret_refs           = { MASTERLY_BFF_SHARED_SECRET = "bff-shared-secret" }
-      readiness_probe           = { path = "/api/readyz", initial_delay = 5, interval_seconds = 10, timeout = 8, failure_count_threshold = 48, success_count_threshold = 1 }
-      liveness_probe            = { path = "/api/healthz", initial_delay = null, interval_seconds = null, timeout = null, failure_count_threshold = null }
+      readiness_probe           = { path = "/api/readyz", port = 3000, initial_delay = 5, interval_seconds = 10, timeout = 8, failure_count_threshold = 48, success_count_threshold = 1 }
+      liveness_probe            = { path = "/api/healthz", port = 3000, initial_delay = null, interval_seconds = null, timeout = null, failure_count_threshold = null }
       value_secret_names        = ["bff-shared-secret", "microsoft-provider-authentication-secret"]
       vault_backed_secret_names = []
       secret_ref_identity_ids   = []
@@ -1258,8 +1258,8 @@ run "builtin_auth_recovery_turns_off_the_frontend_and_api_gates" {
         MASTERLY_WORKLOAD_RECOVERY_CLIENT_ID   = sha256("")
       }
       env_secret_refs           = { MASTERLY_BFF_SHARED_SECRET = "bff-shared-secret", MASTERLY_DATABASE_URL = "database-url", MASTERLY_SESSION_SECRET = "session-secret" }
-      readiness_probe           = { path = "/readyz", initial_delay = 5, interval_seconds = 10, timeout = 8, failure_count_threshold = 48, success_count_threshold = 1 }
-      liveness_probe            = { path = "/healthz", initial_delay = 5, interval_seconds = 20, timeout = 10, failure_count_threshold = 24 }
+      readiness_probe           = { path = "/readyz", port = 8001, initial_delay = 5, interval_seconds = 10, timeout = 8, failure_count_threshold = 48, success_count_threshold = 1 }
+      liveness_probe            = { path = "/healthz", port = 8001, initial_delay = 5, interval_seconds = 20, timeout = 10, failure_count_threshold = 24 }
       value_secret_names        = ["bff-shared-secret", "database-url", "microsoft-provider-authentication-secret", "session-secret"]
       vault_backed_secret_names = []
       secret_ref_identity_ids   = []

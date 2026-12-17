@@ -1,6 +1,6 @@
 # Azure Communication Services email — the self-hosted, customer-owned email provider (ADR 0040).
-# Authentication is the install's managed identity (the role assignment lives at the root, granting
-# the apps identity "Communication and Email Service Owner" on the Communication Service); no
+# Authentication is the install's managed identity (the role and its assignments live at the root,
+# email.tf: the install's email sender role on the Communication Service); no
 # connection-string secret is stored anywhere (constraint #7).
 
 resource "azurerm_communication_service" "this" {

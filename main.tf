@@ -36,10 +36,12 @@ locals {
 
   # ADR 0039: every resource carries the Install + Organization identity (cost attribution,
   # the Org-level Install registry). Tag changes apply in-place — no resource replacement.
-  tags = merge(var.tags, {
-    "install-id" = var.install_id
-    "org-id"     = var.org_id
-  })
+  # With org_id = null the install serves many Organizations, so no single org-id tag is true.
+  tags = merge(
+    var.tags,
+    { "install-id" = var.install_id },
+    var.org_id != null ? { "org-id" = var.org_id } : {},
+  )
 
   # Subnet layout: derived from the first VNet prefix (the /16-default layout the demo
   # runs: first /23 for the runtime, the /24 at index 4 for private endpoints) unless
@@ -492,6 +494,26 @@ resource "azurerm_resource_group" "aca" {
   # The first resource of the install, so a residency mismatch is refused at plan — before
   # any resource exists, and long before an Environment records a region it cannot honour.
   lifecycle {
+    # The Organization binding (organization-binding.tf), checked here rather than on var.org_id
+    # because it reads app_settings and the roles that run, whose own checks read other inputs.
+    # Threat: a backend app that starts with neither an Organization nor the per-request binding, or
+    # with the binding on some apps and not others, so they disagree on whose data a request touches.
+    precondition {
+      condition     = var.org_id != null || length(local.org_binding_missing) == 0
+      error_message = "org_id = null needs app_settings.<role>.values.${local.org_binding_setting} = \"${local.org_binding_per_request}\", set once, on every backend role that runs. Missing or different on: ${join(", ", local.org_binding_missing)}. Set org_id instead for an install that serves one Organization."
+    }
+
+    precondition {
+      condition     = var.org_id == null || length(local.org_binding_per_request_roles) == 0
+      error_message = "org_id names the install's one Organization, so ${local.org_binding_setting} = \"${local.org_binding_per_request}\" is refused (set on: ${join(", ", local.org_binding_per_request_roles)}). Remove it, or set org_id = null for an install that serves many Organizations."
+    }
+
+    # Threat: the bootstrap owner or break-glass acting across every Organization on the install.
+    precondition {
+      condition     = var.org_id != null || length(local.org_install_wide_inputs) == 0
+      error_message = "org_id = null refuses ${join(", ", local.org_install_wide_inputs)}: each acts for the install's one Organization, and with the Organization taken from each request it would act for all of them. Unset them."
+    }
+
     precondition {
       condition     = local.install_geo != null
       error_message = "This module does not know which Masterly geo the Azure location \"${var.location}\" belongs to, so it cannot check the install's data-residency claim. Set location_geo to the geo whose residency this location actually satisfies (\"eu\" or \"us\") — a deliberate statement, because for locations outside the EU and the US (UK, Switzerland, and others) that is a legal question, not a lookup."
@@ -1047,12 +1069,46 @@ resource "azurerm_servicebus_queue" "jobs" {
   lock_duration = "PT5M"
 }
 
-# The apps' managed identity sends (publish), and receives (the worker loop) only while
-# ca-workers runs as it: the two least-privilege data-plane roles rather than Data Owner. When
-# ca-workers runs as its own identity (local.workers_own_identity, workers.tf), that identity
-# holds the Receiver below and ca-api keeps Sender alone (ADR 0120). ca-api and ca-workers depend
-# on sb_receiver, so on an install where ca-workers moves to its own identity Terraform removes it
-# only after updating both apps.
+# One queue per worker pool (ADR 0102 A3), so a pool's worker never takes another pool's signals.
+# The application names a pool's queue from one template, MASTERLY_SERVICEBUS_QUEUE_TEMPLATE, with
+# exactly the placeholders {pool} and {mode}; a pool's worker receives on its continuous_worker
+# queue, and with no pool named in MASTERLY_WORKER_RUN_TO_COMPLETION_POOLS the run-to-completion
+# kinds are sent there too. The queue names below and the env the apps read
+# (worker_pools_servicebus_env, further down) both come from this one local, so the two cannot
+# drift. In an HCL string only "${" and "%{" start a template, so these braces are literal.
+locals {
+  servicebus_queue_template = "masterly-jobs-{pool}-{mode}"
+
+  worker_pools_servicebus_queue_names = {
+    for pool in keys(local.worker_pools_planned) :
+    pool => replace(replace(local.servicebus_queue_template, "{pool}", pool), "{mode}", "continuous_worker")
+  }
+}
+
+# The same delivery settings as the jobs queue above.
+resource "azurerm_servicebus_queue" "worker_pool" {
+  for_each = var.enable_service_bus ? local.worker_pools_servicebus_queue_names : {}
+
+  name         = each.value
+  namespace_id = azurerm_servicebus_namespace.this[0].id
+
+  max_delivery_count                   = 10
+  dead_lettering_on_message_expiration = true
+  lock_duration                        = "PT5M"
+}
+
+# The apps' managed identity sends (publish), and receives only where the job loop runs as it
+# (ca-api in-process, or ca-workers on the apps identity): the two least-privilege data-plane roles
+# rather than Data Owner. It keeps Sender alone in the two shapes where another identity runs the
+# loop:
+# - ca-workers on its own identity (local.workers_own_identity, workers.tf), which holds the
+#   Receiver below (ADR 0120);
+# - worker_pools set (local.worker_pools_enabled, workers.tf): ca-api is off the loop
+#   (MASTERLY_INPROCESS_WORKER = "false") and each pool receives on its own queue as its own
+#   identity (ADR 0102 A3). A namespace-wide Receiver here would let ca-api's identity drain every
+#   pool's queue.
+# ca-api, ca-workers and the pool apps depend on sb_receiver, so on an install where the loop moves
+# to another identity Terraform removes it only after updating them.
 resource "azurerm_role_assignment" "sb_sender" {
   count = var.enable_service_bus ? 1 : 0
 
@@ -1062,7 +1118,7 @@ resource "azurerm_role_assignment" "sb_sender" {
 }
 
 resource "azurerm_role_assignment" "sb_receiver" {
-  count = var.enable_service_bus && !local.workers_own_identity ? 1 : 0
+  count = var.enable_service_bus && !local.workers_own_identity && !local.worker_pools_enabled ? 1 : 0
 
   scope                = azurerm_servicebus_namespace.this[0].id
   role_definition_name = "Azure Service Bus Data Receiver"
@@ -1263,6 +1319,15 @@ locals {
     AZURE_CLIENT_ID               = module.apps_identity.client_id
   } : {}
 
+  # With worker pools on the Service Bus binding, every publisher (ca-api and each pool) sends a
+  # job's signal to the queue of the pool that runs it, and each pool receives on its own
+  # (ADR 0102 A3). The template is the one the pool queues are named from, above.
+  # MASTERLY_SERVICEBUS_QUEUE stays: it names masterly-jobs, which the module keeps.
+  worker_pools_servicebus_env = var.enable_service_bus && local.worker_pools_enabled ? {
+    MASTERLY_SERVICEBUS_QUEUE_PER_POOL = "true"
+    MASTERLY_SERVICEBUS_QUEUE_TEMPLATE = local.servicebus_queue_template
+  } : {}
+
   # Install identity + mode (ADR 0039/0066): org/install ids are cross-checked against
   # the license sub claim in production; allowed_regions gates Environment creation in
   # every mode.
@@ -1270,10 +1335,11 @@ locals {
     {
       MASTERLY_MODE            = var.mode
       MASTERLY_REGION          = var.masterly_region
-      MASTERLY_ORG_ID          = var.org_id
       MASTERLY_INSTALL_ID      = var.install_id
       MASTERLY_ALLOWED_REGIONS = join(",", local.allowed_regions)
     },
+    # Null when the Organization comes from each request (organization-binding.tf).
+    var.org_id != null ? { MASTERLY_ORG_ID = var.org_id } : {},
     var.org_name != null ? { MASTERLY_ORG_NAME = var.org_name } : {},
     var.initial_owner_email != null ? { MASTERLY_INITIAL_OWNER_EMAIL = var.initial_owner_email } : {},
     # The durable control-plane store (Environments/memberships survive restarts).
@@ -1373,14 +1439,15 @@ locals {
     # MASTERLY_API_BASE_URL so the two cannot disagree; ca-workers reads it too and ignores it.
     { MASTERLY_DPOP_INTERNAL_ORIGIN = local.api_internal_origin },
     local.servicebus_env,
-    local.acs_email_env,          # ACS endpoint + sender auto-wired when email is enabled (ADR 0040)
-    local.keyvault_env,           # durable secret store when the Key Vault is enabled (ADR 0066)
-    local.redis_env,              # redis session registry when Redis is enabled (ADR 0066)
-    local.entra_auth_env,         # Entra token authentication to Postgres / Redis, empty unless "entra"
-    local.workers_inprocess_env,  # the api hands the loop to ca-workers when enabled (ADR 0066)
-    local.install_credential_env, # the install credential, shared by refresh and telemetry
-    local.telemetry_env,          # usage reporting to the control plane, off unless configured
-    local.license_refresh_env,    # daily licence refresh from the control plane (ADR 0074), off unless configured
+    local.worker_pools_servicebus_env, # per-pool queues (ADR 0102 A3), empty unless pools run on Service Bus
+    local.acs_email_env,               # ACS endpoint + sender auto-wired when email is enabled (ADR 0040)
+    local.keyvault_env,                # durable secret store when the Key Vault is enabled (ADR 0066)
+    local.redis_env,                   # redis session registry when Redis is enabled (ADR 0066)
+    local.entra_auth_env,              # Entra token authentication to Postgres / Redis, empty unless "entra"
+    local.workers_inprocess_env,       # the api hands the loop to ca-workers when enabled (ADR 0066)
+    local.install_credential_env,      # the install credential, shared by refresh and telemetry
+    local.telemetry_env,               # usage reporting to the control plane, off unless configured
+    local.license_refresh_env,         # daily licence refresh from the control plane (ADR 0074), off unless configured
     # The license verification key (ADR 0013) is public material — plain env.
     var.license_public_jwk != null ? { MASTERLY_LICENSE_PUBLIC_JWK = var.license_public_jwk } : {},
     # The backup horizon an erasure's completion record states (ADR 0081): how long a
@@ -1427,6 +1494,9 @@ locals {
         (pool == "core" || !contains(local.install_credential_env_names, name))
       },
       { AZURE_CLIENT_ID = module.worker_pool_identity[pool].client_id },
+      # The pool root's health port (ADR 0102 A6), the port module.worker_pool probes. Pools only:
+      # ca-api, ca-serve and ca-workers do not open it.
+      { MASTERLY_WORKER_HEALTH_PORT = "8001" },
     )
   }
 
@@ -1750,10 +1820,11 @@ module "api" {
   cpu    = local.app_resources.api.cpu
   memory = local.app_resources.api.memory
 
-  env                = local.api_env
+  # app_settings (app-settings.tf) last, beside the module's own names, which it may not repeat.
+  env                = merge(local.api_env, local.app_settings_env.api)
   secrets            = local.api_value_secrets
-  secret_refs        = local.api_vault_secret_refs
-  env_secret_refs    = local.api_env_secret_refs
+  secret_refs        = merge(local.api_vault_secret_refs, { for name, id in local.app_settings_secret_refs.api : name => { kv_secret_id = id, identity_id = module.apps_identity.id } })
+  env_secret_refs    = merge(local.api_env_secret_refs, local.app_settings_env_secret_refs.api)
   secret_file_mounts = local.ca_bundle_secret_file_mounts
 
   liveness_probe_path  = "/healthz"
@@ -1802,6 +1873,8 @@ module "api" {
   # The api connects at boot (readyz): the private endpoints + DNS must exist first, and the
   # Service Bus role grants must land before the in-process worker opens a receiver.
   depends_on = [
+    # app_settings' Key Vault references resolve as this app's identity: its grants first.
+    azurerm_role_assignment.app_settings_secret_reader,
     # The :6432 URL must not reach a revision before PgBouncer listens and the NSG admits it.
     azurerm_postgresql_flexible_server_configuration.pgbouncer,
     azurerm_network_security_group.private_endpoints,
@@ -1833,10 +1906,14 @@ module "api" {
     azurerm_role_assignment.delivery_kv_reader,
     azurerm_role_assignment.sb_sender,
     azurerm_role_assignment.sb_receiver,
+    # With worker pools on Service Bus the api sends to the pools' queues, which its env names by
+    # template rather than by reference: they exist before a revision publishes to them.
+    azurerm_servicebus_queue.worker_pool,
     # On "entra" the api authenticates as its identity at boot, so the database role and the
     # Redis access policy must exist before a revision starts. On an install where ca-workers
-    # moves to its own identity, the same edges make Terraform destroy sb_receiver only after this
-    # app's update, and on one moving to migrations = "job" the apps administrator too: keep them.
+    # moves to its own identity, or worker pools take the job loop over, the same edges make
+    # Terraform destroy sb_receiver only after this app's update, and on one moving to
+    # migrations = "job" the apps administrator too: keep them.
     azurerm_postgresql_flexible_server_active_directory_administrator.apps,
     azurerm_managed_redis_access_policy_assignment.apps,
     azurerm_redis_cache_access_policy_assignment.apps,
@@ -2043,11 +2120,12 @@ module "frontend" {
     }
   ]
 
-  env = local.frontend_env
+  # app_settings (app-settings.tf) last, beside the module's own names, which it may not repeat.
+  env = merge(local.frontend_env, local.app_settings_env.frontend)
 
   secrets         = local.frontend_value_secrets
-  secret_refs     = local.frontend_vault_secret_refs
-  env_secret_refs = local.frontend_env_secret_refs
+  secret_refs     = merge(local.frontend_vault_secret_refs, { for name, id in local.app_settings_secret_refs.frontend : name => { kv_secret_id = id, identity_id = module.frontend_identity.id } })
+  env_secret_refs = merge(local.frontend_env_secret_refs, local.app_settings_env_secret_refs.frontend)
 
   liveness_probe_path  = "/api/healthz"
   readiness_probe_path = "/api/readyz"
@@ -2096,6 +2174,8 @@ module "frontend" {
   depends_on = [
     azurerm_role_assignment.acr_pull_frontend,
     azurerm_role_assignment.kv_secrets_user_frontend,
+    # app_settings' Key Vault references resolve as this app's identity: its grants first.
+    azurerm_role_assignment.app_settings_secret_reader,
     azurerm_private_endpoint.registry,
     azurerm_private_dns_zone_virtual_network_link.registry,
     # With egress_firewall, the first pull takes the firewall's route, as on the api.

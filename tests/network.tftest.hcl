@@ -302,6 +302,12 @@ run "injected_network_creates_no_network" {
     error_message = "The VNet id must be derived from the injected subnet id."
   }
 
+  # The virtual_network_id output reports that derived VNet (MAS-6408).
+  assert {
+    condition     = output.virtual_network_id == "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-hub-spoke/providers/Microsoft.Network/virtualNetworks/vnet-spoke"
+    error_message = "On an injected network, virtual_network_id must be the VNet the injected subnets belong to."
+  }
+
   # Without the three environment subnet ids the injected shape plans as it did before them.
   assert {
     condition = (

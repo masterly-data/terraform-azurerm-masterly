@@ -485,10 +485,10 @@ run "edge_workload_token_reaches_the_production_example" {
   # added there fails here until the example takes it too.
   assert {
     condition = alltrue([
-      for field in ["image", "max_request_body_bytes", "rate_limit_per_token", "rate_limit_per_client", "rate_limit_interval_seconds", "jwt_authn", "workload_token"] :
+      for field in ["image", "max_request_body_bytes", "rate_limit_per_token", "rate_limit_per_client", "rate_limit_interval_seconds", "jwt_authn", "workload_token", "front_door_only"] :
       can(regex("\\n    ${field}\\s+= optional\\(", regex("(?s)variable \"edge\" \\{\\n(.*?)\\n\\}\\n", file("${path.module}/examples/production/variables.tf"))[0])) &&
       can(regex("\\n    ${field}\\s+= optional\\(", regex("(?s)variable \"edge\" \\{\\n(.*?)\\n\\}\\n", file("${path.module}/edge.tf"))[0]))
-    ]) && length(regexall("\\n    \\w+\\s+= optional\\(", regex("(?s)variable \"edge\" \\{\\n(.*?)\\n\\}\\n", file("${path.module}/edge.tf"))[0])) == 7
+    ]) && length(regexall("\\n    \\w+\\s+= optional\\(", regex("(?s)variable \"edge\" \\{\\n(.*?)\\n\\}\\n", file("${path.module}/edge.tf"))[0])) == 8
     error_message = "examples/production's edge variable must take every field of the module's edge (jwt_authn and workload_token included): a field its type leaves out is dropped without an error."
   }
 

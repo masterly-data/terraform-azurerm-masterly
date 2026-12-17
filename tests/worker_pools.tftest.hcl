@@ -1,8 +1,9 @@
 # The opt-in worker pools (workers.tf, worker_pools; ADR 0102 A1, ADR 0120 §6): one Container App,
 # ca-workers-<pool>, and one identity, id-<prefix>-workers-<pool>, per pool, each with its own row
-# of grants (modules/worker-pool-grants). Off by default; polling binding only. The plan runs pin
-# the default and the refusals; the run that applies pins each pool's identity, env, secret
-# references and grants.
+# of grants (modules/worker-pool-grants). Off by default. This file runs on the polling binding;
+# worker_pools_servicebus.tftest.hcl covers the pools' queues, Service Bus grants, scale rules and
+# env on the Service Bus binding. The plan runs pin the default and the refusals; the run that
+# applies pins each pool's identity, env, secret references and grants.
 #
 # The grants run applies, last in the file, for the reason workers_identity.tftest.hcl gives: the
 # grants' scopes are computed, so at plan they are unknown on Terraform 1.10. Its identities are
@@ -175,6 +176,26 @@ run "worker_pools_default_plans_no_pool" {
     )
     error_message = "With worker_pools = {} no pool app, pool identity or pool grant may be planned, and ca-workers must still be."
   }
+
+  # The pools' health port reaches no other app, and ca-workers keeps its lack of a probe.
+  assert {
+    condition = (
+      !contains(module.api.env_names, "MASTERLY_WORKER_HEALTH_PORT") &&
+      !contains(module.workers[0].env_names, "MASTERLY_WORKER_HEALTH_PORT") &&
+      module.workers[0].liveness_probe == null &&
+      module.workers[0].readiness_probe == null
+    )
+    error_message = "MASTERLY_WORKER_HEALTH_PORT must be on the pool apps alone, and ca-workers must declare no probe."
+  }
+
+  # ca-api's probes keep their path, port and tolerances.
+  assert {
+    condition = (
+      jsonencode(module.api.liveness_probe) == jsonencode({ path = "/healthz", port = 8001, initial_delay = 5, interval_seconds = 20, timeout = 10, failure_count_threshold = 24 }) &&
+      jsonencode(module.api.readiness_probe) == jsonencode({ path = "/readyz", port = 8001, initial_delay = 5, interval_seconds = 10, timeout = 8, failure_count_threshold = 48, success_count_threshold = 1 })
+    )
+    error_message = "ca-api's probes must be unchanged."
+  }
 }
 
 # The production shape with pools and without ca-workers plans, takes ca-api off the job loop, and
@@ -229,6 +250,52 @@ run "worker_pools_in_production_without_ca_workers" {
       module.worker_pool["integration"].memory == "2Gi"
     )
     error_message = "Each pool must have no ingress and no scale rule, ca-workers' grace period, the api image by default, and its own replica bounds and size."
+  }
+
+  # The pool root's health port (ADR 0102 A6; backend docs/deploy.md "Pool worker probes"):
+  # liveness on /healthz, readiness on /readyz, both on 8001, and the env var that opens it.
+  assert {
+    condition = alltrue([
+      for pool in ["core", "integration"] :
+      jsonencode(module.worker_pool[pool].liveness_probe) == jsonencode({ path = "/healthz", port = 8001, initial_delay = 5, interval_seconds = 20, timeout = 10, failure_count_threshold = 24 }) &&
+      jsonencode(module.worker_pool[pool].readiness_probe) == jsonencode({ path = "/readyz", port = 8001, initial_delay = 5, interval_seconds = 10, timeout = 8, failure_count_threshold = 48, success_count_threshold = 1 }) &&
+      module.worker_pool[pool].env_value_sha256["MASTERLY_WORKER_HEALTH_PORT"] == sha256("8001")
+    ])
+    error_message = "Each pool must probe /healthz (liveness) and /readyz (readiness) on 8001 and set MASTERLY_WORKER_HEALTH_PORT = \"8001\"."
+  }
+
+  # Threat: the health port is unauthenticated; no pool app that declares a probe has an ingress.
+  assert {
+    condition = alltrue([
+      for pool in ["core", "integration"] :
+      (module.worker_pool[pool].liveness_probe == null && module.worker_pool[pool].readiness_probe == null) ||
+      module.worker_pool[pool].ingress_enabled == false
+    ])
+    error_message = "A pool app with a probe must have no ingress block: its health port is unauthenticated."
+  }
+
+  # Threat: a slow /readyz (up to 6s) reads as a probe timeout.
+  assert {
+    condition = alltrue([
+      for pool in ["core", "integration"] :
+      module.worker_pool[pool].readiness_probe.timeout >= 7 &&
+      module.worker_pool[pool].readiness_probe.timeout <= module.worker_pool[pool].readiness_probe.interval_seconds
+    ])
+    error_message = "A pool's readiness timeout must be at least 7s and no greater than its interval."
+  }
+
+  # Threat: a restart loop while a pool boots or its heartbeat is late. Every liveness tolerance is
+  # set, and the budget (initial delay + threshold x interval) is at least ca-api's 485s.
+  assert {
+    condition = alltrue([
+      for pool in ["core", "integration"] :
+      module.worker_pool[pool].liveness_probe.initial_delay != null &&
+      module.worker_pool[pool].liveness_probe.interval_seconds != null &&
+      module.worker_pool[pool].liveness_probe.timeout != null &&
+      module.worker_pool[pool].liveness_probe.failure_count_threshold != null &&
+      module.worker_pool[pool].liveness_probe.initial_delay + module.worker_pool[pool].liveness_probe.failure_count_threshold * module.worker_pool[pool].liveness_probe.interval_seconds >= 485
+    ])
+    error_message = "A pool's liveness probe must set every tolerance and keep a budget of at least 485s."
   }
 }
 
@@ -499,23 +566,8 @@ run "worker_pools_shared_registry_identity" {
 
 # --- Install-shape refusals ------------------------------------------------------------------------
 
-# Production refusal runs use the gate so only the intended variable refusal can fail.
-run "worker_pools_refused_with_service_bus" {
-  command = plan
-
-  variables {
-    enable_service_bus   = true
-    servicebus_sku       = "Standard"
-    builtin_auth_opt_out = null
-    builtin_auth = {
-      tenant_id = "11111111-1111-1111-1111-111111111111"
-      client_id = "22222222-2222-2222-2222-222222222222"
-    }
-    builtin_auth_client_secret = "test-only-not-a-secret"
-  }
-
-  expect_failures = [var.worker_pools]
-}
+# Production refusal runs use the gate so only the intended variable refusal can fail. worker_pools
+# with enable_service_bus is accepted: worker_pools_servicebus.tftest.hcl plans it.
 
 # In demo, where an explicit "start" plans without production's warning about it.
 run "worker_pools_refused_with_entra_database_and_migrations_at_start" {
@@ -827,7 +879,7 @@ run "worker_pools_each_run_as_their_own_identity_with_their_own_grants" {
         azurerm_role_assignment.sb_sender, azurerm_role_assignment.sb_receiver, azurerm_role_assignment.sb_sender_workers, azurerm_role_assignment.sb_receiver_workers, azurerm_role_assignment.sb_scaler, azurerm_role_assignment.sb_scaler_workers,
         azurerm_role_assignment.kv_app_secrets, azurerm_role_assignment.kv_app_secrets_workers, azurerm_role_assignment.kv_signing_key_reader, azurerm_role_assignment.kv_signing_keys, azurerm_role_assignment.kv_signing_keys_workers,
         azurerm_role_assignment.audit_kv_signing_key_reader, azurerm_role_assignment.audit_kv_head_reader, azurerm_role_assignment.audit_kv_signing_keys, azurerm_role_assignment.audit_kv_signing_keys_workers,
-        values(azurerm_role_assignment.kv_secrets_officer_deployer), values(azurerm_role_assignment.kv_secrets_user_frontend), values(azurerm_role_assignment.kv_secrets_user_migrate),
+        values(azurerm_role_assignment.kv_secrets_officer_deployer), values(azurerm_role_assignment.kv_secrets_user_frontend), values(azurerm_role_assignment.app_settings_secret_reader), values(azurerm_role_assignment.kv_secrets_user_migrate),
         azurerm_role_assignment.kv_secrets_user_migrate_api_role_password, azurerm_role_assignment.kv_secrets_user_migrate_workers_role_password,
         values(azurerm_role_assignment.kv_byo_database_reader_migrate), values(azurerm_role_assignment.kv_secrets_reader),
         azurerm_role_assignment.acs_email_sender, azurerm_role_assignment.acs_email_sender_workers,
@@ -944,8 +996,8 @@ run "worker_pools_each_run_as_their_own_identity_with_their_own_grants" {
 
   # Threat: a pool gets more than ADR 0120 §6 gives. Each pool holds AcrPull on acr_id, Key Vault
   # Secrets User on the main vault and its Redis access policy; core adds the two signing keys grants
-  # and integration the ACS sender role and the delivery reader, and nothing else: no Service Bus
-  # role, and no grant at a resource group's or a subscription's scope.
+  # and integration the ACS sender role and the delivery reader, and nothing else: on the polling
+  # binding no Service Bus role, and no grant at a resource group's or a subscription's scope.
   assert {
     condition = alltrue([
       for pool, principal in { core = "c0c0c0c0-c0c0-c0c0-c0c0-c0c0c0c0c0c0", integration = "1a1a1a1a-1a1a-1a1a-1a1a-1a1a1a1a1a1a" } :
@@ -975,28 +1027,29 @@ run "worker_pools_each_run_as_their_own_identity_with_their_own_grants" {
         !can(regex("(?i)^/subscriptions/[^/]+(/resourceGroups/[^/]+)?/?$", ra.scope))
       ])
     )
-    error_message = "A pool's identity must hold only its listed grants (core four, integration four with the delivery reader): no Service Bus role, and nothing at a resource group's or a subscription's scope."
+    error_message = "A pool's identity must hold only its listed grants (core four, integration four with the delivery reader): on the polling binding no Service Bus role, and nothing at a resource group's or a subscription's scope."
   }
 
   # Threat: ACS spreads. With email_acs_enabled, integration alone of the pools holds the sender role.
   assert {
     condition = (
       length([for ra in module.worker_pool_grants["integration"].role_assignments : ra if
-        ra.role_definition_name == "Communication and Email Service Owner" &&
+        ra.role_definition_id == azurerm_role_definition.acs_email_sender[0].role_definition_resource_id &&
         ra.scope == "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-aca/providers/Microsoft.Communication/communicationServices/acs-masterly"
       ]) == 1 &&
       length([for ra in module.worker_pool_grants["core"].role_assignments : ra if
-        ra.role_definition_name == "Communication and Email Service Owner" || strcontains(ra.scope, "/providers/Microsoft.Communication/")
+        ra.role_definition_id == azurerm_role_definition.acs_email_sender[0].role_definition_resource_id || strcontains(ra.scope, "/providers/Microsoft.Communication/")
       ]) == 0
     )
     error_message = "Only the integration pool's identity may hold the ACS email sender role."
   }
 
-  # The pools' grant module makes exactly the six role assignments these assertions name: one
-  # added there must be added here too, as the root's count guards (workers_identity, audit_vault,
-  # serve) hold the root to its list.
+  # The pools' grant module makes exactly the nine role assignments these assertions and
+  # worker_pools_servicebus.tftest.hcl's (the three Service Bus roles) name: one added there must
+  # be added here too, as the root's count guards (workers_identity, audit_vault, serve) hold the
+  # root to its list.
   assert {
-    condition     = length(regexall("resource \"azurerm_role_assignment\"", join("\n", [for f in fileset("${path.module}/modules/worker-pool-grants", "*.tf") : file("${path.module}/modules/worker-pool-grants/${f}")]))) == 6
+    condition     = length(regexall("resource \"azurerm_role_assignment\"", join("\n", [for f in fileset("${path.module}/modules/worker-pool-grants", "*.tf") : file("${path.module}/modules/worker-pool-grants/${f}")]))) == 9
     error_message = "A role assignment was added to or removed from modules/worker-pool-grants: assert it in this file."
   }
 }

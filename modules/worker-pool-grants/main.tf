@@ -1,9 +1,10 @@
 # The grants of one worker pool's identity (ADR 0120 §6), each modelled on its ca-workers sibling in
 # the root (the `*_workers` grants). Every scope is a resource: none is a resource group or a
-# subscription. No pool gets the app secrets role, Key Vault Secrets Officer or Crypto Officer, the
-# signing key reader, audit head reader or delivery secrets writer roles, or any Service Bus role.
-# Only the integration pool gets the delivery secrets reader role; the core pool gets nothing on the
-# delivery vault (ADR 0120 §6).
+# subscription. No pool gets the app secrets role, Key Vault Secrets Officer or Crypto Officer, or the
+# signing key reader, audit head reader or delivery secrets writer roles. Only the integration pool
+# gets the delivery secrets reader role; the core pool gets nothing on the delivery vault (ADR 0120
+# §6). On the Service Bus binding a pool receives and scales on its own queue alone, and publishes
+# at namespace scope (ADR 0102 §1, A3).
 
 # Image pull, as acr_pull_workers (identity.tf): the app's registry block pulls as its first
 # identity, the pool's own, unless registry_identity_id is set.
@@ -48,13 +49,14 @@ resource "azurerm_role_assignment" "audit_kv_signing_keys" {
   principal_id       = var.principal_id
 }
 
-# The integration pool sends email, as acs_email_sender_workers (email.tf).
+# The integration pool sends email with the install's email sender role, as
+# acs_email_sender_workers (email.tf): no access keys, key rotation or delete.
 resource "azurerm_role_assignment" "acs_email_sender" {
   count = var.acs_email ? 1 : 0
 
-  scope                = var.communication_service_id
-  role_definition_name = "Communication and Email Service Owner"
-  principal_id         = var.principal_id
+  scope              = var.communication_service_id
+  role_definition_id = var.acs_email_sender_role_definition_id
+  principal_id       = var.principal_id
 }
 
 # The integration pool reads delivery-target secrets, as delivery_kv_reader_workers (keyvault.tf):
@@ -65,6 +67,39 @@ resource "azurerm_role_assignment" "delivery_kv_reader" {
   scope              = var.delivery_key_vault_id
   role_definition_id = var.delivery_reader_role_definition_id
   principal_id       = var.principal_id
+}
+
+# The Service Bus binding (ADR 0102 §1, A3). A pool publishes a job's signal to whichever pool runs
+# it, after the commit that queues the job, so it sends at namespace scope, as sb_sender_workers
+# (main.tf). Sender carries no receive, peek or manage right on any queue.
+resource "azurerm_role_assignment" "sb_sender" {
+  count = var.service_bus ? 1 : 0
+
+  scope                = var.service_bus_namespace_id
+  role_definition_name = "Azure Service Bus Data Sender"
+  principal_id         = var.principal_id
+}
+
+# It receives from its own queue alone, never the namespace, the masterly-jobs queue or another
+# pool's queue, so no pool can drain or dead-letter another's signals.
+resource "azurerm_role_assignment" "sb_receiver" {
+  count = var.service_bus ? 1 : 0
+
+  scope                = var.service_bus_queue_id
+  role_definition_name = "Azure Service Bus Data Receiver"
+  principal_id         = var.principal_id
+}
+
+# The pool's scale rule reads its queue's message count, which needs the Manage right that only
+# Data Owner carries, as sb_scaler_workers (workers.tf). On the pool's own queue alone, so it can
+# create, delete or purge no other entity. Data Owner includes receive, so it overlaps the grant
+# above; the two are kept apart so that the scaler's grant can change without touching receive.
+resource "azurerm_role_assignment" "sb_scaler" {
+  count = var.service_bus ? 1 : 0
+
+  scope                = var.service_bus_queue_id
+  role_definition_name = "Azure Service Bus Data Owner"
+  principal_id         = var.principal_id
 }
 
 # The Redis access policy on whichever offering is active, as the workers' (entra-auth.tf).

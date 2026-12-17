@@ -36,6 +36,8 @@ module "masterly" {
 
   # --- Identity -------------------------------------------------------------------
   # Your install, your directory. Masterly is not in this path.
+  # org_id names your one Organization. Leave it set: null is only for an install that takes the
+  # Organization from each request, which needs app_settings too (see the org_id description).
   org_id     = var.org_id
   install_id = var.install_id
   org_name   = var.org_name
@@ -140,6 +142,7 @@ module "masterly" {
   edge                  = var.edge
   edge_custom_domain    = var.edge_custom_domain
   ingress_allowed_cidrs = var.ingress_allowed_cidrs
+  front_door_id         = var.front_door_id
 
   # --- First Owner ----------------------------------------------------------------
   # One-shot: the first sign-in with this address becomes the Organization's Owner, then
@@ -171,7 +174,7 @@ module "masterly" {
 
   # production requires workers: the pipeline runs here, not in the api.
   # Keep worker_pools unset (default {}) until the live verification in MAS-4467;
-  # the polling-only alternative and its grants are described in docs/scaling.md.
+  # the pools, their per-pool queues and their grants are described in docs/scaling.md.
   enable_workers     = true
   enable_service_bus = true
   # No default in production, on purpose: the module asks rather than guesses, because moving

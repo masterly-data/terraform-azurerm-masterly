@@ -133,9 +133,9 @@ locals {
 
   migrate_env = merge(
     {
-      MASTERLY_ORG_ID = var.org_id
-      MASTERLY_MODE   = var.mode
+      MASTERLY_MODE = var.mode
     },
+    var.org_id != null ? { MASTERLY_ORG_ID = var.org_id } : {},
     var.org_name != null ? { MASTERLY_ORG_NAME = var.org_name } : {},
     var.mode == "production" ? { MASTERLY_CONTROLPLANE_STORE = "postgres" } : {},
     # The licence verification key, as on ca-api (main.tf): public material, plain env. With the
@@ -251,6 +251,16 @@ resource "azurerm_container_app_job" "migrate" {
     }
   }
 
+  # app_settings.migrate's Key Vault references (app-settings.tf), resolved as the job's identity.
+  dynamic "secret" {
+    for_each = local.app_settings_secret_refs.migrate
+    content {
+      name                = secret.key
+      identity            = module.migrate_identity[0].id
+      key_vault_secret_id = secret.value
+    }
+  }
+
   template {
     # The CA bundle mount the apps get (main.tf, ca_bundle_secret_file_mounts): the job connects
     # to the same database and must trust the same CA.
@@ -309,6 +319,23 @@ resource "azurerm_container_app_job" "migrate" {
         }
       }
 
+      # app_settings.migrate (app-settings.tf), after the module's own names, which it may not repeat.
+      dynamic "env" {
+        for_each = local.app_settings_env.migrate
+        content {
+          name  = env.key
+          value = env.value
+        }
+      }
+
+      dynamic "env" {
+        for_each = local.app_settings_env_secret_refs.migrate
+        content {
+          name        = env.key
+          secret_name = env.value
+        }
+      }
+
       dynamic "volume_mounts" {
         for_each = local.ca_bundle_secret_file_mounts
         content {
@@ -337,6 +364,8 @@ resource "azurerm_container_app_job" "migrate" {
     azurerm_role_assignment.kv_byo_database_reader_migrate,
     azurerm_role_assignment.kv_secrets_user_migrate_api_role_password,
     azurerm_role_assignment.kv_secrets_user_migrate_workers_role_password,
+    # app_settings' Key Vault references resolve as this app's identity: its grants first.
+    azurerm_role_assignment.app_settings_secret_reader,
     azurerm_private_endpoint.registry,
     azurerm_private_dns_zone_virtual_network_link.registry,
     azurerm_private_endpoint.key_vault,

@@ -734,7 +734,9 @@ run "migrate_app_roles_on_entra_name_their_identities" {
       length(azurerm_role_assignment.kv_signing_keys_workers) == 1 && length(azurerm_role_definition.signing_keys) == 1 &&
       azurerm_role_assignment.acr_pull_workers[0].role_definition_name == "AcrPull" &&
       azurerm_role_assignment.acr_pull_workers[0].scope == var.acr_id &&
-      azurerm_role_assignment.acs_email_sender_workers[0].role_definition_name == "Communication and Email Service Owner" &&
+      # The email sender role is assigned by id, unknown at plan; workers_identity.tftest.hcl
+      # asserts the link, and email_sender_role.tftest.hcl what the role holds.
+      length(azurerm_role_definition.acs_email_sender) == 1 &&
       azurerm_role_assignment.sb_sender_workers[0].role_definition_name == "Azure Service Bus Data Sender" &&
       azurerm_role_assignment.sb_receiver_workers[0].role_definition_name == "Azure Service Bus Data Receiver" &&
       azurerm_role_assignment.sb_scaler_workers[0].role_definition_name == "Azure Service Bus Data Owner" &&
@@ -851,17 +853,14 @@ run "apps_identity_holds_only_its_own_roles_with_job" {
         azurerm_role_assignment.kv_secrets_user_migrate_workers_role_password,
         values(azurerm_role_assignment.kv_byo_database_reader_migrate),
         values(azurerm_role_assignment.kv_secrets_reader),
-        azurerm_role_assignment.acs_email_sender,
-        azurerm_role_assignment.acs_email_sender_workers,
         azurerm_role_assignment.sb_scaler,
         azurerm_role_assignment.sb_scaler_workers,
       ) : ra.role_definition_name if ra.principal_id == module.apps_identity.principal_id
       ]) == sort([
       "AcrPull",
       "Azure Service Bus Data Sender",
-      "Communication and Email Service Owner",
     ])
-    error_message = "With migrations = \"job\" the apps identity (ca-api) may hold AcrPull, Service Bus Data Sender and the ACS role by name, and no other built-in role assignment: no Key Vault Crypto Officer."
+    error_message = "With migrations = \"job\" the apps identity (ca-api) may hold AcrPull and Service Bus Data Sender by name, and no other built-in role assignment: no Key Vault Crypto Officer. Its email grant is the install's email sender role, by id."
   }
 
   # The signing grants name their role by id too: ca-api's identity holds the reader, and never the
