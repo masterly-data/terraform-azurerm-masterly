@@ -2484,6 +2484,13 @@ run "edge_front_door_only_unset_renders_as_before" {
     )
     error_message = "With edge.front_door_only unset, front_door_id must not reach ca-edge: no RBAC filter, no X-Azure-FDID match and no profile id in its configuration, and the filters as before."
   }
+
+  # Threat: a direct caller choosing its client address. Without the lock nothing proves the
+  # second entry from the right was written by Front Door, so only the ingress's hop is trusted.
+  assert {
+    condition     = local.edge_envoy_config.static_resources.listeners[0].filter_chains[0].filters[0].typed_config.xff_num_trusted_hops == 1
+    error_message = "With edge.front_door_only unset, ca-edge must trust only the Container Apps ingress's X-Forwarded-For hop, even with front_door_id set."
+  }
 }
 
 # Threat: a cell's api and mcp hosts reached around its Front Door profile, by anyone's profile
@@ -2536,6 +2543,21 @@ run "edge_front_door_only_refuses_requests_without_the_profile_id" {
       !contains(module.api.env_names, "MASTERLY_FRONT_DOOR_ID")
     )
     error_message = "edge.front_door_only must leave ca-frontend's MASTERLY_FRONT_DOOR_ID as front_door_id sets it, and put nothing on ca-api."
+  }
+
+  # Threat: every client behind Front Door in one per-client bucket. Front Door appends the
+  # client's socket address to X-Forwarded-For and the ingress appends Front Door's, so with the
+  # lock the per-client limit keys on the second entry from the right, and nothing else about how
+  # the client address is found changes.
+  assert {
+    condition = (
+      local.edge_envoy_config.static_resources.listeners[0].filter_chains[0].filters[0].typed_config.xff_num_trusted_hops == 2 &&
+      local.edge_envoy_config.static_resources.listeners[0].filter_chains[0].filters[0].typed_config.use_remote_address == true &&
+      local.edge_envoy_config.static_resources.listeners[0].filter_chains[0].filters[0].typed_config.skip_xff_append == true &&
+      length(setintersection(keys(local.edge_envoy_config.static_resources.listeners[0].filter_chains[0].filters[0].typed_config), ["original_ip_detection_extensions", "internal_address_config"])) == 0 &&
+      !strcontains(jsonencode(local.edge_envoy_config), "xff_trusted_cidrs")
+    )
+    error_message = "With edge.front_door_only set, ca-edge must trust exactly two X-Forwarded-For hops (Front Door's and the ingress's), with use_remote_address and skip_xff_append as before and no other client-address detection."
   }
 }
 

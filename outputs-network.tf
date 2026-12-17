@@ -1,13 +1,13 @@
 # Outputs of network.tf: the environment subnets (ADR 0120 §4) and what each needs to reach (§5).
 
+output "virtual_network_id" {
+  value       = local.virtual_network_id
+  description = "Resource ID of the install's virtual network: the one the module creates, or on an injected network the one the injected subnets belong to, read from aca_subnet_id (or front_subnet_id where aca_subnet_id is unset) rather than asked for, so it cannot disagree with them. For peering a hub to the install or linking your own private DNS zones to it. Null only on an injected network whose subnet id does not have the form /subscriptions/.../virtualNetworks/<name>/subnets/<name>."
+}
+
 output "environment_subnet_ids" {
   value       = local.env_subnet_ids
   description = "The ids of the front, app and workers environment subnets, as a map keyed front, app and workers: the subnets the module created, or front_subnet_id, app_subnet_id and workers_subnet_id on an injected network. With split_processing the map also has core and outbound, and with extensions extension (core_subnet_id, outbound_subnet_id and extension_subnet_id on an injected network). Each value is null when the install has no such subnet (a VNet smaller than /21 without explicit prefixes, or an injected network without the three ids)."
-}
-
-output "virtual_network_id" {
-  value       = local.virtual_network_id
-  description = "Resource id of the install's virtual network: the VNet the module created, or on an injected network the VNet that holds the injected subnets, read from aca_subnet_id (front_subnet_id without it) by dropping its /subnets/<name> suffix, with the case as given. For peering a hub VNet to it or linking your own private DNS zones to it from your own root. Null on an injected network whose subnet id does not end in /subnets/<name>."
 }
 
 output "environment_subnet_prefixes" {
