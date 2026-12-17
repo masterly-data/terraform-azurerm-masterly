@@ -551,6 +551,37 @@ module "worker_pool" {
   ingress_enabled = false
   command         = local.worker_pools_resolved[each.key].command
 
+  # The pool root's health port (ADR 0102 A6; backend docs/deploy.md "Pool worker probes"):
+  # GET /healthz is 200, or 503 once the heartbeat is stale (90s polling, 60s Service Bus);
+  # GET /readyz checks the primary database and the control-plane store, up to 6s per answer. The
+  # port is unauthenticated and opens only after the schema and ring checks pass, so the app
+  # keeps ingress_enabled = false above: nothing outside the replica can reach it, and a test pins
+  # that. MASTERLY_WORKER_HEALTH_PORT (main.tf, worker_pools_env) must name the same port.
+  #
+  # A pool image or command override must run a backend release whose pool root answers on that
+  # port, or liveness fails for ever and the replica restarts about every 485s.
+  probe_port           = 8001
+  liveness_probe_path  = "/healthz"
+  readiness_probe_path = "/readyz"
+
+  # Readiness: the timeout clears the backend's 6s worst case (5s per dependency plus 1s slack),
+  # so a slow 503 is never read as a probe timeout, and stays within the interval. On an app with
+  # no ingress it gates revision activation, not traffic; the 2026-08-31 ca-api ActivationFailed
+  # (main.tf, module.api) is what an Azure-default 1s timeout does. Budget: 5 + 48 x 10 = 485s.
+  readiness_probe_initial_delay           = 5
+  readiness_probe_interval_seconds        = 10
+  readiness_probe_timeout                 = 8
+  readiness_probe_failure_count_threshold = 48
+  readiness_probe_success_count_threshold = 1
+
+  # Liveness restarts the replica, and there is no startup probe: it alone covers boot (schema and
+  # ring checks run before the port opens) and a late heartbeat (60-90s bound). Restart budget:
+  # 5 + 24 x 20 = 485s of continuous failure, the same as ca-api.
+  liveness_probe_initial_delay           = 5
+  liveness_probe_interval_seconds        = 20
+  liveness_probe_timeout                 = 10
+  liveness_probe_failure_count_threshold = 24
+
   min_replicas = each.value.min_replicas
   max_replicas = each.value.max_replicas
 
@@ -794,7 +825,8 @@ resource "azurerm_container_app_job" "worker_pool_run_to_completion" {
       memory  = each.value.memory != null ? each.value.memory : var.worker_pools[each.key].memory
 
       # The pool's env (worker_pools_env, main.tf), with its own AZURE_CLIENT_ID and
-      # MASTERLY_WORKER_RUN_TO_COMPLETION_POOLS, and its secret-sourced env.
+      # MASTERLY_WORKER_RUN_TO_COMPLETION_POOLS, and its secret-sourced env. MASTERLY_WORKER_HEALTH_PORT
+      # comes with it; the job has no ingress and no probe, so nothing reads that port.
       dynamic "env" {
         for_each = local.worker_pools_env[each.key]
         content {

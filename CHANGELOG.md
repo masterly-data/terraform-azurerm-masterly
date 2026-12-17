@@ -25,7 +25,7 @@ inventing one now would be exactly the retyped-value failure the manifest exists
 
 ## [Unreleased]
 
-## [0.28.0] - 2026-12-15
+## [0.28.0] - 2026-12-16
 
 ### Added
 
@@ -100,6 +100,13 @@ inventing one now would be exactly the retyped-value failure the manifest exists
   the apply on. Their client ids cannot be bound again: register a new client for each, create its
   service account after the apply, and revoke the old one. docs/identity.md ("Trusted issuer")
   has the steps.
+- Worker pools on the Service Bus binding (ADR 0102 A3). With `worker_pools` set and `enable_service_bus = true`, each pool gets its own queue, `masterly-jobs-<pool>-continuous_worker`, with the delivery settings of `masterly-jobs` (10 deliveries, dead-lettering on expiry, a 5-minute lock). Each pool's identity gets Azure Service Bus Data Receiver and Data Owner on its own queue alone, and Data Sender on the namespace, so a pool can publish to any pool but receive from, or manage, no queue other than its own. Each `ca-workers-<pool>` scales on its own queue's length as its own identity (`workers_scale_messages_per_replica`). Local (SAS) authentication stays off on the namespace.
+- With `worker_pools` set, `ca-api`'s identity (`id-<prefix>-apps`) holds Azure Service Bus Data Sender alone. The module plans no namespace-wide Data Receiver for it, since `ca-api` runs no job loop with pools, so its identity cannot receive from a pool's queue or `masterly-jobs`. With `worker_pools = {}` its grants are unchanged.
+- `ca-api` and every pool carry `MASTERLY_SERVICEBUS_QUEUE_PER_POOL = "true"` and `MASTERLY_SERVICEBUS_QUEUE_TEMPLATE = "masterly-jobs-{pool}-{mode}"`, the template the queues are named from, so every publisher sends a job's signal to its pool's queue. api `v0.138.0` is the first image that reads the two keys and routes per pool (MAS-4644, MAS-4645); an older image ignores them. Worker pools need `enable_key_vault`, with which the plan already refuses an `api_image` tagged below `v0.138.0`; a pool's own `image`, where set, is not checked, so keep it at that release or later. `MASTERLY_WORKER_RUN_TO_COMPLETION_POOLS` is not set, so run-to-completion jobs go to the same `continuous_worker` queues. `RUNTIME_ENV.json` lists the two names.
+- With diagnostics on, a dead-letter alert per pool queue, `alert-<prefix>-servicebus-dead-letters-<pool>`, at `alert_servicebus_dead_letter_threshold`, beside the `masterly-jobs` alert.
+- `environment_infrastructure_resource_group_names` names the resource group Azure creates for the infrastructure (load balancer and public IP) of each workload-profiles Container Apps environment, keyed by environment: `front`, `app`, `workers`, and `core`, `outbound` and `extension` when their add-on is on. An install whose policy needs these names before the apply, for example to exclude the groups from a required-tags rule, can now set them, instead of taking Azure's `ME_<environment>_<resource group>_<location>`. Unset (the default), nothing changes: Azure names each group and an existing install plans no change. `aca-<name_prefix>` cannot be named (Azure accepts a name only for a workload-profiles environment); a new install that must name every group sets `retire_runtime_environment = true` from its first apply. **Adding, changing or removing an entry for an existing environment replaces that environment and every app in it: set it in an install's first apply and never change it afterwards.**
+- **`edge.front_door_only`: `ca-edge` admits only your Front Door.** Set it to `true` beside `front_door_id`, and `ca-edge` refuses with `403` every request whose `X-Azure-FDID` is not exactly that id, before its rate limiter, token check or routes run, so `/v1` and `/mcp` cannot be reached around your Front Door profile. Front Door's addresses are shared by every profile in Azure, so an allowlist of them alone does not mean your profile. Nothing on `ca-edge` is exempt: its health probes are TCP. The plan is refused with it set and `front_door_id` null. It is separate from `front_door_id`, which still locks `ca-frontend` alone, so an install that puts the frontend behind Front Door and lets machine clients reach `ca-edge` directly is unaffected. False (the default) renders the Envoy configuration exactly as before, so **upgrading plans no change**. The refusal's body is Envoy's `RBAC: access denied`, logged as `rbac_access_denied_matched_policy[none]`. With it set, `edge.rate_limit_per_client` counts each client's own address, the one Front Door appends to `X-Forwarded-For`, not Front Door's: `ca-edge` trusts Front Door's hop as well as the Container Apps ingress's, which it can do only because every request Front Door did not relay is already refused. With `ca-edge` as the only origin in its group, disable the group's health probes: Front Door counts only `200` as healthy, and `ca-edge` has no health path of its own. Setting it rolls a new `ca-edge` revision. See `docs/networking.md`, "Behind a reverse proxy".
+- **`examples/production` takes `front_door_id`**, passed to the module, and `edge.front_door_only`.
 
 ### Changed
 
@@ -229,6 +236,8 @@ inventing one now would be exactly the retyped-value failure the manifest exists
   must name the same two, in any order and case, or the plan is refused. Without
   `trusted_issuer` it is required, as before, and nothing changes for an install that does not
   set `trusted_issuer`.
+- `worker_pools` is no longer refused with `enable_service_bus = true`. Worker pools stay off by default (`worker_pools = {}`), and an install with `worker_pools = {}` plans no change. The `masterly-jobs` queue and `MASTERLY_SERVICEBUS_QUEUE` are unchanged, and so are the Service Bus grants of an install without pools. Not yet verified on a live install: that Data Owner on the queue alone is enough for the scaler, and that each pool scales on its own queue.
+- `modules/aca-env-workload-profiles` no longer lists `infrastructure_resource_group_name` under `ignore_changes`, and takes it as a new input (default null). With the input null, azurerm suppresses the difference on an environment that declares a workload profile, which this module always does, so an existing environment plans no change.
 
 ### Fixed
 
