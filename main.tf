@@ -36,10 +36,12 @@ locals {
 
   # ADR 0039: every resource carries the Install + Organization identity (cost attribution,
   # the Org-level Install registry). Tag changes apply in-place — no resource replacement.
-  tags = merge(var.tags, {
-    "install-id" = var.install_id
-    "org-id"     = var.org_id
-  })
+  # With org_id = null the install serves many Organizations, so no single org-id tag is true.
+  tags = merge(
+    var.tags,
+    { "install-id" = var.install_id },
+    var.org_id != null ? { "org-id" = var.org_id } : {},
+  )
 
   # Subnet layout: derived from the first VNet prefix (the /16-default layout the demo
   # runs: first /23 for the runtime, the /24 at index 4 for private endpoints) unless
@@ -492,6 +494,26 @@ resource "azurerm_resource_group" "aca" {
   # The first resource of the install, so a residency mismatch is refused at plan — before
   # any resource exists, and long before an Environment records a region it cannot honour.
   lifecycle {
+    # The Organization binding (organization-binding.tf), checked here rather than on var.org_id
+    # because it reads app_settings and the roles that run, whose own checks read other inputs.
+    # Threat: a backend app that starts with neither an Organization nor the per-request binding, or
+    # with the binding on some apps and not others, so they disagree on whose data a request touches.
+    precondition {
+      condition     = var.org_id != null || length(local.org_binding_missing) == 0
+      error_message = "org_id = null needs app_settings.<role>.values.${local.org_binding_setting} = \"${local.org_binding_per_request}\", set once, on every backend role that runs. Missing or different on: ${join(", ", local.org_binding_missing)}. Set org_id instead for an install that serves one Organization."
+    }
+
+    precondition {
+      condition     = var.org_id == null || length(local.org_binding_per_request_roles) == 0
+      error_message = "org_id names the install's one Organization, so ${local.org_binding_setting} = \"${local.org_binding_per_request}\" is refused (set on: ${join(", ", local.org_binding_per_request_roles)}). Remove it, or set org_id = null for an install that serves many Organizations."
+    }
+
+    # Threat: the bootstrap owner or break-glass acting across every Organization on the install.
+    precondition {
+      condition     = var.org_id != null || length(local.org_install_wide_inputs) == 0
+      error_message = "org_id = null refuses ${join(", ", local.org_install_wide_inputs)}: each acts for the install's one Organization, and with the Organization taken from each request it would act for all of them. Unset them."
+    }
+
     precondition {
       condition     = local.install_geo != null
       error_message = "This module does not know which Masterly geo the Azure location \"${var.location}\" belongs to, so it cannot check the install's data-residency claim. Set location_geo to the geo whose residency this location actually satisfies (\"eu\" or \"us\") — a deliberate statement, because for locations outside the EU and the US (UK, Switzerland, and others) that is a legal question, not a lookup."
@@ -1313,10 +1335,11 @@ locals {
     {
       MASTERLY_MODE            = var.mode
       MASTERLY_REGION          = var.masterly_region
-      MASTERLY_ORG_ID          = var.org_id
       MASTERLY_INSTALL_ID      = var.install_id
       MASTERLY_ALLOWED_REGIONS = join(",", local.allowed_regions)
     },
+    # Null when the Organization comes from each request (organization-binding.tf).
+    var.org_id != null ? { MASTERLY_ORG_ID = var.org_id } : {},
     var.org_name != null ? { MASTERLY_ORG_NAME = var.org_name } : {},
     var.initial_owner_email != null ? { MASTERLY_INITIAL_OWNER_EMAIL = var.initial_owner_email } : {},
     # The durable control-plane store (Environments/memberships survive restarts).
@@ -1788,10 +1811,11 @@ module "api" {
   cpu    = local.app_resources.api.cpu
   memory = local.app_resources.api.memory
 
-  env                = local.api_env
+  # app_settings (app-settings.tf) last, beside the module's own names, which it may not repeat.
+  env                = merge(local.api_env, local.app_settings_env.api)
   secrets            = local.api_value_secrets
-  secret_refs        = local.api_vault_secret_refs
-  env_secret_refs    = local.api_env_secret_refs
+  secret_refs        = merge(local.api_vault_secret_refs, { for name, id in local.app_settings_secret_refs.api : name => { kv_secret_id = id, identity_id = module.apps_identity.id } })
+  env_secret_refs    = merge(local.api_env_secret_refs, local.app_settings_env_secret_refs.api)
   secret_file_mounts = local.ca_bundle_secret_file_mounts
 
   liveness_probe_path  = "/healthz"
@@ -1840,6 +1864,8 @@ module "api" {
   # The api connects at boot (readyz): the private endpoints + DNS must exist first, and the
   # Service Bus role grants must land before the in-process worker opens a receiver.
   depends_on = [
+    # app_settings' Key Vault references resolve as this app's identity: its grants first.
+    azurerm_role_assignment.app_settings_secret_reader,
     # The :6432 URL must not reach a revision before PgBouncer listens and the NSG admits it.
     azurerm_postgresql_flexible_server_configuration.pgbouncer,
     azurerm_network_security_group.private_endpoints,
@@ -2085,11 +2111,12 @@ module "frontend" {
     }
   ]
 
-  env = local.frontend_env
+  # app_settings (app-settings.tf) last, beside the module's own names, which it may not repeat.
+  env = merge(local.frontend_env, local.app_settings_env.frontend)
 
   secrets         = local.frontend_value_secrets
-  secret_refs     = local.frontend_vault_secret_refs
-  env_secret_refs = local.frontend_env_secret_refs
+  secret_refs     = merge(local.frontend_vault_secret_refs, { for name, id in local.app_settings_secret_refs.frontend : name => { kv_secret_id = id, identity_id = module.frontend_identity.id } })
+  env_secret_refs = merge(local.frontend_env_secret_refs, local.app_settings_env_secret_refs.frontend)
 
   liveness_probe_path  = "/api/healthz"
   readiness_probe_path = "/api/readyz"
@@ -2138,6 +2165,8 @@ module "frontend" {
   depends_on = [
     azurerm_role_assignment.acr_pull_frontend,
     azurerm_role_assignment.kv_secrets_user_frontend,
+    # app_settings' Key Vault references resolve as this app's identity: its grants first.
+    azurerm_role_assignment.app_settings_secret_reader,
     azurerm_private_endpoint.registry,
     azurerm_private_dns_zone_virtual_network_link.registry,
     # With egress_firewall, the first pull takes the firewall's route, as on the api.

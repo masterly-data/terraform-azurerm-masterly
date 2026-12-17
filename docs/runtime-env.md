@@ -67,6 +67,7 @@ your own source is the defect this manifest exists to kill.
 | `apps` | object | yes | One entry per container app and Container Apps job the module can create, keyed by its name (`ca-api`, `ca-frontend`, `ca-serve`, `ca-workers`, `ca-workers-${each.key}`, `caj-migrate`). The worker pools' apps (`worker_pools`) share one entry, keyed by the name template `ca-workers-${each.key}` as the module writes it: `ca-workers-core` carries that list, and `ca-workers-integration` carries it without the install credential's names. Sorted by key. |
 | `apps[name].env` | array of strings | yes | Every variable name the module may set on that app as plain environment, sorted. Includes names set only under some inputs (see below) and names that are not `MASTERLY_`-prefixed, such as `AZURE_CLIENT_ID`. |
 | `apps[name].env_secret_refs` | array of strings | yes | Every variable name the module may set on that app as a reference to a Container App secret, sorted. The value never appears in the app's template; the name is what the application reads. |
+| `organization_binding` | object | no | The application setting the module requires on every backend app when `org_id = null`, and its value there: `setting` (`MASTERLY_ORG_BINDING`) and `per_request` (`request`). See "The Organization binding". |
 
 Every one of these is enforced on each pull request by
 [`scripts/check_runtime_env.py`](../scripts/check_runtime_env.py), which also proves that every
@@ -95,6 +96,21 @@ entry is `core`'s list, and every other pool carries it without the install cred
 too, with its install context, database settings and Key Vault binding for BYO-DB connections. The
 module creates `caj-migrate`, and sets `MASTERLY_MIGRATIONS` on the other two, only with
 `migrations = "job"`; both are listed because that input can make the module set them.
+
+
+## The Organization binding
+
+With `org_id` set, the module sets `MASTERLY_ORG_ID` on `ca-api`, `ca-workers`, every worker pool's
+app and `caj-migrate`, and the application serves that one Organization. With `org_id = null`, the
+install serves many Organizations and the application takes the Organization from each request.
+The module then sets no `MASTERLY_ORG_ID`. Instead it requires the setting named in
+`organization_binding.setting`, with the value `organization_binding.per_request`, in
+`app_settings` on every backend role that runs, and refuses the plan otherwise.
+
+That setting is the application's, not the module's: the module never sets it itself, so no app's
+`env` lists it. `organization_binding` publishes the name and value the module checks for, so an
+application can check them against the settings it reads, the same way it checks the names in
+`apps`.
 
 
 ## Compatibility
