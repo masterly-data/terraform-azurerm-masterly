@@ -1788,10 +1788,11 @@ module "api" {
   cpu    = local.app_resources.api.cpu
   memory = local.app_resources.api.memory
 
-  env                = local.api_env
+  # app_settings (app-settings.tf) last, beside the module's own names, which it may not repeat.
+  env                = merge(local.api_env, local.app_settings_env.api)
   secrets            = local.api_value_secrets
-  secret_refs        = local.api_vault_secret_refs
-  env_secret_refs    = local.api_env_secret_refs
+  secret_refs        = merge(local.api_vault_secret_refs, { for name, id in local.app_settings_secret_refs.api : name => { kv_secret_id = id, identity_id = module.apps_identity.id } })
+  env_secret_refs    = merge(local.api_env_secret_refs, local.app_settings_env_secret_refs.api)
   secret_file_mounts = local.ca_bundle_secret_file_mounts
 
   liveness_probe_path  = "/healthz"
@@ -1840,6 +1841,8 @@ module "api" {
   # The api connects at boot (readyz): the private endpoints + DNS must exist first, and the
   # Service Bus role grants must land before the in-process worker opens a receiver.
   depends_on = [
+    # app_settings' Key Vault references resolve as this app's identity: its grants first.
+    azurerm_role_assignment.app_settings_secret_reader,
     # The :6432 URL must not reach a revision before PgBouncer listens and the NSG admits it.
     azurerm_postgresql_flexible_server_configuration.pgbouncer,
     azurerm_network_security_group.private_endpoints,
@@ -2085,11 +2088,12 @@ module "frontend" {
     }
   ]
 
-  env = local.frontend_env
+  # app_settings (app-settings.tf) last, beside the module's own names, which it may not repeat.
+  env = merge(local.frontend_env, local.app_settings_env.frontend)
 
   secrets         = local.frontend_value_secrets
-  secret_refs     = local.frontend_vault_secret_refs
-  env_secret_refs = local.frontend_env_secret_refs
+  secret_refs     = merge(local.frontend_vault_secret_refs, { for name, id in local.app_settings_secret_refs.frontend : name => { kv_secret_id = id, identity_id = module.frontend_identity.id } })
+  env_secret_refs = merge(local.frontend_env_secret_refs, local.app_settings_env_secret_refs.frontend)
 
   liveness_probe_path  = "/api/healthz"
   readiness_probe_path = "/api/readyz"
@@ -2138,6 +2142,8 @@ module "frontend" {
   depends_on = [
     azurerm_role_assignment.acr_pull_frontend,
     azurerm_role_assignment.kv_secrets_user_frontend,
+    # app_settings' Key Vault references resolve as this app's identity: its grants first.
+    azurerm_role_assignment.app_settings_secret_reader,
     azurerm_private_endpoint.registry,
     azurerm_private_dns_zone_virtual_network_link.registry,
     # With egress_firewall, the first pull takes the firewall's route, as on the api.
