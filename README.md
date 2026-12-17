@@ -91,8 +91,8 @@ module "masterly" {
   initial_owner_email = "mdm-owner@acme.example" # one-shot Owner bootstrap on first OIDC sign-in
   # The pair this module version was released against, from MANIFEST.json. Versioning names
   # the oldest image each app can run on, and the tags that have no published image.
-  api_image           = "masterly.azurecr.io/release/api:v0.146.0"
-  frontend_image      = "masterly.azurecr.io/release/frontend:v0.153.0"
+  api_image           = "masterly.azurecr.io/release/api:v0.147.0"
+  frontend_image      = "masterly.azurecr.io/release/frontend:v0.154.0"
 
   # Durable seams (required for production): sealed secrets + multi-replica sessions +
   # the dedicated pipeline workers.
@@ -204,7 +204,13 @@ group, the Container App names (the values the app repos' release workflows use 
 images — `DEMO_RG`, `DEMO_APP_API`, `DEMO_APP_FRONTEND` in the demo case), and `apps_identity_principal_id` /
 `apps_identity_client_id` / `frontend_identity_principal_id` / `migrate_identity_principal_id` /
 `workers_identity_principal_id` / `serve_identity_principal_id` / `serve_identity_client_id` for
-out-of-band role grants. Each role runs as its own identity (ADR 0120 §6):
+out-of-band role grants. `identities` gathers every role's identity in one map (`apps`, `frontend`,
+`migrate`, `workers`, `serve`, `edge`, and `worker_pools` keyed by pool), each with its resource
+`id`, `name`, `principal_id` and `client_id`: a role is null where the install has no identity it
+runs as (`workers` is null unless `ca-workers` runs as its own), and `worker_pools` is `{}` without pools.
+`key_vault_id` and `virtual_network_id` give the main Key Vault's and the VNet's resource ids, for
+a configuration of your own that writes secrets into the vault or peers a hub to the install.
+All three carry identifiers only. Each role runs as its own identity (ADR 0120 §6):
 `ca-api` as `id-<prefix>-apps`, `ca-frontend` as `id-<prefix>-frontend`, `ca-workers` as
 `id-<prefix>-workers` (except on an install without the Key Vault whose out-of-band pull grant
 would have to reach it first), and with
@@ -1505,7 +1511,7 @@ manifest rather than copying out of this table — the table itself is generated
 <!-- release-manifest:begin -->
 | Module version | `api_image` | `frontend_image` | Released |
 |---|---|---|---|
-| `0.28.0` | `masterly.azurecr.io/release/api:v0.146.0` | `masterly.azurecr.io/release/frontend:v0.153.0` | 2026-12-15 |
+| `0.28.0` | `masterly.azurecr.io/release/api:v0.147.0` | `masterly.azurecr.io/release/frontend:v0.154.0` | 2026-12-16 |
 | `0.27.0` | `masterly.azurecr.io/release/api:v0.143.0` | `masterly.azurecr.io/release/frontend:v0.151.0` | 2026-12-02 |
 | `0.26.0` | `masterly.azurecr.io/release/api:v0.138.0` | `masterly.azurecr.io/release/frontend:v0.146.0` | 2026-11-23 |
 | `0.25.0` | `masterly.azurecr.io/release/api:v0.138.0` | `masterly.azurecr.io/release/frontend:v0.146.0` | 2026-11-20 |

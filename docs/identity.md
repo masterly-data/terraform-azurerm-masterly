@@ -818,8 +818,7 @@ The first apply of a later module release:
 - creates `id-<prefix>-workers` and its grants (the same ones as on `migrations = "job"`), and
   removes the grants `id-<prefix>-apps` held only for `ca-workers`: Service Bus Data Receiver, the
   jobs queue's Data Owner, the signing keys roles on the main and audit vaults, and the delivery
-  vault's reader role, each after
-  `ca-workers` has been updated;
+  vault's reader role, each after `ca-workers` has been updated;
 - writes `workers-database-url` (and `workers-database-direct-url`) to the vault, and moves
   `ca-workers` to `id-<prefix>-workers`, to those secrets and to `MASTERLY_MIGRATIONS = "job"`;
 - gives `ca-api` the two role settings, and updates `ca-workers` after `ca-api`.
@@ -831,3 +830,49 @@ Terraform orders the updates, but waits for `ca-api`'s update only, not its star
 null and no `registry_identity_id`, grant AcrPull to `id-<prefix>-workers` before `ca-workers`
 moves, as in 0.24.0: apply `-target=module.workers_identity` first, grant it (the output
 `workers_identity_principal_id`), then apply in full.
+
+### Extra application settings (`app_settings`)
+
+`app_settings` adds environment variables the module has no input for, per role: `api`
+(`ca-api`), `workers` (`ca-workers` and every worker pool), `frontend` (`ca-frontend`) and
+`migrate` (`caj-migrate`). Each role takes `values`, plain settings stored in the app's
+configuration as written, and `key_vault_secrets`, references to secrets in the install's own Key
+Vault. Unset, nothing changes.
+
+A reference is the secret's versionless id, as `azurerm_key_vault_secret`'s `versionless_id` gives
+it. Create the secret in the install's vault with the `key_vault_id` output. The app holds a Key
+Vault reference, never the value, and resolves it as the identity it runs as. For each identity
+that resolves it, the module adds **Key Vault Secrets User on that one secret**: never on the vault,
+and never a write role. That is the only grant `app_settings` adds to the table above.
+
+```hcl
+resource "azurerm_key_vault_secret" "example" {
+  name         = "example-api-token"
+  value        = var.example_api_token
+  key_vault_id = module.masterly.key_vault_id
+}
+
+module "masterly" {
+  # ...
+  app_settings = {
+    api = {
+      values            = { EXAMPLE_FEATURE_FLAG = "on" }
+      key_vault_secrets = { EXAMPLE_API_TOKEN = azurerm_key_vault_secret.example.versionless_id }
+    }
+  }
+}
+```
+
+The plan is refused when:
+
+- a name is one the module sets on that role's app, in any letter case. `RUNTIME_ENV.json` lists
+  those names per app, so the pass-through can add settings but never replace one the module
+  decided, such as the bootstrap owner or break-glass account;
+- a reference names a secret in another vault, names a version, or is not a secret's id;
+- a reference names a secret the module itself keeps in the vault (`install-*`), or one the
+  application seals there at runtime (`<name>-<ULID>`), in any letter case. Those hold other roles'
+  credentials, such as the database URLs, and `app_settings` must not hand them to a role that
+  would otherwise never read them. Name your own secrets in neither form;
+- references are given without `enable_key_vault`;
+- settings are given for a role that does not run: `workers` without `enable_workers` and without
+  `worker_pools`, or `migrate` without `migrations = "job"`.

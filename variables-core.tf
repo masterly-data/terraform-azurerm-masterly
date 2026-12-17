@@ -50,10 +50,13 @@ variable "mode" {
   # it answers 403 however the two break-glass inputs are set. Unlike the guards above, this
   # one is not mirrored by the app: at boot it cannot tell a fresh install from one that
   # already has an Owner without reading the control plane, so plan time is the only place
-  # the lockout can be caught.
+  # the lockout can be caught. With org_id = null there is no install-wide bootstrap owner (the
+  # application refuses MASTERLY_INITIAL_OWNER_EMAIL under the per-request binding), so this guard
+  # cannot apply; how each Organization gets its first Owner is the application's, and has to exist
+  # before any install runs with org_id = null.
   validation {
-    condition     = var.mode != "production" || var.initial_owner_email != null
-    error_message = "mode=production requires initial_owner_email — the one-shot Owner bootstrap (ADR 0066) is the only way the first Owner of a fresh install is created, so without it the apply yields an install nobody can sign into. Break-glass is not a substitute: it admits an email that already holds the Owner role. On an install that already has an active Owner the input is a harmless no-op (the rule is permanently disarmed)."
+    condition     = var.mode != "production" || var.initial_owner_email != null || var.org_id == null
+    error_message = "mode=production with org_id set requires initial_owner_email — the one-shot Owner bootstrap (ADR 0066) is the only way the first Owner of a fresh install is created, so without it the apply yields an install nobody can sign into. Break-glass is not a substitute: it admits an email that already holds the Owner role. On an install that already has an active Owner the input is a harmless no-op (the rule is permanently disarmed)."
   }
 }
 
@@ -89,10 +92,24 @@ variable "masterly_region" {
 
 variable "org_id" {
   type        = string
-  description = "Logical id of the Organization that owns this Install (ADR 0039), e.g. \"org_acme\". Ties multiple Installs of one customer together in the Org-level registry."
+  description = <<-EOT
+    Logical id of the Organization that owns this Install (ADR 0039), e.g. "org_acme". Ties multiple
+    Installs of one customer together in the Org-level registry. Required: set it on every install
+    that serves one Organization.
+
+    null only for an install that serves many Organizations and takes the Organization from each
+    request (ADR 0139). No released application image serves that yet: until one does, an install
+    with org_id = null plans but its apps refuse to start, so leave org_id set. The module then sets neither MASTERLY_ORG_ID nor the org-id tag, and the
+    plan is refused unless app_settings gives MASTERLY_ORG_BINDING = "request", as a plain value,
+    to every backend role that runs: api, workers (with enable_workers or worker_pools) and migrate
+    (with migrations = "job"). It is also refused with org_name, initial_owner_email,
+    breakglass_owner_email or breakglass_secret_hash set: each acts for one Organization, and the
+    application refuses them under the per-request binding. With org_id set, the plan refuses
+    MASTERLY_ORG_BINDING = "request" on any role.
+  EOT
 
   validation {
-    condition     = can(regex("^[a-z][a-z0-9_-]{1,40}$", var.org_id))
+    condition     = var.org_id == null || can(regex("^[a-z][a-z0-9_-]{1,40}$", var.org_id))
     error_message = "org_id must be lowercase alphanumeric/underscore/hyphen, starting with a letter, max 41 chars."
   }
 }
@@ -1027,7 +1044,7 @@ variable "public_api_url" {
 variable "front_door_id" {
   type        = string
   default     = null
-  description = "The id of the Azure Front Door profile in front of ca-frontend: its resource_guid, which Front Door stamps on every request it relays as X-Azure-FDID and overwrites whatever a client sent (`az afd profile show -g <group> --profile-name <name> --query frontDoorId -o tsv`). Set, ca-frontend refuses with 403 FRONT_DOOR_REQUIRED every request that does not carry exactly this id, except the health probes' /api/healthz and /api/readyz. This is what makes an allowlist of Front Door's addresses mean YOUR Front Door: those addresses are shared by every profile in Azure. Set it only once every request reaches ca-frontend through that profile, or the app refuses its users. /.auth/* is answered by Container Apps' built-in authentication before the container, so it is not covered. Needs a frontend image that reads MASTERLY_FRONT_DOOR_ID (masterly-application-frontend, MAS-5188); an older image ignores it. Null (the default) sets nothing, exactly as before this input existed. See docs/networking.md, \"Behind a reverse proxy\"."
+  description = "The id of the Azure Front Door profile in front of ca-frontend: its resource_guid, which Front Door stamps on every request it relays as X-Azure-FDID and overwrites whatever a client sent (`az afd profile show -g <group> --profile-name <name> --query frontDoorId -o tsv`). Set, ca-frontend refuses with 403 FRONT_DOOR_REQUIRED every request that does not carry exactly this id, except the health probes' /api/healthz and /api/readyz. This is what makes an allowlist of Front Door's addresses mean YOUR Front Door: those addresses are shared by every profile in Azure. Set it only once every request reaches ca-frontend through that profile, or the app refuses its users. /.auth/* is answered by Container Apps' built-in authentication before the container, so it is not covered. Needs a frontend image that reads MASTERLY_FRONT_DOOR_ID (masterly-application-frontend, MAS-5188); an older image ignores it. It does not lock ca-edge: set edge.front_door_only = true as well when ca-edge is behind the same profile. Null (the default) sets nothing, exactly as before this input existed. See docs/networking.md, \"Behind a reverse proxy\"."
 
   validation {
     condition     = var.front_door_id == null || can(regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", var.front_door_id))

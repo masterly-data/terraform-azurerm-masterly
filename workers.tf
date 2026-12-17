@@ -341,10 +341,11 @@ module "workers" {
   # it gets the backend_* set, which is the api's without it (main.tf); with its own identity
   # its AZURE_CLIENT_ID is its own (workers_env), and with its own role so are its DSNs
   # (workers-database-url).
-  env                = local.workers_env
+  # app_settings.workers (app-settings.tf) last, beside the module's own names, which it may not repeat.
+  env                = merge(local.workers_env, local.app_settings_env.workers)
   secrets            = local.backend_value_secrets
-  secret_refs        = local.backend_vault_secret_refs
-  env_secret_refs    = local.backend_env_secret_refs
+  secret_refs        = merge(local.backend_vault_secret_refs, { for name, id in local.app_settings_secret_refs.workers : name => { kv_secret_id = id, identity_id = local.workers_identity_id } })
+  env_secret_refs    = merge(local.backend_env_secret_refs, local.app_settings_env_secret_refs.workers)
   secret_file_mounts = local.ca_bundle_secret_file_mounts
 
   tags = local.tags
@@ -362,6 +363,8 @@ module "workers" {
     azurerm_private_endpoint.key_vault_audit,
     azurerm_private_endpoint.key_vault_delivery,
     azurerm_role_assignment.kv_app_secrets,
+    # app_settings' Key Vault references resolve as this app's identity: its grants first.
+    azurerm_role_assignment.app_settings_secret_reader,
     azurerm_role_assignment.sb_sender,
     # On an install where ca-workers moves to its own identity, the first two edges also make
     # Terraform remove the apps identity's Receiver and scaler grant only after this app's update,
@@ -519,6 +522,37 @@ module "worker_pool" {
   ingress_enabled = false
   command         = local.worker_pools_resolved[each.key].command
 
+  # The pool root's health port (ADR 0102 A6; backend docs/deploy.md "Pool worker probes"):
+  # GET /healthz is 200, or 503 once the heartbeat is stale (90s polling, 60s Service Bus);
+  # GET /readyz checks the primary database and the control-plane store, up to 6s per answer. The
+  # port is unauthenticated and opens only after the schema and ring checks pass, so the app
+  # keeps ingress_enabled = false above: nothing outside the replica can reach it, and a test pins
+  # that. MASTERLY_WORKER_HEALTH_PORT (main.tf, worker_pools_env) must name the same port.
+  #
+  # A pool image or command override must run a backend release whose pool root answers on that
+  # port, or liveness fails for ever and the replica restarts about every 485s.
+  probe_port           = 8001
+  liveness_probe_path  = "/healthz"
+  readiness_probe_path = "/readyz"
+
+  # Readiness: the timeout clears the backend's 6s worst case (5s per dependency plus 1s slack),
+  # so a slow 503 is never read as a probe timeout, and stays within the interval. On an app with
+  # no ingress it gates revision activation, not traffic; the 2026-08-31 ca-api ActivationFailed
+  # (main.tf, module.api) is what an Azure-default 1s timeout does. Budget: 5 + 48 x 10 = 485s.
+  readiness_probe_initial_delay           = 5
+  readiness_probe_interval_seconds        = 10
+  readiness_probe_timeout                 = 8
+  readiness_probe_failure_count_threshold = 48
+  readiness_probe_success_count_threshold = 1
+
+  # Liveness restarts the replica, and there is no startup probe: it alone covers boot (schema and
+  # ring checks run before the port opens) and a late heartbeat (60-90s bound). Restart budget:
+  # 5 + 24 x 20 = 485s of continuous failure, the same as ca-api.
+  liveness_probe_initial_delay           = 5
+  liveness_probe_interval_seconds        = 20
+  liveness_probe_timeout                 = 10
+  liveness_probe_failure_count_threshold = 24
+
   min_replicas = each.value.min_replicas
   max_replicas = each.value.max_replicas
 
@@ -548,10 +582,11 @@ module "worker_pool" {
   # and telemetry-client-secret), as licence refresh and the fleet snapshot run there (ADR 0120
   # §6). Every input is the pool's own; its value secrets are always empty, as the pools need the
   # vault.
-  env                = local.worker_pools_env[each.key]
+  # app_settings.workers (app-settings.tf) last, resolved as the pool's own identity.
+  env                = merge(local.worker_pools_env[each.key], local.app_settings_env.workers)
   secrets            = local.worker_pool_value_secrets[each.key]
-  secret_refs        = local.worker_pool_vault_secret_refs[each.key]
-  env_secret_refs    = local.worker_pools_env_secret_refs[each.key]
+  secret_refs        = merge(local.worker_pool_vault_secret_refs[each.key], { for name, id in local.app_settings_secret_refs.workers : name => { kv_secret_id = id, identity_id = module.worker_pool_identity[each.key].id } })
+  env_secret_refs    = merge(local.worker_pools_env_secret_refs[each.key], local.app_settings_env_secret_refs.workers)
   secret_file_mounts = local.ca_bundle_secret_file_mounts
 
   tags = local.tags
@@ -570,6 +605,8 @@ module "worker_pool" {
     azurerm_private_endpoint.key_vault_audit,
     azurerm_private_endpoint.key_vault_delivery,
     azurerm_role_assignment.kv_app_secrets,
+    # app_settings' Key Vault references resolve as this app's identity: its grants first.
+    azurerm_role_assignment.app_settings_secret_reader,
     azurerm_role_assignment.sb_sender,
     azurerm_role_assignment.sb_receiver,
     azurerm_role_assignment.sb_scaler,
