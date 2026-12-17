@@ -139,9 +139,12 @@ run "serve_identity_is_id_prefix_serve_in_production" {
 run "serve_identity_is_absent_in_demo" {
   command = apply
 
+  # "start" on the file's "entra": ca-workers signs in as the role ca-api creates at start, which
+  # needs api v0.147.0 or later (identity.tf, api_image_floor).
   variables {
     mode       = "demo"
     migrations = "start"
+    api_image  = "masterly.azurecr.io/release/api:v0.147.0"
   }
 
   assert {
@@ -464,10 +467,12 @@ run "serve_image_refuses_a_reference_that_is_not_a_serve_image" {
 run "serve_app_is_absent_in_demo" {
   command = apply
 
+  # The api image at the floor of "start" on "entra" (identity.tf, api_image_floor).
   variables {
     mode        = "demo"
     migrations  = "start"
     serve_image = "masterly.azurecr.io/release/serve:v0.138.0"
+    api_image   = "masterly.azurecr.io/release/api:v0.147.0"
   }
 
   assert {
@@ -993,9 +998,11 @@ run "serve_gate_is_not_recorded_for_serve_image_with_the_input_unset" {
 run "serve_gate_is_not_recorded_in_demo_with_a_gated_release" {
   command = plan
 
+  # The api image at the floor of "start" on "entra" (identity.tf, api_image_floor).
   variables {
     mode       = "demo"
     migrations = "start"
+    api_image  = "masterly.azurecr.io/release/api:v0.147.0"
   }
 
   override_module {

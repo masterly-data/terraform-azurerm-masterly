@@ -1,6 +1,7 @@
 # ca-workers' own identity (identity.tf workers_identity, workers.tf workers_own_identity) on each
 # install shape where it runs as it: "job" on the starter server on both database_auth values,
-# "start" on "password", and BYO-DB on both migrations values. The grants it holds, compared
+# "start" on both database_auth values (on "entra" as the role ca-api creates at start, with the api
+# image floor that needs), and BYO-DB on both migrations values. The grants it holds, compared
 # with the apps identity's (which gives up Service Bus Receiver and the jobs queue's Data Owner to
 # it), and the frontend's and migrate job's grants beside them. The shapes where it stays on the
 # apps identity are in tests/workers_identity_unchanged.tftest.hcl.
@@ -896,15 +897,21 @@ run "workers_depends_on_every_grant_it_replaces" {
         "azurerm_role_assignment.sb_receiver_workers,",
         "azurerm_role_assignment.sb_scaler_workers,",
         "azurerm_role_assignment.acs_email_sender_workers,",
+        "azurerm_role_assignment.audit_kv_signing_keys_workers,",
+        "azurerm_role_assignment.delivery_kv_reader_workers,",
         "azurerm_managed_redis_access_policy_assignment.workers,",
         "azurerm_redis_cache_access_policy_assignment.workers,",
         "azurerm_role_assignment.sb_receiver,",
         "azurerm_role_assignment.sb_scaler,",
         "azurerm_postgresql_flexible_server_active_directory_administrator.apps,",
+        "azurerm_role_assignment.kv_signing_keys,",
+        "azurerm_role_assignment.audit_kv_signing_keys,",
+        "azurerm_role_assignment.delivery_kv_reader,",
+        "module.api,",
       ] :
       strcontains(replace(regex("(?s)depends_on = \\[([^\\]]*)\\]", regex("(?s)module \"workers\" \\{(.*?)\\n\\}", file("${path.module}/workers.tf"))[0])[0], "/#[^\\n]*/", ""), ref)
     ])
-    error_message = "ca-workers must depend on every *_workers grant and Redis policy, so they exist before its update, and on sb_receiver, sb_scaler and the apps' Entra administrator, so their removal follows it."
+    error_message = "ca-workers must depend on every *_workers grant and Redis policy, so they exist before its update; on sb_receiver, sb_scaler, the signing keys and delivery reader grants and the apps' Entra administrator, so their removal follows it; and on ca-api, which creates its role at start with migrations = \"start\" on database_auth = \"entra\"."
   }
 
   # The identity follows the vault; the migrate job's need for it, and the DSN, follow the app roles.
@@ -913,9 +920,9 @@ run "workers_depends_on_every_grant_it_replaces" {
       strcontains(regex("(?s)module \"workers_identity\" \\{(.*?)\\n\\}", file("${path.module}/identity.tf"))[0], "count  = local.migrate_app_roles || local.workers_own_identity ? 1 : 0") &&
       strcontains(regex("(?s)module \"postgres_connection_urls_workers\" \\{(.*?)\\n\\}", file("${path.module}/main.tf"))[0], "count  = local.workers_own_dsn ? 1 : 0") &&
       strcontains(file("${path.module}/workers.tf"), "workers_own_dsn = local.migrate_app_roles && var.enable_workers") &&
-      regex("workers_own_identity\\s+= (.*)", file("${path.module}/workers.tf"))[0] == "var.enable_workers && (local.migrate_app_roles || !nonsensitive(local.database_entra)) && !local.workers_pull_needs_a_manual_grant"
+      regex("workers_own_identity\\s+= (.*)", file("${path.module}/workers.tf"))[0] == "var.enable_workers && !local.workers_pull_needs_a_manual_grant"
     )
-    error_message = "module.workers_identity must exist with the app roles or where ca-workers runs as it; the workers DSN must follow local.workers_own_dsn; and workers_own_identity must need ca-workers, except on start with entra on the starter server and where its pull would need a grant made by hand."
+    error_message = "module.workers_identity must exist with the app roles or where ca-workers runs as it; the workers DSN must follow local.workers_own_dsn; and workers_own_identity must need ca-workers, except where its pull would need a grant made by hand (start with entra on the starter server is no exception)."
   }
 }
 
@@ -961,4 +968,337 @@ run "job_without_workers_is_refused_on_demo" {
   }
 
   expect_failures = [var.migrations]
+}
+
+# --- migrations = "start" with database_auth = "entra" on the starter server -----------------
+#
+# ca-workers runs as its own identity here too, and signs in as masterly_workers, which ca-api (the
+# server's Entra administrator on this shape) creates at start from MASTERLY_API_WORKERS_ROLE and
+# MASTERLY_API_WORKERS_ROLE_OBJECT_ID (workers.tf, workers_role_at_start). Until 0.28.0 ca-workers
+# ran as the apps identity on this shape. Applies, for the reason the header gives: the URLs and the
+# grants' scopes are computed. The api image is at this shape's floor, v0.147.0.
+run "start_on_entra_moves_ca_workers_to_its_own_identity_and_role" {
+  command = apply
+
+  # migrations = "start" in production plans, with the check's warning (migrate.tf).
+  expect_failures = [check.production_migrations_at_start, check.builtin_auth_opted_out_in_production]
+
+  variables {
+    migrations         = "start"
+    database_auth      = "entra"
+    redis_offering     = "managed"
+    postgres_pgbouncer = true
+    api_image          = "masterly.azurecr.io/release/api:v0.147.0"
+    app_settings = {
+      api     = { values = { EXAMPLE_API_SETTING = "api-value" } }
+      workers = { values = { EXAMPLE_WORKERS_SETTING = "workers-value" } }
+    }
+  }
+
+  # ca-workers runs, pulls, scales and resolves its references as id-<prefix>-workers, and a plan
+  # shows it; ca-api stays on id-<prefix>-apps.
+  assert {
+    condition = (
+      local.workers_own_identity && local.workers_role_at_start &&
+      !issensitive(local.workers_own_identity) && !issensitive(local.workers_role_at_start) &&
+      length(module.workers_identity) == 1 &&
+      output.workers_identity_principal_id == "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb" &&
+      module.workers[0].user_assigned_identity_ids == tolist([module.workers_identity[0].id]) &&
+      module.workers[0].user_assigned_identity_ids != tolist([module.apps_identity.id]) &&
+      module.workers[0].secret_ref_identity_ids == tolist([module.workers_identity[0].id]) &&
+      module.workers[0].registry.identity == module.workers_identity[0].id &&
+      module.workers[0].scale.custom_scale_rules[0].identity_id == module.workers_identity[0].id &&
+      module.api.user_assigned_identity_ids == tolist([module.apps_identity.id]) &&
+      module.api.secret_ref_identity_ids == tolist([module.apps_identity.id]) &&
+      local.api_env["AZURE_CLIENT_ID"] == "aaaaaaaa-aaaa-aaaa-aaaa-cccccccccccc"
+    )
+    error_message = "With \"start\" on entra, ca-workers must run, pull, scale and resolve its references as id-<prefix>-workers, and ca-api as id-<prefix>-apps alone."
+  }
+
+  # ca-workers signs in as masterly_workers, through PgBouncer and directly, with no password, reads
+  # its own DSN secrets through its own identity, and only checks the schema stamps.
+  assert {
+    condition = (
+      local.workers_own_dsn &&
+      length(module.postgres_connection_urls_workers) == 1 &&
+      length(module.postgres_connection_urls_api) == 0 &&
+      can(regex("^postgresql\\+asyncpg://masterly_workers@[^:/@]+:6432/[^?]+\\?ssl=require$", nonsensitive(local.workers_database_url))) &&
+      can(regex("^postgresql\\+asyncpg://masterly_workers@[^:/@]+:5432/[^?]+\\?ssl=require$", nonsensitive(local.workers_database_direct_url))) &&
+      nonsensitive(azurerm_key_vault_secret.install["workers-database-url"].value) == nonsensitive(local.workers_database_url) &&
+      nonsensitive(azurerm_key_vault_secret.install["workers-database-direct-url"].value) == nonsensitive(local.workers_database_direct_url) &&
+      local.backend_env_secret_refs["MASTERLY_DATABASE_URL"] == "workers-database-url" &&
+      local.backend_env_secret_refs["MASTERLY_DATABASE_DIRECT_URL"] == "workers-database-direct-url" &&
+      module.workers[0].env_secret_refs["MASTERLY_DATABASE_URL"] == "workers-database-url" &&
+      module.workers[0].env_secret_refs["MASTERLY_DATABASE_DIRECT_URL"] == "workers-database-direct-url" &&
+      local.backend_vault_secret_refs["workers-database-url"].identity_id == module.workers_identity[0].id &&
+      local.backend_vault_secret_refs["workers-database-direct-url"].identity_id == module.workers_identity[0].id &&
+      local.workers_env["MASTERLY_MIGRATIONS"] == "job" &&
+      module.workers[0].env_value_sha256["MASTERLY_MIGRATIONS"] == sha256("job") &&
+      local.workers_env["AZURE_CLIENT_ID"] == "bbbbbbbb-bbbb-bbbb-bbbb-cccccccccccc" &&
+      module.workers[0].env_value_sha256["AZURE_CLIENT_ID"] == sha256("bbbbbbbb-bbbb-bbbb-bbbb-cccccccccccc")
+    )
+    error_message = "With \"start\" on entra, ca-workers must read workers-database-url and workers-database-direct-url (user masterly_workers, no password) through id-<prefix>-workers, with MASTERLY_MIGRATIONS = job and its own AZURE_CLIENT_ID."
+  }
+
+  # ca-api gets the role it creates, and keeps migrating at start on the shared DSN, whose user is
+  # the apps identity.
+  assert {
+    condition = (
+      contains(module.api.env_names, "MASTERLY_API_WORKERS_ROLE") &&
+      contains(module.api.env_names, "MASTERLY_API_WORKERS_ROLE_OBJECT_ID") &&
+      module.api.env_value_sha256["MASTERLY_API_WORKERS_ROLE"] == sha256("masterly_workers") &&
+      module.api.env_value_sha256["MASTERLY_API_WORKERS_ROLE_OBJECT_ID"] == sha256("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb") &&
+      local.api_workers_role_env["MASTERLY_API_WORKERS_ROLE"] == "masterly_workers" &&
+      local.api_workers_role_env["MASTERLY_API_WORKERS_ROLE_OBJECT_ID"] == module.workers_identity[0].principal_id &&
+      !contains(module.api.env_names, "MASTERLY_MIGRATIONS") &&
+      !contains(keys(local.api_env), "MASTERLY_MIGRATIONS") &&
+      local.api_env_secret_refs["MASTERLY_DATABASE_URL"] == "database-url" &&
+      startswith(nonsensitive(local.database_url), "postgresql+asyncpg://id-masterly-apps@")
+    )
+    error_message = "With \"start\" on entra, ca-api's env must name MASTERLY_API_WORKERS_ROLE = masterly_workers and its object id, id-<prefix>-workers' principal, and no MASTERLY_MIGRATIONS."
+  }
+
+  # Extra settings coexist with the API's role settings and stay on their selected app.
+  assert {
+    condition = (
+      module.api.env_value_sha256["EXAMPLE_API_SETTING"] == sha256("api-value") &&
+      !contains(module.api.env_names, "EXAMPLE_WORKERS_SETTING") &&
+      module.workers[0].env_value_sha256["EXAMPLE_WORKERS_SETTING"] == sha256("workers-value") &&
+      !contains(module.workers[0].env_names, "EXAMPLE_API_SETTING")
+    )
+    error_message = "On start with entra, app_settings must coexist with the API workers-role settings and reach only the selected app."
+  }
+
+  # Threat: ca-workers inherits ca-api's role settings, which the backend refuses under
+  # MASTERLY_MIGRATIONS = job, and does not start.
+  assert {
+    condition = (
+      !contains(module.workers[0].env_names, "MASTERLY_API_WORKERS_ROLE") &&
+      !contains(module.workers[0].env_names, "MASTERLY_API_WORKERS_ROLE_OBJECT_ID") &&
+      !contains(keys(local.workers_env), "MASTERLY_API_WORKERS_ROLE") &&
+      !contains(keys(local.workers_env), "MASTERLY_API_WORKERS_ROLE_OBJECT_ID")
+    )
+    error_message = "ca-workers' env must name neither MASTERLY_API_WORKERS_ROLE nor MASTERLY_API_WORKERS_ROLE_OBJECT_ID."
+  }
+
+  # Threat: the workers identity gains administrator rights on the database. The apps identity stays
+  # the only Entra administrator, and no migrate identity or administrator exists on "start".
+  assert {
+    condition = (
+      length(azurerm_postgresql_flexible_server_active_directory_administrator.apps) == 1 &&
+      azurerm_postgresql_flexible_server_active_directory_administrator.apps[0].object_id == "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa" &&
+      length(azurerm_postgresql_flexible_server_active_directory_administrator.migrate) == 0 &&
+      length(module.migrate_identity) == 0 &&
+      alltrue([
+        for admin in concat(azurerm_postgresql_flexible_server_active_directory_administrator.apps, azurerm_postgresql_flexible_server_active_directory_administrator.migrate) :
+        admin.object_id != "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb" && admin.principal_name != "id-masterly-workers"
+      ])
+    )
+    error_message = "With \"start\" on entra the apps identity must stay the only Postgres Entra administrator; id-<prefix>-workers must be none."
+  }
+
+  # Threat: the move widens ca-workers' Azure rights. id-<prefix>-workers holds exactly the seven
+  # role assignments and the one Redis policy it holds on "job" (the first run in this file), on the
+  # same scopes, and the audit and delivery vault grants of the core pool; the app-role password
+  # grants do not exist.
+  assert {
+    condition = (
+      toset([
+        for ra in concat(
+          azurerm_role_assignment.acr_pull, azurerm_role_assignment.acr_pull_frontend, azurerm_role_assignment.acr_pull_migrate, azurerm_role_assignment.acr_pull_workers, azurerm_role_assignment.acr_pull_serve, azurerm_role_assignment.acr_pull_edge,
+          azurerm_role_assignment.sb_sender, azurerm_role_assignment.sb_receiver, azurerm_role_assignment.sb_sender_workers, azurerm_role_assignment.sb_receiver_workers,
+          azurerm_role_assignment.sb_scaler, azurerm_role_assignment.sb_scaler_workers, azurerm_role_assignment.acs_email_sender, azurerm_role_assignment.acs_email_sender_workers,
+          azurerm_role_assignment.kv_app_secrets, azurerm_role_assignment.kv_signing_key_reader, azurerm_role_assignment.kv_signing_keys, azurerm_role_assignment.kv_app_secrets_workers, azurerm_role_assignment.kv_signing_keys_workers,
+          azurerm_role_assignment.kv_secrets_user_migrate_api_role_password, azurerm_role_assignment.kv_secrets_user_migrate_workers_role_password, azurerm_role_assignment.kv_secrets_user_serve, azurerm_role_assignment.kv_secrets_user_edge,
+          values(azurerm_role_assignment.kv_secrets_officer_deployer), values(azurerm_role_assignment.kv_secrets_user_frontend), values(azurerm_role_assignment.app_settings_secret_reader), values(azurerm_role_assignment.kv_secrets_user_migrate),
+          values(azurerm_role_assignment.kv_byo_database_reader_migrate), values(azurerm_role_assignment.kv_secrets_reader), azurerm_role_assignment.frontend_certificate_reader, azurerm_role_assignment.edge_certificate_reader,
+        ) : "${ra.scope}|${ra.role_definition_name}|${ra.role_definition_id}" if ra.principal_id == "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+        ]) == toset([
+        "${var.acr_id}|AcrPull|(assigned by name)",
+        "${azurerm_servicebus_namespace.this[0].id}|Azure Service Bus Data Sender|(assigned by name)",
+        "${azurerm_servicebus_namespace.this[0].id}|Azure Service Bus Data Receiver|(assigned by name)",
+        "${azurerm_servicebus_queue.jobs[0].id}|Azure Service Bus Data Owner|(assigned by name)",
+        "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-aca/providers/Microsoft.Communication/communicationServices/acs-masterly|(assigned by id)|${azurerm_role_definition.acs_email_sender[0].role_definition_resource_id}",
+        "${azurerm_key_vault.this[0].id}|(assigned by id)|${azurerm_role_definition.app_secrets[0].role_definition_resource_id}",
+        "${azurerm_key_vault.this[0].id}|(assigned by id)|${azurerm_role_definition.signing_keys[0].role_definition_resource_id}",
+      ]) &&
+      length(azurerm_managed_redis_access_policy_assignment.workers) == 1 &&
+      azurerm_managed_redis_access_policy_assignment.workers[0].object_id == "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb" &&
+      azurerm_managed_redis_access_policy_assignment.workers[0].managed_redis_id == azurerm_managed_redis.this[0].id &&
+      length(azurerm_redis_cache_access_policy_assignment.workers) == 0 &&
+      length(azurerm_role_assignment.audit_kv_signing_keys_workers) == 1 &&
+      azurerm_role_assignment.audit_kv_signing_keys_workers[0].principal_id == "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb" &&
+      length(azurerm_role_assignment.delivery_kv_reader_workers) == 1 &&
+      azurerm_role_assignment.delivery_kv_reader_workers[0].principal_id == "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb" &&
+      length(azurerm_role_assignment.kv_secrets_user_migrate_workers_role_password) == 0
+    )
+    error_message = "With \"start\" on entra, id-<prefix>-workers must hold exactly the role assignments and Redis policy it holds on \"job\", and the core pool's audit and delivery vault grants."
+  }
+
+  # Threat: grants made only for ca-workers stay on the apps identity after the move. ca-api's
+  # identity sends alone, and keeps no signing or delivery read grant.
+  assert {
+    condition = (
+      length(azurerm_role_assignment.sb_receiver) + length(azurerm_role_assignment.sb_scaler) + length(azurerm_role_assignment.kv_signing_keys) == 0 &&
+      length(azurerm_role_assignment.audit_kv_signing_keys) + length(azurerm_role_assignment.delivery_kv_reader) == 0 &&
+      length(azurerm_role_assignment.sb_sender) == 1 &&
+      azurerm_role_assignment.sb_sender[0].principal_id == "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+    )
+    error_message = "With \"start\" on entra, the apps identity must hold neither Service Bus Receiver, the jobs queue's Data Owner, nor the signing keys or delivery reader roles."
+  }
+
+  # The floor this shape calls for, named as the reason.
+  assert {
+    condition = (
+      local.api_image_floor == "0.147.0" &&
+      startswith(local.api_image_floor_reason, "migrations = \"start\" with database_auth = \"entra\"") &&
+      local.api_image_meets_floor
+    )
+    error_message = "With \"start\" on entra and ca-workers, the api image floor must be v0.147.0, with this shape as its reason, and v0.147.0 must meet it."
+  }
+}
+
+# The same move on Azure Cache for Redis: ca-workers' own access policy, ca-api's beside it.
+run "start_on_entra_moves_ca_workers_on_azure_cache_for_redis" {
+  command = apply
+
+  # migrations = "start" in production plans, with the check's warning (migrate.tf).
+  expect_failures = [check.production_migrations_at_start, check.builtin_auth_opted_out_in_production]
+
+  variables {
+    migrations     = "start"
+    database_auth  = "entra"
+    redis_offering = "cache"
+    api_image      = "masterly.azurecr.io/release/api:v0.147.0"
+  }
+
+  assert {
+    condition = (
+      length(module.workers_identity) == 1 &&
+      module.workers[0].user_assigned_identity_ids == tolist([module.workers_identity[0].id]) &&
+      length(azurerm_redis_cache_access_policy_assignment.workers) == 1 &&
+      azurerm_redis_cache_access_policy_assignment.workers[0].object_id == "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb" &&
+      length(azurerm_redis_cache_access_policy_assignment.apps) == 1 &&
+      azurerm_redis_cache_access_policy_assignment.apps[0].object_id == "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa" &&
+      length(azurerm_managed_redis_access_policy_assignment.apps) + length(azurerm_managed_redis_access_policy_assignment.workers) == 0 &&
+      can(regex("^postgresql\\+asyncpg://masterly_workers@[^:/@]+:5432/[^?]+\\?ssl=require$", nonsensitive(local.workers_database_url))) &&
+      local.backend_env_secret_refs["MASTERLY_DATABASE_URL"] == "workers-database-url" &&
+      !contains(keys(local.backend_env_secret_refs), "MASTERLY_DATABASE_DIRECT_URL") &&
+      local.workers_env["MASTERLY_MIGRATIONS"] == "job" &&
+      contains(module.api.env_names, "MASTERLY_API_WORKERS_ROLE") &&
+      !contains(module.workers[0].env_names, "MASTERLY_API_WORKERS_ROLE")
+    )
+    error_message = "With \"start\" on entra on Azure Cache for Redis, ca-workers must run as id-<prefix>-workers with its own access policy and masterly_workers DSN, and ca-api keep its own policy."
+  }
+}
+
+# Threat: an api image older than the release that grants masterly_workers on every Environment's
+# database leaves ca-workers on a login without those grants. Demo, so that the refusal under test
+# is the only failure (production's warnings are not under test here).
+run "start_on_entra_refuses_an_api_image_below_its_floor" {
+  command = plan
+
+  variables {
+    mode             = "demo"
+    api_max_replicas = 1
+    migrations       = "start"
+    database_auth    = "entra"
+    redis_offering   = "managed"
+    api_image        = "masterly.azurecr.io/release/api:v0.146.0"
+  }
+
+  expect_failures = [azurerm_resource_group.aca]
+}
+
+run "start_on_entra_plans_with_an_api_image_at_its_floor" {
+  command = plan
+
+  variables {
+    mode             = "demo"
+    api_max_replicas = 1
+    migrations       = "start"
+    database_auth    = "entra"
+    redis_offering   = "managed"
+    api_image        = "masterly.azurecr.io/release/api:v0.147.0"
+  }
+
+  assert {
+    condition = (
+      local.workers_role_at_start &&
+      local.api_image_version == "0.147.0" &&
+      local.api_image_floor == "0.147.0" &&
+      startswith(local.api_image_floor_reason, "migrations = \"start\" with database_auth = \"entra\"") &&
+      local.api_image_meets_floor
+    )
+    error_message = "api v0.147.0 must meet the floor of \"start\" on entra with ca-workers, which must be named as its reason."
+  }
+
+  # A passing configured-image floor does not establish the running image: the app module ignores
+  # image drift. Keep the rollout prerequisite in every upgrade entry point, including release notes.
+  assert {
+    condition = alltrue(flatten([
+      for doc in [
+        "docs/identity.md",
+        "docs/data-plane.md",
+        fileexists("${path.module}/changelog.d/workers-role-at-start.md") ? "changelog.d/workers-role-at-start.md" : "CHANGELOG.md",
+        ] : [
+        for prerequisite in [
+          "Before applying the identity transition, deploy api v${local.api_image_floor} or later",
+          "through the install's image rollout/CD process.",
+          "Verify that the active `ca-api` revision is running that supported image and has started successfully.",
+          "The image floor checks the configured reference; it neither upgrades nor verifies the running image",
+        ] : strcontains(replace(file("${path.module}/${doc}"), "/\\s+/", " "), prerequisite)
+      ]
+    ]))
+    error_message = "Start+Entra upgrade instructions must require deploying and verifying the supported running API before applying the identity transition, and explain that the configured-image floor does neither."
+  }
+}
+
+# A reference with no readable tag on that shape warns, naming the role's floor, rather than
+# refusing; the vault's floor warns beside it.
+run "start_on_entra_warns_on_a_digest_only_api_image" {
+  command = plan
+
+  variables {
+    mode             = "demo"
+    api_max_replicas = 1
+    migrations       = "start"
+    database_auth    = "entra"
+    redis_offering   = "managed"
+    enable_key_vault = true
+    api_image        = "mirror.example.com/masterly/api@sha256:00b0c775ff83cd4b1d0a9c79e9290d3166f471b5576f43e4272ab0d031a9ed04"
+  }
+
+  expect_failures = [check.api_image_version_is_known_for_the_workers_role, check.api_image_version_is_known]
+
+  assert {
+    condition     = local.workers_role_at_start && local.api_image_version == null && local.api_image_meets_floor
+    error_message = "On \"start\" with entra a reference with no semver tag must warn, not refuse."
+  }
+}
+
+# The floor applies to that shape only: "start" on "password" keeps the vault's floor, so an image
+# below v0.147.0 still plans there.
+run "start_on_password_keeps_the_key_vault_floor" {
+  command = plan
+
+  variables {
+    mode             = "demo"
+    api_max_replicas = 1
+    migrations       = "start"
+    database_auth    = "password"
+    redis_offering   = "managed"
+    api_image        = "masterly.azurecr.io/release/api:v0.146.0"
+  }
+
+  assert {
+    condition = (
+      !local.workers_role_at_start &&
+      local.api_image_floor == "0.138.0" &&
+      local.api_image_meets_floor &&
+      length(local.api_workers_role_env) == 0 &&
+      !contains(keys(local.workers_env), "MASTERLY_MIGRATIONS")
+    )
+    error_message = "On \"start\" with password the floor must stay the Key Vault's, and neither app may get the role settings or MASTERLY_MIGRATIONS."
+  }
 }

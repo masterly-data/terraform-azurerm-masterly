@@ -170,14 +170,35 @@ default would have to tell a new install from a running one at plan, and the onl
 is a lookup that the deploying identity's read access can hide, so a running install on `"start"`
 could be read as new and have its databases moved to the migrate job by a default. With `"start"`
 in production every plan warns (the check `production_migrations_at_start`): on
-`database_auth = "entra"` the api's identity is then the server's Entra administrator and
-`ca-workers` runs as it, a departure from ADR 0120 §6. Outside production, unset means `"start"`.
-The plan also refuses an api image tagged below v0.136.0 with `"job"` (below v0.138.0 with the Key
-Vault), and warns when the image names no tag it can read.
+`database_auth = "entra"` the api's identity is then the server's Entra administrator, a departure
+from ADR 0120 §6. Outside production, unset means `"start"`. The plan also refuses an api image
+tagged below v0.136.0 with `"job"` (below v0.138.0 with the Key Vault), and below v0.147.0 with
+`"start"` on `database_auth = "entra"` and `ca-workers`, and warns when the image names no tag it
+can read.
 
 With `"start"` the module creates no job, no migrate identity, no app-role password, no grant and
-no migrate Entra administrator, sets no `MASTERLY_MIGRATIONS`, and `ca-api` and `ca-workers`
-migrate at start. **`"job"` needs an api image from a backend release later than v0.135.0**: the
+no migrate Entra administrator, and `ca-api` migrates at start. On `database_auth = "password"`
+`ca-workers` migrates at start too, and neither app gets `MASTERLY_MIGRATIONS`. On
+`database_auth = "entra"` on the starter server `ca-workers` does not: it runs as its own identity,
+`id-<prefix>-workers`, and signs in as `masterly_workers`, the DML-only role that `ca-api` creates
+at each start from `MASTERLY_API_WORKERS_ROLE` and `MASTERLY_API_WORKERS_ROLE_OBJECT_ID` and
+grants on the control plane and on every Environment's database (api v0.147.0 and later). It reads
+`workers-database-url` (and `workers-database-direct-url`), with no password, and carries
+`MASTERLY_MIGRATIONS=job`; `ca-api` carries none. An install upgrading on that shape from a module
+release up to 0.28.0, where `ca-workers` ran as `id-<prefix>-apps`, moves `ca-workers` to
+`id-<prefix>-workers` and its own DSN in one apply.
+
+Before applying the identity transition, deploy api v0.147.0 or later to `ca-api` through the
+install's image rollout/CD process. Verify that the active `ca-api` revision is running that
+supported image and has started successfully. Also set `api_image` or select a module channel
+whose api image meets the floor. The image floor checks the configured reference; it neither
+upgrades nor verifies the running image, because Terraform ignores changes to the container
+image. After applying, `ca-workers` signs in only once `ca-api`'s new revision has started with the
+two role settings and granted `masterly_workers` access to the control plane and every
+Environment's database. [docs/identity.md](identity.md#workload-identities-one-per-role-adr-0120-6)
+lists what the apply changes and the AcrPull grant it may need first.
+
+**`"job"` needs an api image from a backend release later than v0.135.0**: the
 migrate entry point (`masterly_app/apps/migrate.py`), `MASTERLY_MIGRATIONS`, and the creation of
 the app roles below under both `database_auth` values are in v0.136.0 and later, and the module's
 default image, v0.140.0, has them. **Known gap of v0.138.0 and v0.139.0:** under `"job"`,
@@ -293,24 +314,26 @@ secret: never in env, an ACA value secret or an output. Neither app carries the 
 Redis policy and the `workers-*` URL secrets exist only while `enable_workers` is on.
 
 **Which identity `ca-workers` runs as.** Its own wherever it can, so a grant made for it alone
-never reaches `ca-api` (through 0.26.0 an install without the vault kept it on `id-<prefix>-apps`). Its database role follows the app roles above, which only `"job"`
-on the starter server has. `ca-api` runs as `id-<prefix>-apps` on every shape:
+never reaches `ca-api` (through 0.26.0 an install without the vault kept it on `id-<prefix>-apps`,
+and through 0.28.0 `"start"` on `"entra"` did). Its database role is `masterly_workers` on the
+starter server, created by the migrate job with `"job"` and by `ca-api` at start with `"start"` on
+`"entra"`. `ca-api` runs as `id-<prefix>-apps` on every shape:
 
 | Install shape | `ca-workers` runs as | Its `AZURE_CLIENT_ID` | Its database URL |
 |---|---|---|---|
 | `"job"` on the starter server, `"entra"` or `"password"` | `id-<prefix>-workers` | That identity's | `workers-database-url`, as `masterly_workers` |
+| `"start"` on `"entra"` on the starter server | `id-<prefix>-workers` | That identity's | `workers-database-url`, as `masterly_workers`, which `ca-api` creates at start (api v0.147.0 and later) |
 | `"start"` on `"password"` | `id-<prefix>-workers` | That identity's | The shared `database-url`, through that identity's vault reference, or as a value secret without the vault |
 | BYO-DB, `"start"` or `"job"` | `id-<prefix>-workers` | That identity's | The shared `database-url`, through that identity's vault reference, or as a value secret without the vault |
-| `"start"` on `"entra"` on the starter server | `id-<prefix>-apps`, unchanged | `id-<prefix>-apps`' | The shared `database-url`, whose user is that identity |
 | `enable_workers = false` | No `ca-workers`; the worker pools run the loop, or `ca-api` does (only with `enable_key_vault = false`) | — | — |
 
-`"start"` on `"entra"` is unchanged because the shared URL's user there is the `id-<prefix>-apps`
-role, and its token is minted for `AZURE_CLIENT_ID`. On every shape where `ca-workers` runs as
-`id-<prefix>-workers`, that identity holds the backend grants it needs, and `id-<prefix>-apps` holds
-no Service Bus Data Receiver and no jobs-queue Data Owner, which go with the move.
-`workers_identity_principal_id` is set on exactly those shapes. On `"start"` and on BYO-DB
-`id-<prefix>-workers` has no database role: it is an Azure identity only, and the shared URL's own
-credential is what signs in to Postgres.
+On every shape where `ca-workers` runs as `id-<prefix>-workers`, that identity holds the backend
+grants it needs, and `id-<prefix>-apps` holds no Service Bus Data Receiver and no jobs-queue Data
+Owner, which go with the move. `workers_identity_principal_id` is set on exactly those shapes. On
+`"start"` on `"password"` and on BYO-DB `id-<prefix>-workers` has no database role: it is an Azure
+identity only, and the shared URL's own credential is what signs in to Postgres. On `"start"` on
+`"entra"` `ca-api` stays the server's Entra administrator and migrates at start, and `ca-workers`
+runs with `MASTERLY_MIGRATIONS=job` as `masterly_workers`, which holds no administrator rights.
 
 **What `id-<prefix>-apps` gives up** (ADR 0120 §6). With `"job"` on the starter server, `ca-api`'s
 identity is no Postgres administrator and holds Service Bus send only. The module creates no
@@ -349,7 +372,9 @@ runs `"job"` on the starter server on this version (see the upgrade note below).
 and the apps signing in as them, are a minor release under ADR 0062: new resources, secrets, job env and one output (`workers_identity_principal_id`), no new
 input, nothing renamed or removed. Removing the apps identity's administrator, Receiver and scaler
 grant under `"job"` is a later minor release under ADR 0062 too: no input or output changes.
-No app changes database role while `migrations` stays `"start"` or on BYO-DB.
+No app changes database role while `migrations` stays `"start"` or on BYO-DB, except `ca-workers`
+on `"start"` with `database_auth = "entra"` on the starter server, which signs in as
+`masterly_workers` there too (above).
 
 **BYO-DB.** `external_database_admin_url` (sensitive, optional) is a DSN to your database for a
 role allowed to migrate and create databases. It stays in the ACA job's own secret even with

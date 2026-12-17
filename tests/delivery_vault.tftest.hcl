@@ -479,11 +479,12 @@ run "delivery_vault_production_with_workers_own_identity" {
   expect_failures = [check.builtin_auth_opted_out_in_production]
 }
 
-# --- Delivery jobs on the apps identity: ca-workers on it ----------------------------------------
+# --- Delivery jobs on "start" with "entra": no longer on the apps identity -----------------------
 
-# migrations = "start" with database_auth = "entra" on the starter server: ca-workers runs as the
-# apps identity, so that identity runs the delivery jobs and holds the reader beside the writer.
-run "delivery_vault_shared_identity_gives_ca_api_writer_and_reader" {
+# migrations = "start" with database_auth = "entra" on the starter server: through 0.28.0 ca-workers
+# ran as the apps identity here, which then held the reader beside the writer. ca-workers now runs as
+# its own identity on this shape too, so the apps identity writes alone and id-<prefix>-workers reads.
+run "delivery_vault_start_on_entra_gives_ca_api_the_writer_alone" {
   command = apply
 
   expect_failures = [check.production_migrations_at_start, check.builtin_auth_opted_out_in_production]
@@ -491,29 +492,30 @@ run "delivery_vault_shared_identity_gives_ca_api_writer_and_reader" {
   variables {
     migrations    = "start"
     database_auth = "entra"
+    api_image     = "masterly.azurecr.io/release/api:v0.147.0"
   }
 
   assert {
     condition = (
-      !local.workers_own_identity &&
+      local.workers_own_identity &&
       length(module.workers) == 1 &&
-      length(module.workers_identity) == 0 &&
+      length(module.workers_identity) == 1 &&
       toset([
         for ra in concat(azurerm_role_assignment.delivery_kv_writer, azurerm_role_assignment.delivery_kv_reader, azurerm_role_assignment.delivery_kv_reader_workers) :
         "${ra.scope}|${ra.principal_id}|${ra.role_definition_id}"
         ]) == toset([
         "${azurerm_key_vault.delivery[0].id}|aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa|${azurerm_role_definition.delivery_writer[0].role_definition_resource_id}",
-        "${azurerm_key_vault.delivery[0].id}|aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa|${azurerm_role_definition.delivery_reader[0].role_definition_resource_id}",
+        "${azurerm_key_vault.delivery[0].id}|bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb|${azurerm_role_definition.delivery_reader[0].role_definition_resource_id}",
       ])
     )
-    error_message = "With ca-workers on the apps identity, id-<prefix>-apps must hold the delivery writer and reader roles on the delivery vault, and no other identity any role there."
+    error_message = "On start with entra, id-<prefix>-apps must hold the delivery writer alone and id-<prefix>-workers the reader on the delivery vault, and no other identity any role there."
   }
 }
 
-# --- Delivery jobs on the apps identity in demo --------------------------------------------------
+# --- The same in demo ----------------------------------------------------------------------------
 
-# Demo uses the same shared-identity reader grant with migrations at start and Entra database auth.
-run "delivery_vault_demo_shared_identity_gives_ca_api_writer_and_reader" {
+# Demo with migrations at start and Entra database auth: the same split.
+run "delivery_vault_demo_start_on_entra_gives_ca_api_the_writer_alone" {
   command = apply
 
   variables {
@@ -523,32 +525,33 @@ run "delivery_vault_demo_shared_identity_gives_ca_api_writer_and_reader" {
     enable_workers     = true
     enable_service_bus = false
     worker_pools       = {}
+    api_image          = "masterly.azurecr.io/release/api:v0.147.0"
   }
 
   assert {
     condition = (
       length(module.workers) == 1 &&
-      !local.workers_own_identity &&
-      length(module.workers_identity) == 0 &&
+      local.workers_own_identity &&
+      length(module.workers_identity) == 1 &&
       !local.worker_pools_enabled &&
       toset([
         for ra in concat(azurerm_role_assignment.delivery_kv_writer, azurerm_role_assignment.delivery_kv_reader, azurerm_role_assignment.delivery_kv_reader_workers) :
         "${ra.scope}|${ra.principal_id}|${ra.role_definition_id}"
         ]) == toset([
         "${azurerm_key_vault.delivery[0].id}|aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa|${azurerm_role_definition.delivery_writer[0].role_definition_resource_id}",
-        "${azurerm_key_vault.delivery[0].id}|aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa|${azurerm_role_definition.delivery_reader[0].role_definition_resource_id}",
+        "${azurerm_key_vault.delivery[0].id}|bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb|${azurerm_role_definition.delivery_reader[0].role_definition_resource_id}",
       ]) &&
       local.api_env["MASTERLY_DELIVERY_KEYVAULT_URL"] == "https://kvd-masterly-a1b2c3.vault.azure.net/"
     )
-    error_message = "With ca-workers on the apps identity in demo, id-<prefix>-apps must hold the delivery writer and reader roles on the delivery vault, and ca-api's env must carry its URI."
+    error_message = "On start with entra in demo, id-<prefix>-apps must hold the delivery writer alone and id-<prefix>-workers the reader, and ca-api's env must carry the vault's URI."
   }
 }
 
 # --- The in-process loop: refused ----------------------------------------------------------------
 
 # With enable_workers off and no pools the job loop would run in ca-api. The plan refuses that shape
-# with the vault on (workers.tf, enable_workers), so delivery_kv_reader serves ca-workers on the apps
-# identity alone (the run above), never an in-process loop.
+# with the vault on (workers.tf, enable_workers), so the apps identity's delivery_kv_reader has no
+# shape left with the vault: it stays only so that an upgrade from the shared shape removes it.
 run "delivery_vault_in_process_is_refused" {
   command = plan
 

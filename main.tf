@@ -1500,10 +1500,23 @@ locals {
     length(var.deployed_switches) > 0 ? { MASTERLY_DEPLOYED_SWITCHES = join(",", var.deployed_switches) } : {},
   )
 
+  # ca-api's env: the contract above and, with migrations = "start" and database_auth = "entra"
+  # (local.workers_role_at_start, workers.tf), the role it creates for ca-workers at start: its
+  # name, and id-<prefix>-workers' object id, the Entra principal it is created for. ca-api migrates
+  # at start there, so it gets no MASTERLY_MIGRATIONS. Never in api_env, which ca-workers reads:
+  # the backend refuses these two under MASTERLY_MIGRATIONS = "job", which ca-workers runs with.
+  api_workers_role_env = local.workers_role_at_start ? {
+    MASTERLY_API_WORKERS_ROLE           = local.migrate_workers_role
+    MASTERLY_API_WORKERS_ROLE_OBJECT_ID = module.workers_identity[0].principal_id
+  } : {}
+
   # ca-workers reads the api's env contract (workers.tf). Where it runs as its own identity
   # (local.workers_own_identity, workers.tf), its AZURE_CLIENT_ID, which the Key Vault, Service Bus
   # and Entra settings above set to the apps identity's, is that identity's instead. Merged last,
-  # so it is the only value. The recovery window's expiry is ca-api's alone (builtin-auth.tf):
+  # so it is the only value. Where ca-api creates its role at start (local.workers_role_at_start),
+  # ca-workers signs in as that DML-only role and leaves the migrations to ca-api, so it runs with
+  # MASTERLY_MIGRATIONS = "job": it only checks the schema stamps.
+  # The recovery window's expiry is ca-api's alone (builtin-auth.tf):
   # ca-workers serves no request, so it never carries it. The filter reads names only.
   workers_env = merge(
     {
@@ -1511,6 +1524,7 @@ locals {
       if !contains(local.builtin_auth_recovery_env_names, name)
     },
     local.workers_own_client_id ? { AZURE_CLIENT_ID = module.workers_identity[0].client_id } : {},
+    local.workers_role_at_start ? { MASTERLY_MIGRATIONS = "job" } : {},
   )
 
   # Each worker pool (workers.tf) reads the same contract, with its own identity's client id as
@@ -1854,7 +1868,7 @@ module "api" {
   memory = local.app_resources.api.memory
 
   # app_settings (app-settings.tf) last, beside the module's own names, which it may not repeat.
-  env                = merge(local.api_env, local.app_settings_env.api)
+  env                = merge(local.api_env, local.api_workers_role_env, local.app_settings_env.api)
   secrets            = local.api_value_secrets
   secret_refs        = merge(local.api_vault_secret_refs, { for name, id in local.app_settings_secret_refs.api : name => { kv_secret_id = id, identity_id = module.apps_identity.id } })
   env_secret_refs    = merge(local.api_env_secret_refs, local.app_settings_env_secret_refs.api)
@@ -1929,7 +1943,8 @@ module "api" {
     # at the same address (keyvault.tf), so this app is updated only after the new grant exists.
     azurerm_role_assignment.kv_signing_key_reader,
     # Its read of the audit checkpoint key and head (keyvault.tf, the audit vault), and the signing
-    # keys grant there where ca-workers runs as the apps identity.
+    # keys grant there, which ca-workers needed while it ran as the apps identity with the vault and
+    # which has no instance now (keyvault.tf).
     azurerm_role_assignment.audit_kv_signing_key_reader,
     azurerm_role_assignment.audit_kv_head_reader,
     azurerm_role_assignment.audit_kv_signing_keys,

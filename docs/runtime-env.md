@@ -87,12 +87,17 @@ one question: *is this a name the module can put on this app?* An application th
 the manifest does not list must get it from somewhere other than this module; a name the
 manifest lists that no application reads is a module defect.
 
-`ca-api` and `ca-workers` carry the same list on purpose: the workers container runs the same
+`ca-api` and `ca-workers` carry mostly the same list: the workers container runs the same
 image with a different command and reads the same settings. So does each worker pool's app
 (`ca-workers-${each.key}`), with its own identity's client id as `AZURE_CLIENT_ID`; the shared
 entry is `core`'s list, and every other pool carries it without the install credential
 (`MASTERLY_TELEMETRY_CLIENT_ID`, `MASTERLY_TELEMETRY_URL`, `MASTERLY_LICENSE_ISSUER_URL` and
-`MASTERLY_TELEMETRY_CLIENT_SECRET`, ADR 0120 §6). A pool's run-to-completion job
+`MASTERLY_TELEMETRY_CLIENT_SECRET`, ADR 0120 §6). Two role settings only `ca-api` carries:
+`MASTERLY_API_WORKERS_ROLE` and `MASTERLY_API_WORKERS_ROLE_OBJECT_ID` name the role it creates for
+`ca-workers` at start with `migrations = "start"` on `database_auth = "entra"`, and the backend
+refuses them on `ca-workers`, which then runs with `MASTERLY_MIGRATIONS=job`.
+
+A pool's run-to-completion job
 (`caj-workers-${each.key}-rtc`, created only for a pool that sets `run_to_completion`) carries its
 pool's list exactly, as it runs as the pool with `--run-one`. `MASTERLY_WORKER_RUN_TO_COMPLETION_POOLS`
 (the pools with such a job, sorted and comma-separated) is set on `ca-api`, every pool and every
@@ -106,7 +111,7 @@ greater than the 900-second job lease, and the plan refuses `run_to_completion` 
 `enable_service_bus = false`, as the polling binding has no queue to trigger it.
 See [scaling.md](scaling.md), "Worker pools".
 
-One name is `ca-api`'s alone, though the manifest lists it under `ca-workers`,
+Another name is `ca-api`'s alone, though the manifest lists it under `ca-workers`,
 `ca-workers-${each.key}` and `caj-workers-${each.key}-rtc` too:
 `MASTERLY_BUILTIN_AUTH_RECOVERY_UNTIL`, the recovery window's expiry, which the module sets on
 `ca-api` only with `builtin_auth_api` (so while `MASTERLY_L1_TOKEN_REQUIRED` is on) and while
@@ -120,7 +125,9 @@ lists the name wherever `local.api_env` is copied.
 
 `caj-migrate` runs the same image too, with its install context, database settings and Key Vault
 binding for BYO-DB connections. The module creates `caj-migrate`, and sets `MASTERLY_MIGRATIONS`
-on the other two, only with `migrations = "job"`; both are listed because that input can make the module set them.
+on `ca-api` and `ca-workers`, with `migrations = "job"`. With `migrations = "start"` on
+`database_auth = "entra"`, `ca-workers` alone also receives `MASTERLY_MIGRATIONS=job` when
+it uses its own role; `ca-api` keeps migrating at start. The manifest lists names set by either shape.
 
 
 ## The Organization binding

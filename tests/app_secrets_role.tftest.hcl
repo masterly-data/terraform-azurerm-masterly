@@ -97,8 +97,12 @@ run "app_secrets_role_reads_writes_and_deletes_secrets_and_nothing_more" {
   # migrations = "start" in production plans, with the check's warning (migrate.tf).
   expect_failures = [check.production_migrations_at_start, check.builtin_auth_opted_out_in_production]
 
+  # "start" on "entra" (production's default database_auth), where ca-workers runs as its own
+  # identity and signs in as the role ca-api creates at start, so the api image is at that floor.
   variables {
-    migrations = "start"
+    migrations    = "start"
+    database_auth = "entra"
+    api_image     = "masterly.azurecr.io/release/api:v0.147.0"
   }
 
   override_module {
@@ -114,6 +118,11 @@ run "app_secrets_role_reads_writes_and_deletes_secrets_and_nothing_more" {
   override_module {
     target  = module.migrate_identity
     outputs = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-aca/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-masterly-migrate", principal_id = "dddddddd-dddd-dddd-dddd-dddddddddddd", client_id = "dddddddd-dddd-dddd-dddd-cccccccccccc", tenant_id = "00000000-0000-0000-0000-000000000000", name = "id-masterly-migrate" }
+  }
+
+  override_module {
+    target  = module.workers_identity
+    outputs = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-aca/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-masterly-workers", principal_id = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", client_id = "bbbbbbbb-bbbb-bbbb-bbbb-cccccccccccc", tenant_id = "00000000-0000-0000-0000-000000000000", name = "id-masterly-workers" }
   }
 
   # Threat: a wildcard, deletedSecrets/*, keys/* or secrets/update/action silently gives back what
@@ -147,22 +156,57 @@ run "app_secrets_role_reads_writes_and_deletes_secrets_and_nothing_more" {
     error_message = "The app secrets role's name must carry the install suffix, and it must be defined on and assignable only within the data resource group."
   }
 
-  # Shared identity: ca-api's identity holds the role on the vault, ca-workers runs as the same
-  # identity, and no app identity holds Secrets Officer on the vault.
+  # ca-workers on its own identity on "start" with "entra": each identity holds the role on the vault,
+  # and each app's vault references resolve as its own identity, as on "job" (the next run).
   assert {
     condition = (
-      !local.workers_own_identity &&
+      local.workers_own_identity &&
       length(azurerm_role_assignment.kv_app_secrets) == 1 &&
-      length(azurerm_role_assignment.kv_app_secrets_workers) == 0 &&
+      length(azurerm_role_assignment.kv_app_secrets_workers) == 1 &&
       azurerm_role_assignment.kv_app_secrets[0].scope == azurerm_key_vault.this[0].id &&
       azurerm_role_assignment.kv_app_secrets[0].principal_id == "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa" &&
+      azurerm_role_assignment.kv_app_secrets_workers[0].scope == azurerm_key_vault.this[0].id &&
+      azurerm_role_assignment.kv_app_secrets_workers[0].principal_id == "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb" &&
       endswith(azurerm_role_definition.app_secrets[0].role_definition_resource_id, "/a99a5ec1-0000-4000-8000-000000000001") &&
       azurerm_role_assignment.kv_app_secrets[0].role_definition_id == azurerm_role_definition.app_secrets[0].role_definition_resource_id &&
+      azurerm_role_assignment.kv_app_secrets_workers[0].role_definition_id == azurerm_role_definition.app_secrets[0].role_definition_resource_id &&
       alltrue([for ref in values(local.api_vault_secret_refs) : ref.identity_id == module.apps_identity.id]) &&
-      alltrue([for ref in values(local.backend_vault_secret_refs) : ref.identity_id == module.apps_identity.id]) &&
+      alltrue([for ref in values(local.backend_vault_secret_refs) : ref.identity_id == module.workers_identity[0].id]) &&
       length(local.api_vault_secret_refs) > 0 && length(local.backend_vault_secret_refs) > 0
     )
-    error_message = "With a shared identity, ca-api's identity must hold the app secrets role on the vault, and every api and backend vault reference must resolve as it."
+    error_message = "On start with entra, ca-api's and ca-workers' identities must each hold the app secrets role on the vault, and each app's vault references must resolve as its own identity."
+  }
+
+  # Threat: the move widens ca-workers' Azure rights. id-<prefix>-workers holds exactly the grants it
+  # holds on "job": AcrPull, Service Bus Sender and Receiver on the namespace, Data Owner on the jobs
+  # queue, and the app secrets and signing keys roles on the vault, with its Azure Cache for Redis
+  # policy. The apps identity keeps none of the grants it held only for ca-workers.
+  assert {
+    condition = (
+      toset([
+        for ra in concat(
+          azurerm_role_assignment.acr_pull, azurerm_role_assignment.acr_pull_frontend, azurerm_role_assignment.acr_pull_migrate, azurerm_role_assignment.acr_pull_workers, azurerm_role_assignment.acr_pull_serve, azurerm_role_assignment.acr_pull_edge,
+          azurerm_role_assignment.sb_sender, azurerm_role_assignment.sb_receiver, azurerm_role_assignment.sb_sender_workers, azurerm_role_assignment.sb_receiver_workers,
+          azurerm_role_assignment.sb_scaler, azurerm_role_assignment.sb_scaler_workers, azurerm_role_assignment.acs_email_sender, azurerm_role_assignment.acs_email_sender_workers,
+          azurerm_role_assignment.kv_app_secrets, azurerm_role_assignment.kv_signing_key_reader, azurerm_role_assignment.kv_signing_keys, azurerm_role_assignment.kv_app_secrets_workers, azurerm_role_assignment.kv_signing_keys_workers,
+          azurerm_role_assignment.kv_secrets_user_migrate_api_role_password, azurerm_role_assignment.kv_secrets_user_migrate_workers_role_password, azurerm_role_assignment.kv_secrets_user_serve, azurerm_role_assignment.kv_secrets_user_edge,
+          values(azurerm_role_assignment.kv_secrets_officer_deployer), values(azurerm_role_assignment.kv_secrets_user_frontend), values(azurerm_role_assignment.app_settings_secret_reader), values(azurerm_role_assignment.kv_secrets_user_migrate),
+          values(azurerm_role_assignment.kv_byo_database_reader_migrate), values(azurerm_role_assignment.kv_secrets_reader), azurerm_role_assignment.frontend_certificate_reader, azurerm_role_assignment.edge_certificate_reader,
+        ) : "${ra.scope}|${ra.role_definition_name}|${ra.role_definition_id}" if ra.principal_id == "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+        ]) == toset([
+        "${var.acr_id}|AcrPull|(assigned by name)",
+        "${azurerm_servicebus_namespace.this[0].id}|Azure Service Bus Data Sender|(assigned by name)",
+        "${azurerm_servicebus_namespace.this[0].id}|Azure Service Bus Data Receiver|(assigned by name)",
+        "${azurerm_servicebus_queue.jobs[0].id}|Azure Service Bus Data Owner|(assigned by name)",
+        "${azurerm_key_vault.this[0].id}|(assigned by id)|${azurerm_role_definition.app_secrets[0].role_definition_resource_id}",
+        "${azurerm_key_vault.this[0].id}|(assigned by id)|${azurerm_role_definition.signing_keys[0].role_definition_resource_id}",
+      ]) &&
+      length(azurerm_redis_cache_access_policy_assignment.workers) == 1 &&
+      azurerm_redis_cache_access_policy_assignment.workers[0].object_id == "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb" &&
+      length(azurerm_managed_redis_access_policy_assignment.workers) == 0 &&
+      length(azurerm_role_assignment.sb_receiver) + length(azurerm_role_assignment.sb_scaler) + length(azurerm_role_assignment.kv_signing_keys) == 0
+    )
+    error_message = "On start with entra, id-<prefix>-workers must hold exactly the grants and Redis policy it holds on \"job\", and the apps identity none of those it gave up."
   }
 
   # Threat: the role reaches the public front door or the schema owner, or Secrets Officer is still
@@ -178,30 +222,32 @@ run "app_secrets_role_reads_writes_and_deletes_secrets_and_nothing_more" {
           values(azurerm_role_assignment.kv_secrets_officer_deployer), values(azurerm_role_assignment.kv_secrets_user_frontend), values(azurerm_role_assignment.app_settings_secret_reader), values(azurerm_role_assignment.kv_secrets_user_migrate),
           values(azurerm_role_assignment.kv_byo_database_reader_migrate), values(azurerm_role_assignment.kv_secrets_reader),
         ) : ra if ra.role_definition_id == azurerm_role_definition.app_secrets[0].role_definition_resource_id
-      ]) == 1 &&
+      ]) == 2 &&
       length([
         for ra in concat(
           azurerm_role_assignment.kv_app_secrets, azurerm_role_assignment.kv_app_secrets_workers,
           azurerm_role_assignment.kv_signing_key_reader, azurerm_role_assignment.kv_signing_keys, azurerm_role_assignment.kv_signing_keys_workers,
           values(azurerm_role_assignment.kv_secrets_officer_deployer), values(azurerm_role_assignment.kv_secrets_user_frontend), values(azurerm_role_assignment.app_settings_secret_reader), values(azurerm_role_assignment.kv_secrets_user_migrate),
           values(azurerm_role_assignment.kv_byo_database_reader_migrate), values(azurerm_role_assignment.kv_secrets_reader),
-        ) : ra if(ra.role_definition_name == "Key Vault Secrets Officer" || endswith(lower(ra.role_definition_id), "/b86a8fe4-44ce-4948-aee5-eccb2c155cd7")) && contains(["aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "ffffffff-ffff-ffff-ffff-ffffffffffff", "dddddddd-dddd-dddd-dddd-dddddddddddd"], ra.principal_id)
+        ) : ra if(ra.role_definition_name == "Key Vault Secrets Officer" || endswith(lower(ra.role_definition_id), "/b86a8fe4-44ce-4948-aee5-eccb2c155cd7")) && contains(["aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", "ffffffff-ffff-ffff-ffff-ffffffffffff", "dddddddd-dddd-dddd-dddd-dddddddddddd"], ra.principal_id)
       ]) == 0
     )
-    error_message = "With a shared identity, only ca-api's identity may hold the app secrets role, and no app identity may hold Key Vault Secrets Officer on the vault."
+    error_message = "Only ca-api's and ca-workers' identities may hold the app secrets role, and no app identity may hold Key Vault Secrets Officer on the vault."
   }
 
-  # Beside it, the signing roles, by id: with ca-workers on the apps identity (start on entra), that
-  # identity holds both the reader and the signing keys role on the vault, never Crypto Officer.
+  # Beside it, the signing roles, by id: key read for ca-api, create and sign for ca-workers' own
+  # identity alone, as on "job"; never Crypto Officer.
   assert {
     condition = (
       azurerm_role_assignment.kv_signing_key_reader[0].role_definition_id == azurerm_role_definition.signing_key_reader[0].role_definition_resource_id &&
       azurerm_role_assignment.kv_signing_key_reader[0].scope == azurerm_key_vault.this[0].id &&
       azurerm_role_assignment.kv_signing_key_reader[0].principal_id == "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa" &&
-      azurerm_role_assignment.kv_signing_keys[0].role_definition_id == azurerm_role_definition.signing_keys[0].role_definition_resource_id &&
-      azurerm_role_assignment.kv_signing_keys[0].principal_id == "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+      length(azurerm_role_assignment.kv_signing_keys) == 0 &&
+      azurerm_role_assignment.kv_signing_keys_workers[0].role_definition_id == azurerm_role_definition.signing_keys[0].role_definition_resource_id &&
+      azurerm_role_assignment.kv_signing_keys_workers[0].scope == azurerm_key_vault.this[0].id &&
+      azurerm_role_assignment.kv_signing_keys_workers[0].principal_id == "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
     )
-    error_message = "With ca-workers on the apps identity, that identity must hold the signing key reader and signing keys roles on the vault."
+    error_message = "On start with entra, ca-api's identity must hold the signing key reader role and ca-workers' own the signing keys role, and the apps identity no signing keys role."
   }
 }
 

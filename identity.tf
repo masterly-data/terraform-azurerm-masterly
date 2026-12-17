@@ -50,9 +50,11 @@ module "migrate_identity" {
 # database role, masterly_workers, which the migrate job creates on database_auth = "entra" from
 # this identity's object id (migrate.tf). ca-workers runs as it (workers.tf) and it holds the backend
 # grants ca-workers needs (each `*_workers` grant), and is no Postgres administrator.
-# Wherever ca-workers exists, except migrations = "start" with database_auth = "entra" on the
-# starter server (local.workers_own_identity, workers.tf), where both apps sign in to Postgres as
-# the apps identity and ca-workers runs as it. With the app roles but without ca-workers
+# With migrations = "start" and database_auth = "entra" on the starter server it is also the
+# principal of masterly_workers, which ca-api creates there at start from its object id
+# (local.workers_role_at_start, workers.tf). Wherever ca-workers exists, except an install whose
+# pull grant would have to reach it out of band first (local.workers_own_identity, workers.tf),
+# where ca-workers stays on the apps identity. With the app roles but without ca-workers
 # (enable_workers = false) the identity still exists for the migrate job's role, but holds no
 # grant and no DSN secret.
 module "workers_identity" {
@@ -155,8 +157,13 @@ locals {
 
 # --- The api image is new enough for the grants this module makes -------------------------------
 #
-# Three of this module's choices hold only for a recent enough api image, and the module cannot
+# Four of this module's choices hold only for a recent enough api image, and the module cannot
 # see the image's code, so it reads the version:
+#   - migrations = "start" with database_auth = "entra" on the starter server, with ca-workers
+#     (workers_role_at_start, workers.tf): ca-workers signs in as masterly_workers, which ca-api
+#     creates at start from MASTERLY_API_WORKERS_ROLE and grants on the control plane and on every
+#     Environment's database in api v0.147.0 and later. With an older ca-api the role does not
+#     exist, or holds no grant on any Environment's database, and ca-workers' jobs fail.
 #   - trusted_issuer (auth.tf): service accounts bound to a trusted issuer's client, and the
 #     consume, ingest and MCP chains that map its tokens to them, are in api v0.139.0 and later.
 #     An older image reads MASTERLY_TRUSTED_ISSUERS but binds no account to it.
@@ -181,11 +188,16 @@ locals {
   )
   # Each floor this install's inputs call for, highest first, so the first is the floor. A new
   # floor goes in its place in this order.
-  api_image_floors = [for floor in [
+  # The workers role's floor is kept apart from the others because it reads enable_workers
+  # (workers_role_at_start): the check below reads the others alone, so a plan that refuses
+  # enable_workers still evaluates it, and the role's own check covers that floor.
+  api_image_workers_role_floor = { version = "0.147.0", reason = "migrations = \"start\" with database_auth = \"entra\": ca-workers signs in as masterly_workers, which ca-api creates at start and grants on every Environment's database in v0.147.0 and later" }
+  api_image_input_floors = [for floor in [
     { applies = var.trusted_issuer != null, version = "0.139.0", reason = "trusted_issuer: service accounts bound to a trusted issuer's client are in v0.139.0 and later" },
     { applies = var.enable_key_vault, version = "0.138.0", reason = "enable_key_vault: ca-api holds Key Vault key read only, and from v0.138.0 only the workers process creates and signs keys" },
     { applies = local.migrate_job, version = "0.136.0", reason = "migrations = \"job\": the migrate entry point and the app roles are in v0.136.0 and later" },
   ] : floor if floor.applies]
+  api_image_floors       = concat(local.workers_role_at_start ? [local.api_image_workers_role_floor] : [], local.api_image_input_floors)
   api_image_floor        = length(local.api_image_floors) == 0 ? null : local.api_image_floors[0].version
   api_image_floor_reason = length(local.api_image_floors) == 0 ? "" : local.api_image_floors[0].reason
 
@@ -198,8 +210,17 @@ locals {
 
 check "api_image_version_is_known" {
   assert {
-    condition     = local.api_image_floor == null || local.api_image_version != null
-    error_message = "api_image (${coalesce(var.api_image, "unset")}) names no semver tag this module can read, so the plan cannot check it against the floor this install needs: api v${coalesce(local.api_image_floor, "0.0.0")} or later (${local.api_image_floor_reason}). Confirm the image is that release or later; an older one breaks it at runtime."
+    condition     = length(local.api_image_input_floors) == 0 || local.api_image_version != null
+    error_message = "api_image (${coalesce(var.api_image, "unset")}) names no semver tag this module can read, so the plan cannot check it against the floor this install needs: api v${try(local.api_image_input_floors[0].version, "0.0.0")} or later (${try(local.api_image_input_floors[0].reason, "")}). Confirm the image is that release or later; an older one breaks it at runtime."
+  }
+}
+
+# The same warning for the workers role's floor, which the check above leaves out (see
+# api_image_workers_role_floor).
+check "api_image_version_is_known_for_the_workers_role" {
+  assert {
+    condition     = !local.workers_role_at_start || local.api_image_version != null
+    error_message = "api_image (${coalesce(var.api_image, "unset")}) names no semver tag this module can read, so the plan cannot check it against the floor this install needs: api v${local.api_image_workers_role_floor.version} or later (${local.api_image_workers_role_floor.reason}). Confirm the image is that release or later; an older one leaves ca-workers on a database role that does not exist or holds no grant on any Environment's database."
   }
 }
 

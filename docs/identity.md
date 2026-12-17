@@ -738,7 +738,7 @@ table below is then not held.
 |---|---|---|---|
 | `id-<prefix>-frontend` | `ca-frontend` | `AcrPull`; Key Vault Secrets User on each of its own secrets only | Any vault-scope role, Service Bus, Redis, ACS, database access |
 | `id-<prefix>-apps` | `ca-api` | `AcrPull`; the app secrets role on the vault; the signing key reader role on the vault (`keys/read`: a key's public half, for the audit signing-key, export and verify routes); on the audit vault, the signing key reader role and the audit head reader role (`getSecret`); on the delivery vault, the delivery secrets writer role, and the delivery secrets reader role only where delivery jobs run as this identity (`ca-workers` on it); Service Bus Data Sender, and Service Bus Data Receiver on the namespace only where the job loop runs as this identity (`ca-api` in-process, or `ca-workers` on it); the email sender role on the ACS resource (no access keys, key rotation or delete); on `redis_auth = "entra"` a Redis data access policy; with `migrations = "job"` on the starter server, the DML-only database role `masterly_api` | Key Vault Crypto Officer or any key create or sign right; the ACS access keys (`listKeys`), key rotation or delete of the Communication Service; with `worker_pools` or `ca-workers` on its own identity, Service Bus Data Receiver or Data Owner at any scope (it holds Data Sender alone, and so cannot receive from a pool's queue or `masterly-jobs`) and the delivery secrets reader role; with `migrations = "job"`, any Postgres administrator |
-| `id-<prefix>-workers` | `ca-workers` | `AcrPull`; the app secrets role and the signing keys role on the vault, each conditioned to read only its own `install-*` secrets and to write or delete none; the signing keys role on the audit vault; the delivery secrets reader role on the delivery vault; Service Bus Data Sender and Data Receiver, and Data Owner on the jobs queue only while `ca-workers` scales on it; the email sender role on the ACS resource; on `redis_auth = "entra"` a Redis data access policy; with `migrations = "job"` on the starter server, the DML-only database role `masterly_workers` | Key Vault Crypto Officer; the ACS access keys, key rotation or delete; any Postgres administrator; read of another identity's `install-*` secret (`ca-frontend`'s, `ca-api`'s, the migrate job's DSNs and the app roles' passwords), or any write or delete of an `install-*` secret |
+| `id-<prefix>-workers` | `ca-workers` | `AcrPull`; the app secrets role and the signing keys role on the vault, each conditioned to read only its own `install-*` secrets and to write or delete none; the signing keys role on the audit vault; the delivery secrets reader role on the delivery vault; Service Bus Data Sender and Data Receiver, and Data Owner on the jobs queue only while `ca-workers` scales on it; the email sender role on the ACS resource; on `redis_auth = "entra"` a Redis data access policy; with `migrations = "job"` on the starter server, or with `migrations = "start"` on `database_auth = "entra"` there, the DML-only database role `masterly_workers` | Key Vault Crypto Officer; the ACS access keys, key rotation or delete; any Postgres administrator; read of another identity's `install-*` secret (`ca-frontend`'s, `ca-api`'s, the migrate job's DSNs and the app roles' passwords), or any write or delete of an `install-*` secret |
 | `id-<prefix>-workers-<pool>` | `ca-workers-<pool>`, one per `worker_pools` entry (`core`, `integration`); none by default (see [scaling.md](scaling.md), "Worker pools") | `AcrPull`; Key Vault Secrets User on the vault, conditioned to read only the pool's own `install-*` secrets; on `redis_auth = "entra"` a Redis data access policy; `core` only: the signing keys role on the vault (with the same condition, and no write of an `install-*` secret) and on the audit vault, and the install credential (`MASTERLY_TELEMETRY_CLIENT_ID`, the telemetry and licence-refresh URLs, and the `telemetry-client-secret` reference: licence refresh and the fleet snapshot run there, ADR 0120 §6); `integration` only: the email sender role on the ACS resource and the delivery secrets reader role on the delivery vault; with `enable_service_bus`, Service Bus Data Receiver and Data Owner on the pool's own queue (`masterly-jobs-<pool>-continuous_worker`) alone, and Service Bus Data Sender on the namespace | The app secrets role, Key Vault Secrets Officer or Crypto Officer; the signing key reader, audit head reader or delivery secrets writer role; any Service Bus role on another pool's queue or on `masterly-jobs`, and any Service Bus role at the namespace's scope other than Data Sender; any role at a resource group's or subscription's scope; any Postgres administrator; for `core`, any role on the delivery vault; for `integration`, any key right, any role on the audit vault, and the install credential's env, Key Vault reference or secret (its Secrets User's condition refuses `install-telemetry-client-secret`) |
 | `id-<prefix>-migrate` | `caj-migrate`, with `migrations = "job"`; attached to no Container App and no ingress | `AcrPull`; Key Vault Secrets User on each of its own secrets and on the BYO-DB secrets named in `migrate_byo_database_secret_names`; on `database_auth = "entra"`, the starter server's only Microsoft Entra administrator | Any vault-scope role, any key right, Service Bus, Redis, ACS |
 | `id-<prefix>-edge` | `ca-edge`, with `edge` set | `AcrPull` at most, for an image on the install's registry | Data, queue, secret or key rights |
@@ -819,15 +819,50 @@ identities and you grant AcrPull yourself, `ca-workers` also stays on `id-<prefi
 `id-<prefix>-workers` would be created in the apply that moves `ca-workers` to it, before you could
 grant it AcrPull. Set `acr_id` or `registry_identity_id`, or turn the vault on, and it moves.
 
-**The one shape where two apps share an identity in production.** With `migrations = "start"` and
-`database_auth = "entra"` on the starter server, both `ca-api` and `ca-workers` migrate at start
-and sign in to Postgres as the server's Entra administrator, `id-<prefix>-apps`, so `ca-workers`
-runs as that identity, which then also holds the signing keys role (key signing and secret-write
-permissions on both the main and audit vaults), Service Bus Data Receiver and the jobs
-queue's Data Owner. This is a departure from ADR 0120 §6, and in `mode = "production"`
-every plan warns about it (the check `production_migrations_at_start`). `migrations = "job"`, what
-a new production install sets, removes it: see
-[The migrate job](data-plane.md#the-migrate-job).
+**`migrations = "start"` with `database_auth = "entra"`.** On the starter server `ca-api` migrates
+at start and signs in to Postgres as the server's Entra administrator, `id-<prefix>-apps`. This is
+a departure from ADR 0120 §6, and in `mode = "production"` every plan warns about it (the check
+`production_migrations_at_start`). `migrations = "job"`, what a new production install sets,
+removes it: see [The migrate job](data-plane.md#the-migrate-job). `ca-workers` runs as its own
+identity, `id-<prefix>-workers`, with the same grants it holds on `migrations = "job"` and no
+database administrator rights. It signs in as `masterly_workers`, a DML-only role that `ca-api`
+creates at each start as an Entra principal for `id-<prefix>-workers`' object id, then grants on
+the control plane and on every Environment's database. The module tells `ca-api` the role through
+`MASTERLY_API_WORKERS_ROLE` and `MASTERLY_API_WORKERS_ROLE_OBJECT_ID`. `ca-workers` reads its own
+DSN secrets, `workers-database-url` (and `workers-database-direct-url` with `postgres_pgbouncer`),
+with no password in them, and runs with `MASTERLY_MIGRATIONS = "job"`: it leaves the migrations to
+`ca-api` and only checks the schema stamps. This needs api v0.147.0 or later, the first release
+that grants the role on every Environment's database; the plan refuses an `api_image` tagged below
+it on this shape.
+
+*Upgrading an install on this shape.* Module releases up to 0.28.0 ran `ca-workers` here as
+`id-<prefix>-apps`, the only production shape where two apps shared an identity.
+
+Before applying the identity transition, deploy api v0.147.0 or later to `ca-api` through the
+install's image rollout/CD process. Verify that the active `ca-api` revision is running that
+supported image and has started successfully. Also set `api_image` to that release or later, or
+select a module channel whose api image meets the floor. The image floor checks the configured
+reference; it neither upgrades nor verifies the running image, because Terraform ignores changes
+to the container image. Changing `api_image` or the channel alone can leave an existing v0.146.0
+revision running without the Environment grants that `masterly_workers` needs.
+
+The first apply of a later module release:
+
+- creates `id-<prefix>-workers` and its grants (the same ones as on `migrations = "job"`), and
+  removes the grants `id-<prefix>-apps` held only for `ca-workers`: Service Bus Data Receiver, the
+  jobs queue's Data Owner, the signing keys roles on the main and audit vaults, and the delivery
+  vault's reader role, each after `ca-workers` has been updated;
+- writes `workers-database-url` (and `workers-database-direct-url`) to the vault, and moves
+  `ca-workers` to `id-<prefix>-workers`, to those secrets and to `MASTERLY_MIGRATIONS = "job"`;
+- gives `ca-api` the two role settings, and updates `ca-workers` after `ca-api`.
+
+After applying, `ca-workers` can sign in only once `ca-api`'s new revision has started with the two
+role settings and granted `masterly_workers` access to the control plane and every Environment's
+database. A `ca-workers` replica that starts first cannot sign in and restarts until then;
+Terraform orders the updates, but waits for `ca-api`'s update only, not its start. With `acr_id`
+null and no `registry_identity_id`, grant AcrPull to `id-<prefix>-workers` before `ca-workers`
+moves, as in 0.24.0: apply `-target=module.workers_identity` first, grant it (the output
+`workers_identity_principal_id`), then apply in full.
 
 ### Extra application settings (`app_settings`)
 

@@ -58,7 +58,8 @@ environment, raise it with us rather than editing a vendored copy.
   `workers_min_replicas = 0` the queue rule is still what wakes a replica. Both only have an effect
   while `workers_max_replicas` is above the minimum. The queue rule
   authenticates as the identity `ca-workers` runs as (`id-<prefix>-workers`, or the apps' managed
-  identity with `migrations = "start"` on `"entra"` or without the vault), which the module grants
+  identity on an install without the vault whose out-of-band pull grant would have to reach
+  `id-<prefix>-workers` first), which the module grants
   **Azure Service Bus Data Owner** on the jobs queue alone, to let the scaler read the queue's message count. With the
   rule in place, `workers_min_replicas = 0` is a usable setting on this binding: the rule is what
   starts a worker when jobs arrive.
