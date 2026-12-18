@@ -30,7 +30,11 @@
         "frontend": "masterly.azurecr.io/release/frontend:v0.155.1"
       },
       "api_claims_version": 4,
-      "edge_image": "masterly.azurecr.io/release/edge:v1.40.2@sha256:8de97e654644827d62afdbf7e1d3dc9fee01a8690d410dd1c63a30dc6b6cecbb"
+      "edge_image": "masterly.azurecr.io/release/edge:v1.40.2@sha256:8de97e654644827d62afdbf7e1d3dc9fee01a8690d410dd1c63a30dc6b6cecbb",
+      "digests": {
+        "api": "sha256:94f644b9c60d9495494ffde1bf3bb0331169105baceba61a90c60aa253f9d7f3",
+        "frontend": "sha256:bc7835a3926e9a25a544d992a7c79314de09e99337ed27bde20ed95977382bc1"
+      }
     },
     "0.27.0": {
       "date": "2026-12-02",
