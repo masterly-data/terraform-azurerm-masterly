@@ -25,7 +25,7 @@ inventing one now would be exactly the retyped-value failure the manifest exists
 
 ## [Unreleased]
 
-## [0.28.0] - 2026-12-16
+## [0.29.0] - 2026-12-18
 
 ### Added
 
@@ -107,6 +107,49 @@ inventing one now would be exactly the retyped-value failure the manifest exists
 - `environment_infrastructure_resource_group_names` names the resource group Azure creates for the infrastructure (load balancer and public IP) of each workload-profiles Container Apps environment, keyed by environment: `front`, `app`, `workers`, and `core`, `outbound` and `extension` when their add-on is on. An install whose policy needs these names before the apply, for example to exclude the groups from a required-tags rule, can now set them, instead of taking Azure's `ME_<environment>_<resource group>_<location>`. Unset (the default), nothing changes: Azure names each group and an existing install plans no change. `aca-<name_prefix>` cannot be named (Azure accepts a name only for a workload-profiles environment); a new install that must name every group sets `retire_runtime_environment = true` from its first apply. **Adding, changing or removing an entry for an existing environment replaces that environment and every app in it: set it in an install's first apply and never change it afterwards.**
 - **`edge.front_door_only`: `ca-edge` admits only your Front Door.** Set it to `true` beside `front_door_id`, and `ca-edge` refuses with `403` every request whose `X-Azure-FDID` is not exactly that id, before its rate limiter, token check or routes run, so `/v1` and `/mcp` cannot be reached around your Front Door profile. Front Door's addresses are shared by every profile in Azure, so an allowlist of them alone does not mean your profile. Nothing on `ca-edge` is exempt: its health probes are TCP. The plan is refused with it set and `front_door_id` null. It is separate from `front_door_id`, which still locks `ca-frontend` alone, so an install that puts the frontend behind Front Door and lets machine clients reach `ca-edge` directly is unaffected. False (the default) renders the Envoy configuration exactly as before, so **upgrading plans no change**. The refusal's body is Envoy's `RBAC: access denied`, logged as `rbac_access_denied_matched_policy[none]`. With it set, `edge.rate_limit_per_client` counts each client's own address, the one Front Door appends to `X-Forwarded-For`, not Front Door's: `ca-edge` trusts Front Door's hop as well as the Container Apps ingress's, which it can do only because every request Front Door did not relay is already refused. With `ca-edge` as the only origin in its group, disable the group's health probes: Front Door counts only `200` as healthy, and `ca-edge` has no health path of its own. Setting it rolls a new `ca-edge` revision. See `docs/networking.md`, "Behind a reverse proxy".
 - **`examples/production` takes `front_door_id`**, passed to the module, and `edge.front_door_only`.
+- Worker pool apps (`ca-workers-core`, `ca-workers-integration`; `worker_pools`, off by default) have an HTTP liveness probe on `/healthz` and a readiness probe on `/readyz`, both on port 8001, with `MASTERLY_WORKER_HEALTH_PORT = "8001"` in their env (ADR 0102 A6). Ingress stays off. Readiness timeout is 8 s, and each probe tolerates 485 s of continuous failure, as `ca-api` does. A pool image or command override must run a backend release whose pool root answers on that port, or liveness restarts the pool. The default pool image is the api image this module release pins, and the backend's `worker-health-port` change is not in a tagged release yet, so do not turn pools on until a backend release ships it and a module release pins that image.
+- `aca-container-app` takes `probe_port`, the port both probes target. Null (the default) falls back to `ingress_target_port`, so every other app plans unchanged. Its `liveness_probe` and `readiness_probe` outputs now carry the effective `port`.
+- **`app_settings`: extra environment variables per role.** For a setting the module has no input of its own for, set plain `values` or `key_vault_secrets` on `api`, `workers` (`ca-workers` and every worker pool), `frontend` or `migrate` (`caj-migrate`). A reference is a secret's versionless id in the install's own Key Vault (create it with the `key_vault_id` output). The app holds a Key Vault reference, never the value, and the identity it runs as gets Key Vault Secrets User on that one secret alone. The plan is refused for:
+  - a name the module sets on that role's app, in any letter case (`RUNTIME_ENV.json` lists them), so the module's own settings can be added to but never replaced;
+  - a secret in another vault, or a versioned id;
+  - a secret the module itself keeps in the vault (`install-*`) or the application seals there at runtime (`<name>-<ULID>`), in any letter case;
+  - references without `enable_key_vault`;
+  - a role that does not run.
+
+  Unset (the default), every app plans exactly as before, so **upgrading plans no change**. See `docs/identity.md`, "Extra application settings".
+- **Three outputs for a configuration that builds on the install.** `key_vault_id` is the main Key Vault's resource id, beside `key_vault_uri`; null without `enable_key_vault`. `virtual_network_id` is the install's VNet: the one the module creates, or on an injected network the one the injected subnets belong to. `identities` maps each role to its user-assigned identity: `apps`, `frontend`, `migrate`, `workers`, `serve` and `edge`, plus `worker_pools` keyed by pool name. Each entry has `id`, `name`, `principal_id` and `client_id`, and a role is null where the install creates no identity it runs as: `workers` only where `ca-workers` runs as its own identity, and `worker_pools` is `{}` without pools. Use them to put secrets in the vault, peer a hub, or grant an identity a role without looking anything up by name. They carry identifiers only, and none is sensitive. Every existing output is unchanged and no resource changes, so **upgrading plans no change**.
+- **`org_id` may be null, for an install that serves many Organizations and takes the Organization from each request.** No released application image serves that yet: until one does, an install with `org_id = null` plans but its apps refuse to start, so keep `org_id` set. The module sets neither `MASTERLY_ORG_ID` nor the `org-id` tag. The plan is refused unless `app_settings` gives `MASTERLY_ORG_BINDING = "request"`, as a plain value, to every backend role that runs: `api`; `workers`, with `enable_workers` or `worker_pools`; and `migrate`, with `migrations = "job"`. It is also refused with `org_name`, `initial_owner_email`, `breakglass_owner_email` or `breakglass_secret_hash` set, because each acts for one Organization. With `org_id` set, as on every install today, the plan is unchanged, and `MASTERLY_ORG_BINDING = "request"` is refused on any role.
+- **`RUNTIME_ENV.json` carries `organization_binding`:** the setting and value the module requires under `org_id = null`. It is a new top-level key, so `schema_version` stays 1.
+- With `builtin_auth_api = true`, `builtin_auth_recovery_until` now tells `ca-api` the recovery
+  window's expiry: `ca-api`'s environment carries `MASTERLY_BUILTIN_AUTH_RECOVERY_UNTIL`, the input
+  verbatim, while `MASTERLY_L1_TOKEN_REQUIRED` is on and the window is open (ADR 0117, amended
+  2026-11-02, item 5; ADR 0119). **This needs ca-api v0.146.0 or later (MAS-5664).** From that
+  release, until that time, the application serves a verified session's request that carries no
+  workload token instead of refusing it, so the break-glass and BFF sessions work during an Entra
+  outage. An older api image does not read the variable and still refuses those requests while
+  the window is open; module 0.27.0's default api image is `v0.143.0`, so on an older image upgrade `ca-api` before
+  you need the fallback. It is not set without `builtin_auth_api`, nor at the first plan after
+  the time; `ca-workers` and the worker pools never carry it. Opening, extending and closing the
+  window each start a new `ca-api` revision, so opening it now rolls `ca-api` during the outage:
+  that revision must start with managed-identity tokens (its Key Vault references, and its image
+  pull and database sign-in where those use one), and until it is ready the previous revision
+  keeps serving without the variable. That it starts has not yet been confirmed on a live
+  install; the check is open in docs/releasing.md, "Live checks before the next tag", and
+  docs/identity.md's "Recovery fallback" says what to check after the apply. RUNTIME_ENV.json
+  lists the name under `ca-api`, and, because its generator reads the `.tf` text and not the
+  filter, under `ca-workers` and `ca-workers-${each.key}` too (docs/runtime-env.md).
+- A plan-time warning, `edge_shares_a_front_door_allowlist_unchecked`, when `front_door_id` is set
+  and `ca-edge` is published on `ingress_allowed_cidrs` (no `edge_ingress_allowed_cidrs`) without
+  `edge.front_door_only`: Front Door's addresses are shared by every profile in Azure, so any
+  profile can then relay to `/v1` and `/mcp`.
+- A new optional attribute on each `worker_pools` entry, `run_to_completion`, off by default (null): an install that does not set it plans no change, and no app's environment changes. Set on a pool with `enable_service_bus = true`, it runs that pool's run-to-completion job kinds (a full rebuild, rematch or reindex; the application's routing table decides which, ADR 0102 A2) as an event-triggered Container Apps job, so such a job holds no lane of the pool's continuous worker. For each such pool the module adds:
+  - a queue, `masterly-jobs-<pool>-run_to_completion`, named from the same template as the pool's `continuous_worker` queue and with its delivery settings;
+  - a job, `caj-workers-<pool>-rtc`, in the pool's environment, running as the pool's identity on the pool's image, env, secrets, Key Vault references and CA bundle, with the command `["python", "-m", "masterly_app.workers", "--run-one", "--pool", "<pool>"]`: one execution per message on that queue, up to `max_executions` at once, each stopped after `replica_timeout_in_seconds`. `cpu` and `memory` default to the pool's. Its event trigger has one `azure-servicebus` rule on that queue alone, authenticated as the pool's identity, never with a SAS or connection-string secret; because azurerm's job resource cannot set a scale rule's identity, the module sets it with an `azapi_update_resource` on the job, written again whenever the job is updated;
+  - Azure Service Bus Data Receiver and Data Owner for the pool's identity on that queue alone, never at namespace scope. The pool's Data Sender on the namespace covers the sweep's re-signal;
+  - `MASTERLY_WORKER_RUN_TO_COMPLETION_POOLS`, the pools that set `run_to_completion`, sorted and comma-separated, on `ca-api`, every pool and every such job, so `ca-api` sends those pools' run-to-completion signals to the new queue and each pool's continuous worker leaves those jobs to the job. `RUNTIME_ENV.json` lists the name and the job, `caj-workers-${each.key}-rtc`.
+- Needs api `v0.138.0` or later on the pool's image and `ca-api`: the first release with `--run-one --pool` and the `MASTERLY_WORKER_RUN_TO_COMPLETION_POOLS` routing. The plan already refuses an `api_image` below `v0.138.0` with worker pools; it does not read a pool's own `image`.
+- The plan refuses `run_to_completion` with `enable_service_bus = false` (no queue to trigger the job), a `replica_timeout_in_seconds` of 900 or less (the application's 900-second job lease, which the module does not change: a shorter timeout could let a second execution claim a job still running), and a `max_executions` below 1.
+- Not yet verified on a live install: that Data Owner on the queue alone is enough for the job's trigger, that the trigger's identity survives Azure's handling of the job, and that each execution consumes exactly one message. No alert watches the `run_to_completion` queue or failed executions yet.
 
 ### Changed
 
@@ -238,6 +281,46 @@ inventing one now would be exactly the retyped-value failure the manifest exists
   set `trusted_issuer`.
 - `worker_pools` is no longer refused with `enable_service_bus = true`. Worker pools stay off by default (`worker_pools = {}`), and an install with `worker_pools = {}` plans no change. The `masterly-jobs` queue and `MASTERLY_SERVICEBUS_QUEUE` are unchanged, and so are the Service Bus grants of an install without pools. Not yet verified on a live install: that Data Owner on the queue alone is enough for the scaler, and that each pool scales on its own queue.
 - `modules/aca-env-workload-profiles` no longer lists `infrastructure_resource_group_name` under `ignore_changes`, and takes it as a new input (default null). With the input null, azurerm suppresses the difference on an environment that declares a workload profile, which this module always does, so an existing environment plans no change.
+- **`mode = "production"` requires `initial_owner_email` only with `org_id` set.** With `org_id = null` there is no install-wide bootstrap owner, so the plan does not ask for one.
+- `builtin_auth_recovery_until` is refused with `front_door_id` set. Every request then reaches
+  `ca-frontend` through a public Front Door profile, so neither its addresses in
+  `ingress_allowed_cidrs` nor private ingress behind it restricts who reaches the application's
+  sign-in while the gate is off. An install without `front_door_id` is unchanged. Upgrade note: an
+  install behind Front Door that needs the window must first take `ca-frontend` off Front Door
+  (set `ingress_allowed_cidrs` to the networks that need it, unset `front_door_id`, apply), as
+  `docs/identity.md`, "Recovery fallback", describes.
+- With `migrations = "start"` and `database_auth = "entra"` on the starter server, `ca-workers` now
+  runs as its own identity, `id-<prefix>-workers`, not as `id-<prefix>-apps`, the server's Entra
+  administrator. It was the last production shape where two apps shared an identity (ADR 0120 §6).
+  `ca-workers` holds the same grants there as on `migrations = "job"`, and signs in to Postgres as
+  `masterly_workers`, a DML-only role that `ca-api` creates at each start as an Entra principal for
+  `id-<prefix>-workers`' object id and grants on the control plane and on every Environment's
+  database. `ca-api` gets `MASTERLY_API_WORKERS_ROLE` and `MASTERLY_API_WORKERS_ROLE_OBJECT_ID`
+  and still migrates at start as the server's administrator; `ca-workers` reads its own DSN
+  secrets, `workers-database-url` (and `workers-database-direct-url` with `postgres_pgbouncer`),
+  which carry no password, and runs with `MASTERLY_MIGRATIONS=job`. `ca-workers` is now updated
+  after `ca-api` on every shape. The `production_migrations_at_start` warning no longer says that
+  `ca-workers` runs as the apps identity: `ca-api` remains the server's Entra administrator there.
+  **Upgrade note** for an install on this shape: the plan refuses an `api_image` tagged below
+  v0.147.0, the first backend release that grants the role on every Environment's database.
+  Before applying the identity transition, deploy api v0.147.0 or later to `ca-api` through the
+  install's image rollout/CD process. Verify that the active `ca-api` revision is running that
+  supported image and has started successfully. Also set `api_image` to that release or later,
+  or select a module channel whose api image meets the floor. The image floor checks the configured
+  reference; it neither upgrades nor verifies the running image, because Terraform ignores changes
+  to the container image. Changing the configured reference alone can leave v0.146.0 running
+  without the required Environment grants. An image with no tag the plan can read warns instead
+  (the check `api_image_version_is_known_for_the_workers_role`).
+  The first apply creates `id-<prefix>-workers` and its grants, writes `workers-database-url` to
+  the vault, moves `ca-workers` to the new identity and DSN, and then removes the grants
+  `id-<prefix>-apps` held only for `ca-workers` (Service Bus Data Receiver, the jobs queue's Data
+  Owner, the signing keys roles on the main and audit vaults and the delivery vault's reader
+  role). After applying, `ca-workers` can sign in only once `ca-api`'s new revision has started
+  with the two role settings and granted `masterly_workers` access to the control plane and every
+  Environment's database; a replica that starts before then restarts until it can sign in. With
+  `acr_id` null and no `registry_identity_id`, apply `-target=module.workers_identity` first and grant AcrPull
+  to `workers_identity_principal_id`, as in 0.24.0, then apply in full. Other shapes plan as
+  before (MAS-4510).
 
 ### Fixed
 
@@ -433,6 +516,13 @@ inventing one now would be exactly the retyped-value failure the manifest exists
   ca-edge run there, as the module's own group does, and the step that moves them says to add
   that caller rule with the Key Vault rule. Before the move the front holds no app, and a group
   that admitted callers left its address open on a public install.
+- 0.28.0 was never published. It was cut and tested on Masterly's own test install and on the
+  Canary ring only, and the Registry goes from 0.27.0 to 0.29.0. Everything 0.28.0 carried is in
+  this release, so an install upgrades from 0.27.0 straight to 0.29.0.
+- The `builtin_auth_recovery_until` description, the header of builtin-auth.tf, and docs/identity.md
+  (the api's gate and the recovery fallback) say that `ca-api` is told the window's expiry only
+  while `MASTERLY_L1_TOKEN_REQUIRED` is on and the window is open, and never `ca-workers`, and
+  that the application acts on it only from ca-api v0.146.0 or later.
 
 ## [0.27.0] - 2026-12-02
 

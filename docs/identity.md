@@ -524,7 +524,7 @@ application's own sign-in, including its break-glass path. Set it to an RFC 3339
   that carries no workload token instead of refusing it; its own authentication stays in front.
   An older api image does not read the variable: there the application still refuses those
   requests while the window is open, the break-glass and BFF sessions among them, so the window
-  lets nobody in. Module 0.28.0's default api image is `v0.144.0`, which is older. On an install
+  lets nobody in. Module 0.27.0's default api image is `v0.143.0`, which is older. On an install
   that runs `builtin_auth_api` with an api image below `v0.146.0`, upgrade `ca-api` before you
   need the fallback: an outage is too late to find out.
 - **The new `ca-api` revision must start during the outage.** With `builtin_auth_api`, opening
@@ -841,7 +841,7 @@ with no password in them, and runs with `MASTERLY_MIGRATIONS = "job"`: it leaves
 that grants the role on every Environment's database; the plan refuses an `api_image` tagged below
 it on this shape.
 
-*Upgrading an install on this shape.* Module releases up to 0.28.0 ran `ca-workers` here as
+*Upgrading an install on this shape.* Module releases up to 0.27.0 ran `ca-workers` here as
 `id-<prefix>-apps`, the only production shape where two apps shared an identity.
 
 Before applying the identity transition, deploy api v0.147.0 or later to `ca-api` through the

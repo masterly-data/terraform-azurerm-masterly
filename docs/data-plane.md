@@ -185,7 +185,7 @@ at each start from `MASTERLY_API_WORKERS_ROLE` and `MASTERLY_API_WORKERS_ROLE_OB
 grants on the control plane and on every Environment's database (api v0.147.0 and later). It reads
 `workers-database-url` (and `workers-database-direct-url`), with no password, and carries
 `MASTERLY_MIGRATIONS=job`; `ca-api` carries none. An install upgrading on that shape from a module
-release up to 0.28.0, where `ca-workers` ran as `id-<prefix>-apps`, moves `ca-workers` to
+release up to 0.27.0, where `ca-workers` ran as `id-<prefix>-apps`, moves `ca-workers` to
 `id-<prefix>-workers` and its own DSN in one apply.
 
 Before applying the identity transition, deploy api v0.147.0 or later to `ca-api` through the
@@ -315,7 +315,7 @@ Redis policy and the `workers-*` URL secrets exist only while `enable_workers` i
 
 **Which identity `ca-workers` runs as.** Its own wherever it can, so a grant made for it alone
 never reaches `ca-api` (through 0.26.0 an install without the vault kept it on `id-<prefix>-apps`,
-and through 0.28.0 `"start"` on `"entra"` did). Its database role is `masterly_workers` on the
+and through 0.27.0 `"start"` on `"entra"` did). Its database role is `masterly_workers` on the
 starter server, created by the migrate job with `"job"` and by `ca-api` at start with `"start"` on
 `"entra"`. `ca-api` runs as `id-<prefix>-apps` on every shape:
 
