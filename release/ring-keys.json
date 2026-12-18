@@ -1,3 +1,13 @@
 {
-  "keys": []
+  "keys": [
+    {
+      "kty": "EC",
+      "crv": "P-256",
+      "x": "xewJ46DbqTcocZlNj0JfQlYJB8CFbLGGabUg1uvKkIY",
+      "y": "pRRDZkVyUn9Ko0i4DUwUbS-kHpSntjhjvRp5h50ypsU",
+      "kid": "ring-signing-v1",
+      "alg": "ES256",
+      "use": "sig"
+    }
+  ]
 }

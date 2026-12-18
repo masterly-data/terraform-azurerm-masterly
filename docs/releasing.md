@@ -70,9 +70,16 @@ is never used. Adding a ring key, or rotating one, takes a reviewed pull request
 `main`: the owner exports the public key of `ring-signing-v1` (or its successor) from the signing
 Key Vault as a JWK with `kty` `EC`, `crv` `P-256`, `x`, `y` and its `kid`, and nothing else
 secret. A keyset that holds a non-EC key, a private part (`d`) or a kid twice is refused whole.
-Until a ring key is pinned the keyset is `{"keys": []}` and every record is refused as an unknown
+With no ring key pinned the keyset is `{"keys": []}` and every record is refused as an unknown
 kid: no tag can be cut. Retiring a key is removing it in the same way; a record signed by a
 removed key is then refused.
+
+`ring-signing-v1` was pinned on 2026-12-18 (MAS-6676), for 0.28.0, the first release cut here. Its
+public JWK came from license-issuer's published key set
+(`https://eu.cp.masterlydata.com/v1/.well-known/license-keys.json`, which `promote.yml` already
+verifies every Stable record against), not from the vault, and before the pull request
+`scripts/release_gate.py --record-only` verified v0.28.0-rc.14's signed Stable record with it. A
+rotation can take its key the same way: the key set is public, and the record proves the match.
 
 Once the tag is at the commit, the `tag` job sends a `repository_dispatch` to
 `masterly-data/masterly-release-tests`:
