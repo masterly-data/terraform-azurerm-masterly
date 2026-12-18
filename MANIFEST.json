@@ -16,7 +16,10 @@
     },
     "frontend": {
       "minimum": "v0.138.2",
-      "below_minimum": "leaves a fresh install unable to create its first Environment"
+      "below_minimum": "leaves a fresh install unable to create its first Environment",
+      "unpublished": [
+        "v0.155.0"
+      ]
     }
   },
   "releases": {
@@ -24,7 +27,7 @@
       "date": "2026-12-18",
       "images": {
         "api": "masterly.azurecr.io/release/api:v0.148.0",
-        "frontend": "masterly.azurecr.io/release/frontend:v0.155.0"
+        "frontend": "masterly.azurecr.io/release/frontend:v0.155.1"
       },
       "digests": {
         "api": "sha256:dcd043c8d26dabbf8c7e30cb15a8a76360fc3838c5e5c526cb3765b2eca327c2",

@@ -92,7 +92,7 @@ module "masterly" {
   # The pair this module version was released against, from MANIFEST.json. Versioning names
   # the oldest image each app can run on, and the tags that have no published image.
   api_image           = "masterly.azurecr.io/release/api:v0.148.0"
-  frontend_image      = "masterly.azurecr.io/release/frontend:v0.155.0"
+  frontend_image      = "masterly.azurecr.io/release/frontend:v0.155.1"
 
   # Durable seams (required for production): sealed secrets + multi-replica sessions +
   # the dedicated pipeline workers.
@@ -1511,7 +1511,7 @@ manifest rather than copying out of this table — the table itself is generated
 <!-- release-manifest:begin -->
 | Module version | `api_image` | `frontend_image` | Released |
 |---|---|---|---|
-| `0.29.0` | `masterly.azurecr.io/release/api:v0.148.0` | `masterly.azurecr.io/release/frontend:v0.155.0` | 2026-12-18 |
+| `0.29.0` | `masterly.azurecr.io/release/api:v0.148.0` | `masterly.azurecr.io/release/frontend:v0.155.1` | 2026-12-18 |
 | `0.27.0` | `masterly.azurecr.io/release/api:v0.143.0` | `masterly.azurecr.io/release/frontend:v0.151.0` | 2026-12-02 |
 | `0.26.0` | `masterly.azurecr.io/release/api:v0.138.0` | `masterly.azurecr.io/release/frontend:v0.146.0` | 2026-11-23 |
 | `0.25.0` | `masterly.azurecr.io/release/api:v0.138.0` | `masterly.azurecr.io/release/frontend:v0.146.0` | 2026-11-20 |
@@ -1543,6 +1543,7 @@ manifest's `image_floors`:
 - An `api` image older than `v0.132.2` registers no job handlers on ca-workers, so the pipeline is silently inert.
 - The `api` tags `v0.133.9`, `v0.133.10`, `v0.133.11`, `v0.133.12` have no published image.
 - A `frontend` image older than `v0.138.2` leaves a fresh install unable to create its first Environment.
+- The `frontend` tag `v0.155.0` has no published image.
 <!-- release-manifest:floors:end -->
 
 If you are reading the manifest from a program rather than from this page,
