@@ -151,6 +151,14 @@ published. The decision and the tracking are on MAS-4312. This is a recorded exc
 version, not a change to the rule: the next version is not tagged while an entry is open unless
 the owner records the same kind of decision for it.
 
+**Released with checks open: 0.29.0 (owner decision, 2026-12-18).** The owner chose to release
+0.29.0 with every entry below still open, the two it is the first release to carry among them
+(`ca-workers` on its own identity with `migrations = "start"` on `database_auth = "entra"`, MAS-4510,
+and the recovery window's `ca-api` revision, MAS-5233), and to track them after the tag rather than
+hold the release: 0.28.0 never reached customers, so the Registry has stood at 0.27.0 since
+2026-12-02, and the test install runs `"job"` on `"entra"`, the shape that cannot show MAS-4510.
+Like 0.24.0's, this is a recorded exception for that version, not a change to the rule.
+
 ### Open
 
 **The `ca-workers` sizing and scaling inputs** (MAS-1296; in 0.18.0 in the
@@ -252,7 +260,7 @@ applied from the candidate:
    That shape moves in a later release; the next list covers it.
 
 **`ca-workers` on its own identity with `migrations = "start"` on `database_auth = "entra"`**
-(MAS-4510; `changelog.d/workers-role-at-start.md` until the release folds it). Before the release
+(MAS-4510; in 0.29.0 in the [changelog](../CHANGELOG.md)). Before the release
 that carries it ships, on a live install on that shape with `ca-workers` on:
 
 1. **The floor names the right backend release.** The backend release that folded
@@ -286,8 +294,8 @@ that section gives, and separately on one moving from `"start"` straight to `"jo
 When it passes, replace the "has not yet been confirmed" sentences in docs/data-plane.md's "The migrate
 job" and in the 0.24.0 changelog entry with what the run showed.
 
-**The recovery window's `ca-api` revision** (MAS-5233; in `changelog.d/` until the next version
-folds it into the [changelog](../CHANGELOG.md)). With `builtin_auth_api`, opening the window now
+**The recovery window's `ca-api` revision** (MAS-5233; in 0.29.0 in the
+[changelog](../CHANGELOG.md)). With `builtin_auth_api`, opening the window now
 changes `ca-api`'s environment (`MASTERLY_BUILTIN_AUTH_RECOVERY_UNTIL`), so it rolls a new
 `ca-api` revision during the outage the fallback is for. Mock providers cannot show whether that
 revision starts. On a live install with `builtin_auth_api = true` and an api image at `v0.146.0`
