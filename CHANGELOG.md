@@ -25,7 +25,7 @@ inventing one now would be exactly the retyped-value failure the manifest exists
 
 ## [Unreleased]
 
-## [0.29.0] - 2026-12-18
+## [0.28.0] - 2026-12-18
 
 ### Added
 
@@ -516,9 +516,6 @@ inventing one now would be exactly the retyped-value failure the manifest exists
   ca-edge run there, as the module's own group does, and the step that moves them says to add
   that caller rule with the Key Vault rule. Before the move the front holds no app, and a group
   that admitted callers left its address open on a public install.
-- 0.28.0 was never published. It was cut and tested on Masterly's own test install and on the
-  Canary ring only, and the Registry goes from 0.27.0 to 0.29.0. Everything 0.28.0 carried is in
-  this release, so an install upgrades from 0.27.0 straight to 0.29.0.
 - The `builtin_auth_recovery_until` description, the header of builtin-auth.tf, and docs/identity.md
   (the api's gate and the recovery fallback) say that `ca-api` is told the window's expiry only
   while `MASTERLY_L1_TOKEN_REQUIRED` is on and the window is open, and never `ca-workers`, and
