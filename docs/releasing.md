@@ -252,7 +252,7 @@ applied from the candidate:
    That shape moves in a later release; the next list covers it.
 
 **`ca-workers` on its own identity with `migrations = "start"` on `database_auth = "entra"`**
-(MAS-4510; `changelog.d/workers-role-at-start.md` until the release folds it). Before the release
+(MAS-4510; in 0.29.0 in the [changelog](../CHANGELOG.md)). Before the release
 that carries it ships, on a live install on that shape with `ca-workers` on:
 
 1. **The floor names the right backend release.** The backend release that folded
@@ -286,8 +286,8 @@ that section gives, and separately on one moving from `"start"` straight to `"jo
 When it passes, replace the "has not yet been confirmed" sentences in docs/data-plane.md's "The migrate
 job" and in the 0.24.0 changelog entry with what the run showed.
 
-**The recovery window's `ca-api` revision** (MAS-5233; in `changelog.d/` until the next version
-folds it into the [changelog](../CHANGELOG.md)). With `builtin_auth_api`, opening the window now
+**The recovery window's `ca-api` revision** (MAS-5233; in 0.29.0 in the
+[changelog](../CHANGELOG.md)). With `builtin_auth_api`, opening the window now
 changes `ca-api`'s environment (`MASTERLY_BUILTIN_AUTH_RECOVERY_UNTIL`), so it rolls a new
 `ca-api` revision during the outage the fallback is for. Mock providers cannot show whether that
 revision starts. On a live install with `builtin_auth_api = true` and an api image at `v0.146.0`
