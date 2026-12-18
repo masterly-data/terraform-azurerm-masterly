@@ -151,6 +151,14 @@ published. The decision and the tracking are on MAS-4312. This is a recorded exc
 version, not a change to the rule: the next version is not tagged while an entry is open unless
 the owner records the same kind of decision for it.
 
+**Released with checks open: 0.29.0 (owner decision, 2026-12-18).** The owner chose to release
+0.29.0 with every entry below still open, the two it is the first release to carry among them
+(`ca-workers` on its own identity with `migrations = "start"` on `database_auth = "entra"`, MAS-4510,
+and the recovery window's `ca-api` revision, MAS-5233), and to track them after the tag rather than
+hold the release: 0.28.0 never reached customers, so the Registry has stood at 0.27.0 since
+2026-12-02, and the test install runs `"job"` on `"entra"`, the shape that cannot show MAS-4510.
+Like 0.24.0's, this is a recorded exception for that version, not a change to the rule.
+
 ### Open
 
 **The `ca-workers` sizing and scaling inputs** (MAS-1296; in 0.18.0 in the
