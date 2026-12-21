@@ -91,8 +91,8 @@ module "masterly" {
   initial_owner_email = "mdm-owner@acme.example" # one-shot Owner bootstrap on first OIDC sign-in
   # The pair this module version was released against, from MANIFEST.json. Versioning names
   # the oldest image each app can run on, and the tags that have no published image.
-  api_image           = "masterly.azurecr.io/release/api:v0.148.0"
-  frontend_image      = "masterly.azurecr.io/release/frontend:v0.155.1"
+  api_image           = "masterly.azurecr.io/release/api:v0.149.0"
+  frontend_image      = "masterly.azurecr.io/release/frontend:v0.156.0"
 
   # Durable seams (required for production): sealed secrets + multi-replica sessions +
   # the dedicated pipeline workers.
@@ -1511,7 +1511,7 @@ manifest rather than copying out of this table — the table itself is generated
 <!-- release-manifest:begin -->
 | Module version | `api_image` | `frontend_image` | Released |
 |---|---|---|---|
-| `0.28.0` | `masterly.azurecr.io/release/api:v0.148.0` | `masterly.azurecr.io/release/frontend:v0.155.1` | 2026-12-18 |
+| `0.28.0` | `masterly.azurecr.io/release/api:v0.149.0` | `masterly.azurecr.io/release/frontend:v0.156.0` | 2026-12-21 |
 | `0.27.0` | `masterly.azurecr.io/release/api:v0.143.0` | `masterly.azurecr.io/release/frontend:v0.151.0` | 2026-12-02 |
 | `0.26.0` | `masterly.azurecr.io/release/api:v0.138.0` | `masterly.azurecr.io/release/frontend:v0.146.0` | 2026-11-23 |
 | `0.25.0` | `masterly.azurecr.io/release/api:v0.138.0` | `masterly.azurecr.io/release/frontend:v0.146.0` | 2026-11-20 |

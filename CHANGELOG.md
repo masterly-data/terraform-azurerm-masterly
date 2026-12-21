@@ -25,7 +25,7 @@ inventing one now would be exactly the retyped-value failure the manifest exists
 
 ## [Unreleased]
 
-## [0.28.0] - 2026-12-18
+## [0.28.0] - 2026-12-21
 
 ### Added
 
