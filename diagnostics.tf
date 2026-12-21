@@ -399,6 +399,24 @@ resource "azurerm_monitor_diagnostic_setting" "key_vault_delivery" {
   }
 }
 
+# The erasure vault's (keyvault.tf), the same way: every key create, read and signature, and every
+# read and write of a suppression key or mark, lands in AZKVAuditLogs beside the other vaults'.
+resource "azurerm_monitor_diagnostic_setting" "key_vault_erasure" {
+  count = local.diag_key_vault ? 1 : 0
+
+  name                           = "diag-${var.name_prefix}-kv-erasure"
+  target_resource_id             = azurerm_key_vault.erasure[0].id
+  log_analytics_workspace_id     = module.logs.id
+  log_analytics_destination_type = "Dedicated"
+
+  enabled_log {
+    category = "AuditEvent"
+  }
+  enabled_metric {
+    category = "AllMetrics"
+  }
+}
+
 # Management operations on the namespace, and the errors its clients hit (throttling, quota,
 # authorization). The per-operation runtime audit, the application metrics and the network
 # filtering logs are not sent: the first records every send and receive with its caller, and

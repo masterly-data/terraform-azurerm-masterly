@@ -1933,6 +1933,7 @@ module "api" {
     azurerm_private_dns_zone_virtual_network_link.key_vault,
     azurerm_private_endpoint.key_vault_audit,
     azurerm_private_endpoint.key_vault_delivery,
+    azurerm_private_endpoint.key_vault_erasure,
     # With registry_private_endpoint, the first image pull already takes the private path.
     azurerm_private_endpoint.registry,
     azurerm_private_dns_zone_virtual_network_link.registry,
@@ -1952,6 +1953,10 @@ module "api" {
     # the apps identity (keyvault.tf).
     azurerm_role_assignment.delivery_kv_writer,
     azurerm_role_assignment.delivery_kv_reader,
+    # Its reads on the erasure vault: a signing key's public half, and the suppression key and mark
+    # (keyvault.tf).
+    azurerm_role_assignment.erasure_kv_signing_key_reader,
+    azurerm_role_assignment.erasure_kv_secret_reader,
     azurerm_role_assignment.sb_sender,
     azurerm_role_assignment.sb_receiver,
     # With worker pools on Service Bus the api sends to the pools' queues, which its env names by

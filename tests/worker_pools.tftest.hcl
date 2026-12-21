@@ -946,6 +946,7 @@ run "worker_pools_each_run_as_their_own_identity_with_their_own_grants" {
         values(azurerm_role_assignment.kv_byo_database_reader_migrate), values(azurerm_role_assignment.kv_secrets_reader),
         azurerm_role_assignment.acs_email_sender, azurerm_role_assignment.acs_email_sender_workers,
         azurerm_role_assignment.delivery_kv_writer, azurerm_role_assignment.delivery_kv_reader, azurerm_role_assignment.delivery_kv_reader_workers,
+        azurerm_role_assignment.erasure_kv_signing_key_reader, azurerm_role_assignment.erasure_kv_secret_reader, azurerm_role_assignment.erasure_kv_signing_keys_workers,
       ) : ra if contains(["c0c0c0c0-c0c0-c0c0-c0c0-c0c0c0c0c0c0", "1a1a1a1a-1a1a-1a1a-1a1a-1a1a1a1a1a1a"], ra.principal_id)
     ]) == 0
     error_message = "No role assignment outside modules/worker-pool-grants may name a pool's identity."
