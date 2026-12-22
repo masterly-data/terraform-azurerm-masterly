@@ -415,6 +415,32 @@ run "worker_pools_run_to_completion_on_both_pools" {
   }
 }
 
+# --- With a CA bundle (plan) ----------------------------------------------------------------------
+
+# The job's init container logs one fixed line once the bundle is written, as the apps' does.
+run "worker_pools_run_to_completion_announces_the_ca_bundle" {
+  command         = plan
+  expect_failures = [check.builtin_auth_opted_out_in_production]
+
+  variables {
+    ca_bundle_pem = "-----BEGIN CERTIFICATE-----\nMIIBtest\n-----END CERTIFICATE-----\n"
+    worker_pools = {
+      core = {
+        min_replicas      = 1, max_replicas = 1, cpu = 0.5, memory = "1Gi"
+        run_to_completion = { replica_timeout_in_seconds = 7200, max_executions = 2 }
+      }
+    }
+  }
+
+  assert {
+    condition = (
+      length(azurerm_container_app_job.worker_pool_run_to_completion["core"].template[0].init_container) == 1 &&
+      azurerm_container_app_job.worker_pool_run_to_completion["core"].template[0].init_container[0].command == tolist(["/bin/sh", "-c", "umask 077 && cat /etc/ssl/certs/ca-certificates.crt > \"/mnt/secrets/ca-bundle/ca-bundle.pem\" && printf '%s\n' \"$MASTERLY_FILE_CONTENT\" >> \"/mnt/secrets/ca-bundle/ca-bundle.pem\" && printf '%s\n' \"ca-bundle-init: wrote /mnt/secrets/ca-bundle/ca-bundle.pem\""])
+    )
+    error_message = "The run_to_completion job's ca-bundle-init command must write the bundle and then one fixed line to stdout, never the content."
+  }
+}
+
 # --- Refusals -------------------------------------------------------------------------------------
 
 # Threat: a replica timeout at or below the 900-second lease lets the reaper requeue a running job

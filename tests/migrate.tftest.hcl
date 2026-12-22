@@ -564,6 +564,12 @@ run "migrate_job_pulls_with_the_token_and_trusts_the_ca_bundle" {
     error_message = "The migrate job's CA bundle init container must set cpu 0.25 and memory 0.5Gi: with none, the provider sends cpu 0 and Azure refuses the job."
   }
 
+  # One fixed line to stdout once the file is written, as on the apps.
+  assert {
+    condition     = azurerm_container_app_job.migrate[0].template[0].init_container[0].command == tolist(["/bin/sh", "-c", "umask 077 && cat /etc/ssl/certs/ca-certificates.crt > \"/mnt/secrets/ca-bundle/ca-bundle.pem\" && printf '%s\n' \"$MASTERLY_FILE_CONTENT\" >> \"/mnt/secrets/ca-bundle/ca-bundle.pem\" && printf '%s\n' \"ca-bundle-init: wrote /mnt/secrets/ca-bundle/ca-bundle.pem\""])
+    error_message = "The migrate job's ca-bundle-init command must write the bundle and then one fixed line to stdout, never the content."
+  }
+
   expect_failures = [check.builtin_auth_opted_out_in_production]
 }
 
