@@ -280,9 +280,11 @@ resource "azurerm_container_app_job" "migrate" {
         # Set explicitly: with no cpu or memory the provider sends cpu 0, which the Container Apps
         # API refuses (ContainerAppInvalidCpuResource), so the job could not be created on an
         # install with ca_bundle_pem. The smallest valid pair; it writes one file and exits.
-        cpu     = 0.25
-        memory  = "0.5Gi"
-        command = ["/bin/sh", "-c", "umask 077 && cat /etc/ssl/certs/ca-certificates.crt > \"${init_container.value.mount_path}/${init_container.value.file_name}\" && printf '%s\n' \"$MASTERLY_FILE_CONTENT\" >> \"${init_container.value.mount_path}/${init_container.value.file_name}\""]
+        cpu    = 0.25
+        memory = "0.5Gi"
+        # The last printf logs one fixed line, never the content, once the file is written
+        # (see modules/aca-container-app/main.tf).
+        command = ["/bin/sh", "-c", "umask 077 && cat /etc/ssl/certs/ca-certificates.crt > \"${init_container.value.mount_path}/${init_container.value.file_name}\" && printf '%s\n' \"$MASTERLY_FILE_CONTENT\" >> \"${init_container.value.mount_path}/${init_container.value.file_name}\" && printf '%s\n' \"${init_container.key}-init: wrote ${init_container.value.mount_path}/${init_container.value.file_name}\""]
 
         env {
           name        = "MASTERLY_FILE_CONTENT"

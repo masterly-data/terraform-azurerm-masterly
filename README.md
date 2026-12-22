@@ -855,6 +855,10 @@ Because it is on the environment, it covers `ca-api`, `ca-frontend`, `ca-workers
 later. It is created in every mode, whatever `enable_diagnostics` says: the diagnostic bundle
 reads these logs on any install.
 
+With `ca_bundle_pem` set, `ca-bundle-init` writes one line per replica start to
+`ContainerAppConsoleLogs`, `ca-bundle-init: wrote <path>`, once the file is written. The line
+never holds the certificate content.
+
 Installs created by an earlier version of the module have their older lines in the legacy
 custom tables `ContainerAppConsoleLogs_CL` and `ContainerAppSystemLogs_CL`, which get no new rows
 after the apply that moves the environment. The `api-latency` and `app-not-ready` alerts and the
