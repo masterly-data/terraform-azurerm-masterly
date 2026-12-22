@@ -172,9 +172,10 @@ run "workers_identity_gains_only_what_the_apps_identity_held_on_managed_redis" {
   # The list below names every azurerm_role_assignment in the module, so a new one must be added.
   # The four on the audit vault (keyvault.tf, audit_kv_*) are counted here and asserted, principal
   # by principal, in tests/audit_vault.tftest.hcl, where that vault has an id of its own. The three
-  # on the delivery vault (keyvault.tf, delivery_kv_*) likewise, in tests/delivery_vault.tftest.hcl.
+  # on the delivery vault (keyvault.tf, delivery_kv_*) likewise, in tests/delivery_vault.tftest.hcl,
+  # and the three on the erasure vault (keyvault.tf, erasure_kv_*) in tests/erasure_vault.tftest.hcl.
   assert {
-    condition     = length(regexall("resource \"azurerm_role_assignment\"", join("\n", [for f in fileset(path.module, "*.tf") : file("${path.module}/${f}")]))) == 38
+    condition     = length(regexall("resource \"azurerm_role_assignment\"", join("\n", [for f in fileset(path.module, "*.tf") : file("${path.module}/${f}")]))) == 41
     error_message = "A role assignment was added or removed: name it in this file's grant lists."
   }
 
@@ -899,6 +900,7 @@ run "workers_depends_on_every_grant_it_replaces" {
         "azurerm_role_assignment.acs_email_sender_workers,",
         "azurerm_role_assignment.audit_kv_signing_keys_workers,",
         "azurerm_role_assignment.delivery_kv_reader_workers,",
+        "azurerm_role_assignment.erasure_kv_signing_keys_workers,",
         "azurerm_managed_redis_access_policy_assignment.workers,",
         "azurerm_redis_cache_access_policy_assignment.workers,",
         "azurerm_role_assignment.sb_receiver,",

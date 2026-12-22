@@ -394,6 +394,7 @@ module "workers" {
     azurerm_private_dns_zone_virtual_network_link.key_vault,
     azurerm_private_endpoint.key_vault_audit,
     azurerm_private_endpoint.key_vault_delivery,
+    azurerm_private_endpoint.key_vault_erasure,
     azurerm_role_assignment.kv_app_secrets,
     # app_settings' Key Vault references resolve as this app's identity: its grants first.
     azurerm_role_assignment.app_settings_secret_reader,
@@ -421,6 +422,8 @@ module "workers" {
     azurerm_role_assignment.kv_signing_keys_workers,
     azurerm_role_assignment.audit_kv_signing_keys_workers,
     azurerm_role_assignment.delivery_kv_reader_workers,
+    # The signing keys grant on the erasure vault, for the erasure job (keyvault.tf).
+    azurerm_role_assignment.erasure_kv_signing_keys_workers,
     azurerm_role_assignment.sb_sender_workers,
     azurerm_role_assignment.sb_receiver_workers,
     azurerm_role_assignment.sb_scaler_workers,
@@ -655,6 +658,7 @@ module "worker_pool" {
     azurerm_private_dns_zone_virtual_network_link.key_vault,
     azurerm_private_endpoint.key_vault_audit,
     azurerm_private_endpoint.key_vault_delivery,
+    azurerm_private_endpoint.key_vault_erasure,
     azurerm_role_assignment.kv_app_secrets,
     # app_settings' Key Vault references resolve as this app's identity: its grants first.
     azurerm_role_assignment.app_settings_secret_reader,
@@ -899,6 +903,7 @@ resource "azurerm_container_app_job" "worker_pool_run_to_completion" {
     azurerm_private_dns_zone_virtual_network_link.key_vault,
     azurerm_private_endpoint.key_vault_audit,
     azurerm_private_endpoint.key_vault_delivery,
+    azurerm_private_endpoint.key_vault_erasure,
     azurerm_private_endpoint.servicebus,
     azurerm_private_dns_zone_virtual_network_link.servicebus,
     azapi_resource_action.migrate_start,

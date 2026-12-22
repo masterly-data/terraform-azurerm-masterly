@@ -168,7 +168,10 @@ remain in the main vault, where both pools hold Key Vault Secrets User. See
 **`core`'s signing keys role reaches the whole main vault.** The role carries `setSecret` and key
 create and sign, scoped to the main vault, so `core` can set any secret there, not only the
 erasure names. That residual is accepted until the erasure names move to a vault of their own
-(MAS-4246). The get-only erasure role for `integration` and the Blob and model-endpoint grants
+(MAS-4246). The module now creates that vault, the erasure vault ([identity.md](identity.md),
+"Erasure vault"), but in this release no pool holds a grant there: the core pool's grant on it
+comes in a later release, and the names move there only with an application release that reads
+`MASTERLY_ERASURE_KEYVAULT_URL`. The get-only erasure role for `integration` and the Blob and model-endpoint grants
 follow in MAS-4692.
 
 **Only `core` carries the install credential (ADR 0120 §6).** Licence refresh and the fleet
