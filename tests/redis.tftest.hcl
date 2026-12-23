@@ -292,10 +292,15 @@ run "diagnostic_settings_name_their_log_categories" {
     error_message = "A diagnostic setting uses category_group, or a log block names no category. Name each log category explicitly."
   }
 
-  # The server's own log only. The bundle reads it from AzureDiagnostics as PostgreSQLLogs.
+  # The server's own log only, into the resource-specific PGSQLServerLogs table, which is the one
+  # the transformation rule empties the detail columns of (postgres_log_transformation.tftest.hcl)
+  # and where the bundle reads it.
   assert {
-    condition     = toset([for l in azurerm_monitor_diagnostic_setting.postgres[0].enabled_log : l.category]) == toset(["PostgreSQLLogs"])
-    error_message = "The Postgres setting must send PostgreSQLLogs and no other log category."
+    condition = (
+      toset([for l in azurerm_monitor_diagnostic_setting.postgres[0].enabled_log : l.category]) == toset(["PostgreSQLLogs"]) &&
+      azurerm_monitor_diagnostic_setting.postgres[0].log_analytics_destination_type == "Dedicated"
+    )
+    error_message = "The Postgres setting must send PostgreSQLLogs alone, to the resource-specific table (log_analytics_destination_type = Dedicated)."
   }
 
   assert {

@@ -126,6 +126,17 @@ run "one_diagnostic_setting_targets_the_environment" {
     error_message = "This run needs the per-app settings planned beside the environment's, or it proves nothing about them."
   }
 
+  # Diagnostics are on here, but the database is the customer's: no Postgres log, so no
+  # transformation rule on the workspace.
+  assert {
+    condition = (
+      length(azurerm_monitor_data_collection_rule.postgres_log) == 0 &&
+      length(azapi_update_resource.postgres_log_link) == 0 &&
+      length(azapi_resource_action.postgres_log_unlink) == 0
+    )
+    error_message = "With external_database_url set, the Postgres log's transformation rule and its link must not be created."
+  }
+
   assert {
     condition = length([
       for target in concat(
@@ -297,6 +308,17 @@ run "container_logs_reach_the_workspace_with_diagnostics_off" {
       module.aca_env[0].logs_destination == "azure-monitor"
     )
     error_message = "With diagnostics off, the environment's diagnostic setting must still send both Container Apps log categories to the workspace."
+  }
+
+  # The starter server exists in this run, but its log is not sent, so nothing transforms it.
+  assert {
+    condition = (
+      length(azurerm_postgresql_flexible_server.this) == 1 &&
+      length(azurerm_monitor_data_collection_rule.postgres_log) == 0 &&
+      length(azapi_update_resource.postgres_log_link) == 0 &&
+      length(azapi_resource_action.postgres_log_unlink) == 0
+    )
+    error_message = "With diagnostics off, the Postgres log's transformation rule and its link must not be created."
   }
 }
 

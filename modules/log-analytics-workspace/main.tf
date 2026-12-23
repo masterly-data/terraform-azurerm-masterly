@@ -16,6 +16,15 @@ resource "azurerm_log_analytics_workspace" "this" {
   # security perimeter.
   internet_ingestion_access_type = "Disabled"
   internet_query_access_type     = var.internet_query_enabled ? "Enabled" : "Disabled"
+
+  # The workspace's default data collection rule (its transformation rule) is linked outside this
+  # resource, because the rule needs the workspace's ID first: the root module links the one that
+  # empties the Postgres log's detail columns (diagnostics.tf). The argument is not set here, so
+  # without this the next plan would clear the link, and the values would be stored again with
+  # nothing to show for it. Ignored, an update such as a new retention keeps the linked ID.
+  lifecycle {
+    ignore_changes = [data_collection_rule_id]
+  }
 }
 
 # Key Vault audit events (AuditEvent, written to the resource-specific AZKVAuditLogs table) are

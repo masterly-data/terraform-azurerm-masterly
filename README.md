@@ -766,19 +766,37 @@ availability alerts and the action group are not part of that switch; see below:
   | Service Bus | `OperationalLogs`, `DiagnosticErrorLogs` |
 
   Key Vault's `AuditEvent` goes to the resource-specific `AZKVAuditLogs` table, which is where
-  the diagnostic bundle reads it; the Postgres log stays in `AzureDiagnostics`. The per-app
-  settings below send metrics only; the apps' logs come from the environment's setting (see
-  "Container logs" below). The starter server is also set to
+  the diagnostic bundle reads it, and the Postgres log to the resource-specific `PGSQLServerLogs`
+  table. The per-app settings below send metrics only; the apps' logs come from the environment's
+  setting (see "Container logs" below).
+
+  **What the Postgres log may carry.** The starter server is set to
   `log_error_verbosity = TERSE`, `log_parameter_max_length_on_error = 0` and
-  `log_parameter_max_length = 0`, so its error log names what failed without the `DETAIL:`
-  line that carries a constraint violation's values, and without bound parameter values;
-  `log_min_error_statement` stays at its default, so the failing statement's text is still
-  logged (ADR 0080, amendment of 2026-09-10). A BYO-DB server is yours to configure.
+  `log_parameter_max_length = 0`, so the text of its error log leaves out the `DETAIL:` line and
+  bound parameter values (ADR 0080, amendment of 2026-09-10). That alone does not keep a
+  constraint violation's values out of the workspace: Azure sends them in columns of their own.
+  So the module also creates a workspace transformation rule, `dcr-<name_prefix>-postgres-log`,
+  that empties the `Detail`, `DetailLog` and `Context` columns of `PGSQLServerLogs` before a row
+  is stored. `Message` is stored as it arrives, and `log_min_error_statement` stays at its
+  default, so the failing statement's text is still logged, with any literal value written into
+  it. The rule is linked before the log is sent, but Azure can take some time to start applying a
+  newly linked rule, and a row stored in that time keeps its values. Rows stored before the rule
+  existed are not changed either: they stay in `AzureDiagnostics`, with the values they arrived
+  with, until the workspace's retention removes them. A BYO-DB server is yours to configure; the
+  module creates no rule for it.
+
+  A workspace has one default transformation rule, and on an install with this one it is the
+  module's: a rule you linked to `log-<name_prefix>` yourself is replaced, and unlinking the
+  module's lets the values through until the next `apply` links it again. Turn
+  `enable_diagnostics` off in an `apply` of its own, not together with a change to the workspace
+  such as `log_retention_days`: the workspace's update can write the old rule's ID back after the
+  module has cleared it, and no later plan shows that. If you did change both at once, turn
+  `enable_diagnostics` on and off again, each in an `apply` of its own.
 
   Further server parameters go in `postgres_server_parameters`, a map of name to value (for
   example `{ max_connections = "400" }`), applied to the starter server beside those three. The
   map refuses `log_error_verbosity`, `log_parameter_max_length_on_error` and
-  `log_parameter_max_length` (in any letter case), so it cannot weaken the log redaction above (ADR 0080); it refuses
+  `log_parameter_max_length` (in any letter case), so it cannot turn those three off (ADR 0080); it refuses
   any entry when `external_database_url` is set, because the module sets no parameter on a server
   it does not own; it accepts only lowercase keys (Postgres parameter names are case-insensitive,
   so write `TimeZone` as `timezone`), so the checks here and the connections alert's lookup cannot
@@ -1095,13 +1113,14 @@ What it never carries, by construction:
 `q3` and `q5` export lines the applications redact at the formatter — identifiers, counts and
 durations, no attribute values — and `q7` is the vault's audit log reduced to operation names,
 result codes and counts. `logs/q6-postgres-logs.json` is not one of those: it is the
-**starter Postgres server's own log stream** (`AzureDiagnostics` / `PostgreSQLLogs`), which no
-Masterly formatter touches. A failing statement is logged with its text, which carries any
-literal value written into it. The module sets the starter server to terse errors with no
-bound parameter values, but a server that has not had that applied — or has had it changed —
-also puts a constraint violation's conflicting values on a `DETAIL:` line. So `q6` can echo
-values from your own records. `logs/q4-request-trace.json` projects an exception string,
-which carries the same text when the error came from the database.
+**starter Postgres server's own log stream** (`PGSQLServerLogs`, and `AzureDiagnostics` for rows
+from before the log moved), which no Masterly formatter touches. The script takes the time, the
+server's name and `Message` from it, and never the columns that carry a constraint violation's
+values. But `Message` is the server's own text: a failing statement is logged with its text, which
+carries any literal value written into it, and a server that is not set to terse errors also puts
+a violation's conflicting values on a `DETAIL:` line there. So `q6` can echo values from your own
+records. `logs/q4-request-trace.json` projects an exception string, which carries the same text
+when the error came from the database.
 
 The script does not delete those lines — the statement that failed is often the whole
 diagnosis — and it does not refuse the bundle over them either, because a tool that refuses to

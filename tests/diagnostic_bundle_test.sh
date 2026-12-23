@@ -31,6 +31,13 @@
 #      table's fixture rows only when the query names that table, and only for the apps the
 #      query's filter names, so every app's resource-specific rows reaching the bundle, and no
 #      legacy row reaching it, is evidence, not decoration.
+#   5. q6 reads the starter server's log from PGSQLServerLogs and, for older rows, from
+#      AzureDiagnostics, for this install's server only, and exports three columns: the time, the
+#      server's name and the message. The columns that carry a constraint violation's values
+#      (Detail, DetailLog, Context) are never named. The fake answers each table's rows only when
+#      the query names the table, filters them by the server the query names for that table, and
+#      returns the columns the query projects, so a row of another server, or a value from a
+#      detail column, reaches the bundle if the query lets it.
 #
 # It runs the real script against a fake `az` and a fake `curl` (tests/fixtures/
 # diagnostic-bundle/) whose answers are SEEDED with values that must never reach the bundle:
@@ -46,12 +53,13 @@
 # allow-list cannot see, and asserts the refusal gate fires: exit 3, the directory renamed
 # `-REFUSED`, the finding reported by file and line and never by content.
 #
-# `--selftest` is the part that keeps this honest. It copies the script, breaks it eleven ways
+# `--selftest` is the part that keeps this honest. It copies the script, breaks it sixteen ways
 # a real regression would — keep every env value, keep secret values, disable the gate,
 # disable the statement-echo warning, disable only its pattern scan, name only the files the
 # scan matched, take the version from the release manifest when the tree could answer, read
 # the legacy _CL console or system table in place of the resource-specific one, drop
-# ca-frontend from the app list, count ca-frontend on ERROR rather than warning lines — and then
+# ca-frontend from the app list, count ca-frontend on ERROR rather than warning lines, drop either
+# of q6's two tables, drop the server filter on either of them, export a detail column from q6 — and then
 # checks that THIS harness fails against each broken copy. A test nobody has watched fail is a
 # hypothesis; CI runs the selftest first so
 # that a detector that has quietly stopped detecting fails the build instead of passing it.
@@ -86,6 +94,8 @@ CANARIES=(
   "CANARY-API-TOKEN-2e77"               # the bearer token the script is handed
   "customer-pull-token"                 # the registry credential's username
   "203.0.113.7"                         # an ingress allowlist entry
+  "CANARY-DETAIL-COLUMN-6b7c"           # a violation's value in PGSQLServerLogs' detail columns
+  "CANARY-OTHER-SERVER-LOG-4e5f"        # another Postgres server's log line in either q6 table
 )
 
 # The record-data class. These are seeded into the q6 fixture as a realistic unique-key
@@ -115,7 +125,10 @@ fail() { printf '  FAIL    %s\n' "$*"; failures=$((failures + 1)); }
 # one). The answer carries a fixture's rows only when the query names that fixture's table, and
 # only the rows for the apps the query's `where ContainerAppName_s in (...)` filter names. So a
 # fixture row that reaches the bundle proves the query reads that table and covers that app, and
-# a legacy row that reaches it proves the query still reads the legacy table.
+# a legacy row that reaches it proves the query still reads the legacy table. q6 is answered from
+# its own two tables, AzureDiagnostics ($Q6) and PGSQLServerLogs (rest-q6-new-table.json): each
+# table's rows only when the query names it, filtered by the server the query's clause for that
+# table names (all rows when it names none), with the columns of the query's last `| project`.
 make_fakes() { # make_fakes <bindir> <fixtures> <q3 new-table fixture name> [<q6 fixture name>]
   local bindir="$1" fixtures="$2" q3="$3" q6="${4:-rest-q6.json}"
   mkdir -p "$bindir"
@@ -152,6 +165,22 @@ union_answer() { # union_answer <query> <table> <legacy fixture> <new-table fixt
     "${files[@]}"
 }
 
+postgres_answer() { # postgres_answer <query> <AzureDiagnostics fixture> <PGSQLServerLogs fixture>
+  jq -n -c --arg q "$1" --slurpfile old "$F/$2" --slurpfile new "$F/$3" '
+    def rows($f): $f[0].tables[0] as $t | [$t.columns[].name] as $names
+      | [$t.rows[] | [$names, .] | transpose | map({(.[0]): .[1]}) | add];
+    def named($re): [$q | match($re) | .captures[0].string][0];
+    def of_server($s): map(select($s == null or .Resource == ($s | ascii_upcase)));
+    ($q | split("\n") | map(select(startswith("| project "))) | last // "| project ")
+      | ltrimstr("| project ") | gsub(" "; "") | split(",") as $cols
+    | (if $q | test("\\bPGSQLServerLogs\\b")
+       then rows($new) | of_server(named("_ResourceId endswith \"/flexibleServers/([^\"]+)\"")) else [] end)
+      + (if $q | test("\\bAzureDiagnostics\\b")
+         then rows($old) | of_server(named("LogicalServerName_s\", \"\"\\) == \"([^\"]+)\"")) else [] end)
+    | {tables: [{name: "PrimaryResult", columns: [$cols[] | {name: ., type: "string"}],
+                 rows: [.[] | [.[$cols[]]]]}]}'
+}
+
 case "$1 ${2:-} ${3:-}" in
   "account show "*)                         echo "Enabled" ;;
   "version "*)                              echo "2.89.1" ;;
@@ -177,7 +206,8 @@ case "$1 ${2:-} ${3:-}" in
       *"summarize events"*)      q=q3 ;;
       *request_id*)              q=q4 ;;
       *ContainerAppSystemLogs*)  q=q5 ;;
-      *PostgreSQLLogs*)          q=q6 ;;
+      # Either table's name, so a copy that has lost one of them is still answered as q6.
+      *PGSQLServerLogs*|*PostgreSQLLogs*)  q=q6 ;;
       *) echo "fake az: unknown query" >&2; exit 1 ;;
     esac
     printf '%s\n' "$query" > "$B/.$q-query"
@@ -185,7 +215,7 @@ case "$1 ${2:-} ${3:-}" in
       q1|q2|q4) union_answer "$query" ContainerAppConsoleLogs "rest-$q.json" "rest-$q-new-table.json" ;;
       q3)       union_answer "$query" ContainerAppConsoleLogs "rest-q3.json" "$Q3" ;;
       q5)       union_answer "$query" ContainerAppSystemLogs "rest-q5.json" "rest-q5-new-table.json" ;;
-      q6)       cat "$F/$Q6" ;;
+      q6)       postgres_answer "$query" "$Q6" "rest-q6-new-table.json" ;;
       q7)       cat "$F/rest-q7.json" ;;
     esac ;;
   *) echo "fake az: unhandled command: $args" >&2; exit 1 ;;
@@ -284,6 +314,54 @@ scenario_clean() { # scenario_clean <script>
   else
     pass "q7 projects no caller identity, address or request URI"
   fi
+
+  # q6 reads the server's log from both tables, for this install's server only, and exports the
+  # time, the server's name and the message. Each fixture has a row for this server, one for a
+  # server whose name ends the same way, and the resource-specific one has values in the detail
+  # columns; CANARIES holds the last two, so the absence loop below checks them everywhere.
+  local q6f="$tmp/bin/.q6-query" q6b="$bundle/logs/q6-postgres-logs.json" fixture
+  if grep -qF "union isfuzzy=true" "$q6f" 2>/dev/null \
+     && grep -qF "(datatable(TimeGenerated:datetime, Resource:string, Message:string)[])" "$q6f" \
+     && grep -qF "(PGSQLServerLogs" "$q6f" && grep -qF "(AzureDiagnostics" "$q6f"; then
+    pass "q6 reads PGSQLServerLogs and AzureDiagnostics in an anchored fuzzy union"
+  else
+    fail "q6 does not read PGSQLServerLogs and AzureDiagnostics in an anchored fuzzy union"
+  fi
+  if grep -qF '_ResourceId endswith "/flexibleServers/psql-masterly-x7k2q"' "$q6f" 2>/dev/null \
+     && grep -qF 'column_ifexists("LogicalServerName_s", "") == "psql-masterly-x7k2q"' "$q6f"; then
+    pass "q6 is scoped to this install's server in both tables"
+  else
+    fail "q6 is not scoped to psql-masterly-x7k2q in both tables"
+  fi
+  # The fake evaluates neither of these: the shared table's rows are the server's log only, and the
+  # new table's Resource is the server's name from the resource ID, in the old rows' upper case.
+  if grep -qF 'Category == "PostgreSQLLogs"' "$q6f" 2>/dev/null \
+     && grep -qF 'Resource = toupper(extract("[^/]+$", 0, _ResourceId))' "$q6f"; then
+    pass "q6 takes only PostgreSQLLogs from AzureDiagnostics, and names the server alike in both tables"
+  else
+    fail "q6 does not filter AzureDiagnostics on PostgreSQLLogs, or does not derive Resource from _ResourceId"
+  fi
+  if grep -qiE 'detail|context' "$q6f" 2>/dev/null; then
+    fail "q6 names a detail column (Detail, DetailLog or Context)"
+  else
+    pass "q6 names none of Detail, DetailLog and Context"
+  fi
+  jq -e '[.tables[0].columns[].name] == ["TimeGenerated", "Resource", "Message"]' "$q6b" >/dev/null 2>&1 \
+    && pass "q6 exports exactly TimeGenerated, Resource and Message" \
+    || fail "q6 does not export exactly TimeGenerated, Resource and Message"
+  for fixture in rest-q6.json rest-q6-new-table.json; do
+    grep -qF "CANARY-OTHER-SERVER-LOG-4e5f" "$FIXTURES/$fixture" \
+      && pass "$fixture seeds another server's row" \
+      || fail "$fixture no longer seeds another server's row — the scoping check is vacuous"
+    jq -e --slurpfile f "$FIXTURES/$fixture" '[.tables[0].rows[]] as $b
+        | [$f[0].tables[0].rows[] | select(.[1] == "PSQL-MASTERLY-X7K2Q") | .[0:3]]
+        | length > 0 and all(.[]; . as $r | any($b[]; . == $r))' "$q6b" >/dev/null 2>&1 \
+      && pass "every row of $fixture for this server reaches logs/q6-postgres-logs.json" \
+      || fail "rows of $fixture for this server do not reach logs/q6-postgres-logs.json"
+  done
+  grep -qF "CANARY-DETAIL-COLUMN-6b7c" "$FIXTURES/rest-q6-new-table.json" \
+    && pass "rest-q6-new-table.json seeds the detail columns" \
+    || fail "rest-q6-new-table.json no longer seeds the detail columns — their absence proves nothing"
 
   # q1..q5 read the resource-specific table in a fuzzy union that renames its columns, and no
   # legacy _CL table; each covers the apps it should; the resource-specific fixture has a row
@@ -678,6 +756,11 @@ selftest() {
     'the q5 union reads the legacy system-log table instead of the resource-specific one'
     'ca-frontend dropped from the app list q1, q3 and q5 filter on'
     'q3 counts ca-frontend on ERROR lines instead of warning lines'
+    'q6 no longer reads PGSQLServerLogs'
+    'q6 no longer reads the older rows in AzureDiagnostics'
+    'q6 reads every server in PGSQLServerLogs'
+    'q6 reads every server in AzureDiagnostics'
+    'q6 exports a detail column'
   )
   local exprs=(
     's/elif (\.name as \$n | \$allow | index(\$n)) != null then/elif true then/'
@@ -691,6 +774,11 @@ selftest() {
     's/(ContainerAppSystemLogs | project/(ContainerAppSystemLogs_CL | project/'
     's/^ALL_APPS_KQL=\$(kql_names .*$/ALL_APPS_KQL=$BACKEND_APPS_KQL/'
     's/toupper(level) in ("WARN", "WARNING")/level == "ERROR"/'
+    's/^  (PGSQLServerLogs$/  (OtherLogs/'
+    's/^  (AzureDiagnostics$/  (OtherLogs/'
+    's/^   | where _ResourceId endswith "\/flexibleServers\/.*$/   | where true/'
+    's/^   | where column_ifexists("LogicalServerName_s".*$/   | where true/'
+    's/^| project TimeGenerated, Resource, Message$/| project TimeGenerated, Resource, Detail, Message/'
   )
   local gones=(
     'index($n)) != null then'
@@ -704,6 +792,11 @@ selftest() {
     '(ContainerAppSystemLogs | project'
     'ALL_APPS_KQL=$(kql_names'
     'toupper(level) in ("WARN", "WARNING")'
+    '  (PGSQLServerLogs'
+    '  (AzureDiagnostics'
+    '_ResourceId endswith "/flexibleServers/'
+    'column_ifexists("LogicalServerName_s"'
+    '| project TimeGenerated, Resource, Message'
   )
   for n in "${!exprs[@]}"; do
     total=$((total + 1))

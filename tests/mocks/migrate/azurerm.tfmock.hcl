@@ -36,6 +36,7 @@ mock_resource "azurerm_key_vault_secret" {
 mock_resource "azurerm_servicebus_namespace" { defaults = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-aca/providers/Microsoft.ServiceBus/namespaces/sb-masterly-before" } }
 mock_resource "azurerm_servicebus_queue" { defaults = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-aca/providers/Microsoft.ServiceBus/namespaces/sb-masterly-before/queues/masterly-jobs" } }
 mock_resource "azurerm_monitor_action_group" { defaults = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-aca/providers/Microsoft.Insights/actionGroups/ag-masterly-alerts" } }
+mock_resource "azurerm_monitor_data_collection_rule" { defaults = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-aca/providers/Microsoft.Insights/dataCollectionRules/dcr-masterly-postgres-log" } }
 mock_resource "azurerm_redis_cache" {
   defaults = {
     id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-data/providers/Microsoft.Cache/redis/redis-masterly-test"
