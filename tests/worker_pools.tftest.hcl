@@ -89,6 +89,22 @@ mock_provider "azurerm" {
       role_definition_resource_id = "/subscriptions/00000000-0000-0000-0000-000000000000/providers/Microsoft.Authorization/roleDefinitions/a99a5ec1-0000-4000-8000-000000000006"
     }
   }
+
+  # The erasure vault and its secret reader role (keyvault.tf), distinct from the others.
+  override_resource {
+    target = azurerm_key_vault.erasure
+    values = {
+      id        = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-data/providers/Microsoft.KeyVault/vaults/kve-masterly-a1b2c3"
+      vault_uri = "https://kve-masterly-a1b2c3.vault.azure.net/"
+    }
+  }
+
+  override_resource {
+    target = azurerm_role_definition.erasure_secret_reader
+    values = {
+      role_definition_resource_id = "/subscriptions/00000000-0000-0000-0000-000000000000/providers/Microsoft.Authorization/roleDefinitions/a99a5ec1-0000-4000-8000-000000000007"
+    }
+  }
 }
 mock_provider "random" {}
 mock_provider "azapi" {}
@@ -488,12 +504,12 @@ run "worker_pools_without_optional_grants" {
 
   assert {
     condition = (
-      length(module.worker_pool_grants["core"].role_assignments) == 3 &&
-      length(module.worker_pool_grants["integration"].role_assignments) == 2 &&
+      length(module.worker_pool_grants["core"].role_assignments) == 4 &&
+      length(module.worker_pool_grants["integration"].role_assignments) == 3 &&
       module.worker_pool_grants["integration"].role_assignments[0].role_definition_name == "Key Vault Secrets User" &&
       alltrue([for grants in values(module.worker_pool_grants) : length(grants.redis_access_policy_object_ids) == 0])
     )
-    error_message = "Without acr_id or ACS, and with key-based Redis, pools must retain only vault reads (integration's on the delivery vault too) and core's signing grants, with no Redis access policy."
+    error_message = "Without acr_id or ACS, and with key-based Redis, pools must retain only vault reads (integration's on the delivery and erasure vaults too) and core's three signing grants, with no Redis access policy."
   }
 }
 
@@ -512,7 +528,8 @@ run "worker_pools_vault_grants_read_only_their_own_install_secrets" {
   }
 
   # The main vault's grants are the conditioned ones: Key Vault Secrets User on every pool, and core's
-  # signing keys role. The audit and delivery vaults' grants hold no install-* secret and no condition.
+  # signing keys role. The audit, delivery and erasure vaults hold no install-* secret, so the grants
+  # on them have no condition.
   assert {
     condition = (
       length([for ra in module.worker_pool_grants["core"].role_assignments : ra if ra.condition != null]) == 2 &&
@@ -551,8 +568,8 @@ run "worker_pools_shared_registry_identity" {
 
   assert {
     condition = (
-      length(module.worker_pool_grants["core"].role_assignments) == 3 &&
-      length(module.worker_pool_grants["integration"].role_assignments) == 3 &&
+      length(module.worker_pool_grants["core"].role_assignments) == 4 &&
+      length(module.worker_pool_grants["integration"].role_assignments) == 4 &&
       alltrue([
         for pool in values(module.worker_pool) :
         pool.registry.identity == var.registry_identity_id &&
@@ -894,8 +911,8 @@ run "worker_pools_each_run_as_their_own_identity_with_their_own_grants" {
   }
 
   # Threat: a pool other than core forges an erasure listing or moves the audit mark. The signing
-  # keys role goes to core on the main and audit vaults; integration holds no signing keys, signing
-  # key reader or audit head reader role, and nothing on the audit vault.
+  # keys role goes to core on the main, audit and erasure vaults; integration holds no signing keys,
+  # signing key reader or audit head reader role, and nothing on the audit vault.
   assert {
     condition = (
       length([for ra in module.worker_pool_grants["core"].role_assignments : ra if
@@ -907,9 +924,29 @@ run "worker_pools_each_run_as_their_own_identity_with_their_own_grants" {
         ra.scope == "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-data/providers/Microsoft.KeyVault/vaults/kva-masterly-a1b2c3" &&
         ra.role_definition_id == "/subscriptions/00000000-0000-0000-0000-000000000000/providers/Microsoft.Authorization/roleDefinitions/a99a5ec1-0000-4000-8000-000000000003" &&
         ra.principal_id == "c0c0c0c0-c0c0-c0c0-c0c0-c0c0c0c0c0c0"
+      ]) == 1 &&
+      length([for ra in module.worker_pool_grants["core"].role_assignments : ra if
+        ra.scope == "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-data/providers/Microsoft.KeyVault/vaults/kve-masterly-a1b2c3" &&
+        ra.role_definition_id == "/subscriptions/00000000-0000-0000-0000-000000000000/providers/Microsoft.Authorization/roleDefinitions/a99a5ec1-0000-4000-8000-000000000003" &&
+        ra.principal_id == "c0c0c0c0-c0c0-c0c0-c0c0-c0c0c0c0c0c0"
       ]) == 1
     )
-    error_message = "The core pool's identity must hold the signing keys role on the main vault and on the audit vault."
+    error_message = "The core pool's identity must hold the signing keys role on the main vault, on the audit vault and on the erasure vault."
+  }
+
+  # Threat: the erasure vault's grants spread. Of the pools' grants, the erasure secret reader role is
+  # integration's, on the erasure vault, once, and core holds it nowhere.
+  assert {
+    condition = [
+      for ra in concat(
+        module.worker_pool_grants["core"].role_assignments,
+        module.worker_pool_grants["integration"].role_assignments,
+      ) : "${ra.principal_id}|${ra.scope}"
+      if ra.role_definition_id == "/subscriptions/00000000-0000-0000-0000-000000000000/providers/Microsoft.Authorization/roleDefinitions/a99a5ec1-0000-4000-8000-000000000007"
+      ] == [
+      "1a1a1a1a-1a1a-1a1a-1a1a-1a1a1a1a1a1a|/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-data/providers/Microsoft.KeyVault/vaults/kve-masterly-a1b2c3",
+    ]
+    error_message = "Of the pools, only integration's identity may hold the erasure secret reader role, once, on the erasure vault alone."
   }
 
   assert {
@@ -942,7 +979,7 @@ run "worker_pools_each_run_as_their_own_identity_with_their_own_grants" {
         azurerm_role_assignment.kv_app_secrets, azurerm_role_assignment.kv_app_secrets_workers, azurerm_role_assignment.kv_signing_key_reader, azurerm_role_assignment.kv_signing_keys, azurerm_role_assignment.kv_signing_keys_workers,
         azurerm_role_assignment.audit_kv_signing_key_reader, azurerm_role_assignment.audit_kv_head_reader, azurerm_role_assignment.audit_kv_signing_keys, azurerm_role_assignment.audit_kv_signing_keys_workers,
         values(azurerm_role_assignment.kv_secrets_officer_deployer), values(azurerm_role_assignment.kv_secrets_user_frontend), values(azurerm_role_assignment.app_settings_secret_reader), values(azurerm_role_assignment.kv_secrets_user_migrate),
-        azurerm_role_assignment.kv_secrets_user_migrate_api_role_password, azurerm_role_assignment.kv_secrets_user_migrate_workers_role_password,
+        azurerm_role_assignment.kv_secrets_user_migrate_api_role_password, azurerm_role_assignment.kv_secrets_user_migrate_workers_role_password, azurerm_role_assignment.kv_secrets_user_serve, azurerm_role_assignment.kv_secrets_user_edge,
         values(azurerm_role_assignment.kv_byo_database_reader_migrate), values(azurerm_role_assignment.kv_secrets_reader),
         azurerm_role_assignment.acs_email_sender, azurerm_role_assignment.acs_email_sender_workers,
         azurerm_role_assignment.delivery_kv_writer, azurerm_role_assignment.delivery_kv_reader, azurerm_role_assignment.delivery_kv_reader_workers,
@@ -971,7 +1008,7 @@ run "worker_pools_each_run_as_their_own_identity_with_their_own_grants" {
           ], ra.role_definition_id)
         )
       ]) == 0 &&
-      length(module.worker_pool_grants["core"].role_assignments) == 4
+      length(module.worker_pool_grants["core"].role_assignments) == 5
     )
     error_message = "The core pool's identity must hold no role on the delivery vault and no delivery role anywhere, and its grants module must plan no delivery grant."
   }
@@ -1032,7 +1069,8 @@ run "worker_pools_each_run_as_their_own_identity_with_their_own_grants" {
 
   # Threat: a pool gets vault-wide write it does not need. No pool holds the app secrets role, Key
   # Vault Secrets Officer or Crypto Officer, and integration's only Key Vault roles are Secrets User on
-  # the main vault and the delivery reader on the delivery vault.
+  # the main vault, the delivery reader on the delivery vault and the erasure secret reader on the
+  # erasure vault.
   assert {
     condition = length([
       for ra in concat(
@@ -1053,14 +1091,16 @@ run "worker_pools_each_run_as_their_own_identity_with_their_own_grants" {
       ] == [
       "Key Vault Secrets User|/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-data/providers/Microsoft.KeyVault/vaults/kv-masterly-a1b2c3",
       "(assigned by id)|/subscriptions/00000000-0000-0000-0000-000000000000/providers/Microsoft.Authorization/roleDefinitions/a99a5ec1-0000-4000-8000-000000000006|/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-data/providers/Microsoft.KeyVault/vaults/kvd-masterly-a1b2c3",
+      "(assigned by id)|/subscriptions/00000000-0000-0000-0000-000000000000/providers/Microsoft.Authorization/roleDefinitions/a99a5ec1-0000-4000-8000-000000000007|/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-data/providers/Microsoft.KeyVault/vaults/kve-masterly-a1b2c3",
     ]
-    error_message = "The integration pool's identity must hold exactly two Key Vault roles: Key Vault Secrets User and the delivery reader role."
+    error_message = "The integration pool's identity must hold exactly three Key Vault roles: Key Vault Secrets User, the delivery reader role and the erasure secret reader role."
   }
 
   # Threat: a pool gets more than ADR 0120 §6 gives. Each pool holds AcrPull on acr_id, Key Vault
-  # Secrets User on the main vault and its Redis access policy; core adds the two signing keys grants
-  # and integration the ACS sender role and the delivery reader, and nothing else: on the polling
-  # binding no Service Bus role, and no grant at a resource group's or a subscription's scope.
+  # Secrets User on the main vault and its Redis access policy; core adds the three signing keys
+  # grants and integration the ACS sender role, the delivery reader and the erasure secret reader,
+  # and nothing else: on the polling binding no Service Bus role, and no grant at a resource group's
+  # or a subscription's scope.
   assert {
     condition = alltrue([
       for pool, principal in { core = "c0c0c0c0-c0c0-c0c0-c0c0-c0c0c0c0c0c0", integration = "1a1a1a1a-1a1a-1a1a-1a1a-1a1a1a1a1a1a" } :
@@ -1079,8 +1119,8 @@ run "worker_pools_each_run_as_their_own_identity_with_their_own_grants" {
 
   assert {
     condition = (
-      length(module.worker_pool_grants["core"].role_assignments) == 4 &&
-      length(module.worker_pool_grants["integration"].role_assignments) == 4 &&
+      length(module.worker_pool_grants["core"].role_assignments) == 5 &&
+      length(module.worker_pool_grants["integration"].role_assignments) == 5 &&
       alltrue([
         for ra in concat(
           module.worker_pool_grants["core"].role_assignments,
@@ -1090,7 +1130,7 @@ run "worker_pools_each_run_as_their_own_identity_with_their_own_grants" {
         !can(regex("(?i)^/subscriptions/[^/]+(/resourceGroups/[^/]+)?/?$", ra.scope))
       ])
     )
-    error_message = "A pool's identity must hold only its listed grants (core four, integration four with the delivery reader): on the polling binding no Service Bus role, and nothing at a resource group's or a subscription's scope."
+    error_message = "A pool's identity must hold only its listed grants (core five, integration five with the delivery reader and the erasure secret reader): on the polling binding no Service Bus role, and nothing at a resource group's or a subscription's scope."
   }
 
   # Threat: ACS spreads. With email_acs_enabled, integration alone of the pools holds the sender role.
@@ -1107,12 +1147,12 @@ run "worker_pools_each_run_as_their_own_identity_with_their_own_grants" {
     error_message = "Only the integration pool's identity may hold the ACS email sender role."
   }
 
-  # The pools' grant module makes exactly the nine role assignments these assertions and
+  # The pools' grant module makes exactly the eleven role assignments these assertions and
   # worker_pools_servicebus.tftest.hcl's (the three Service Bus roles) name: one added there must
   # be added here too, as the root's count guards (workers_identity, audit_vault, serve) hold the
   # root to its list.
   assert {
-    condition     = length(regexall("resource \"azurerm_role_assignment\"", join("\n", [for f in fileset("${path.module}/modules/worker-pool-grants", "*.tf") : file("${path.module}/modules/worker-pool-grants/${f}")]))) == 9
+    condition     = length(regexall("resource \"azurerm_role_assignment\"", join("\n", [for f in fileset("${path.module}/modules/worker-pool-grants", "*.tf") : file("${path.module}/modules/worker-pool-grants/${f}")]))) == 11
     error_message = "A role assignment was added to or removed from modules/worker-pool-grants: assert it in this file."
   }
 }

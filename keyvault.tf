@@ -277,7 +277,8 @@ moved {
 #   signing_keys        the five data actions the amendment lists, and no others: keys/create,
 #                       keys/read and keys/sign, and getSecret and setSecret for the suppression key
 #                       and the high-water mark (which the app secrets role carries as well).
-#                       ca-workers' identity, wherever ca-workers runs.
+#                       ca-workers' identity, wherever ca-workers runs; with worker_pools, the core
+#                       pool's instead.
 #
 # Scope: a vault. An Azure role assignment cannot be scoped to a key that does not exist yet, and
 # Key Vault's attribute-based conditions (preview) cover secret data actions only, not keys, so the
@@ -288,12 +289,13 @@ moved {
 # audit objects only once an application release reads MASTERLY_AUDIT_KEYVAULT_URL; until then
 # they remain in the main vault under its existing grants. The erasure names (each Environment's
 # erasure signing key, suppression key and mark) get a vault of their own the same way (the erasure
-# vault below, ADR 0120's erasure amendment): signing_keys for ca-workers' own identity,
-# signing_key_reader and a getSecret-only erasure secret reader for ca-api's, and nothing else. That
-# boundary protects the erasure objects only once an application release reads
-# MASTERLY_ERASURE_KEYVAULT_URL; until then they sit in this vault, so here the roles below reach
-# every key in it, which holds no keys besides its Environments' signing keys, and the role carries
-# no delete or purge. The grants on this vault stay until a release reads the erasure vault. In
+# vault below, ADR 0120's erasure amendment): signing_keys for ca-workers' own identity, or for the
+# core pool's with worker_pools, signing_key_reader and a getSecret-only erasure secret reader for
+# ca-api's, that secret reader for the integration pool's too, and nothing else. That boundary
+# protects the erasure objects only once an application release reads MASTERLY_ERASURE_KEYVAULT_URL;
+# until then they sit in this vault, so here the roles below reach every key in it, which holds no
+# keys besides its Environments' signing keys, and the role carries no delete or purge. The grants on
+# this vault stay until a release reads the erasure vault. In
 # mode = "production" purge protection is armed on the vault above as well. Losing a signing key is
 # consequential all the same: see "Erasure keys belong in your secret backup" in the README.
 #
@@ -770,20 +772,23 @@ resource "azurerm_private_endpoint" "key_vault_delivery" {
 # (above), which stay until that release. This module provisions the boundary and passes the URL;
 # application support is a separate release prerequisite.
 #
-# Three grants, by role and principal, and no others:
+# The grants, by role and principal, and no others:
 #
 #   signing_keys          ca-workers' own identity (workers.tf, workers_own_identity), which runs
 #                         the erasure job: create, read and sign keys; get and set secrets. With the
 #                         vault on, ca-workers always runs as its own identity, and the vault is
 #                         refused without a workers process (enable_workers' validations), so
-#                         ca-api's identity never holds this role here. No condition: the vault
-#                         holds no install-* names.
+#                         ca-api's identity never holds this role here. With worker pools in place
+#                         of ca-workers, the core pool's identity instead
+#                         (modules/worker-pool-grants), and no other pool's. No condition: the
+#                         vault holds no install-* names.
 #   signing_key_reader    ca-api's identity: keys/read, a key's properties and public half.
-#   erasure_secret_reader ca-api's identity: getSecret alone, the suppression key and the mark.
+#   erasure_secret_reader ca-api's identity, and with worker pools the integration pool's
+#                         (modules/worker-pool-grants): getSecret alone, the suppression key and
+#                         the mark.
 #
-# With worker pools in place of ca-workers, no pool is granted on this vault yet: the core pool's
-# grant comes in a later release. No built-in role is granted, so no principal gets delete, purge,
-# backup or restore on this vault through these grants. Terraform writes no data-plane object here,
+# No built-in role is granted, so no principal gets delete, purge, backup or restore on this vault
+# through these grants. Terraform writes no data-plane object here,
 # so the deployer and the planner get no grant on it. Its posture is the audit vault's: RBAC, the
 # same soft-delete retention, purge protection and a private endpoint in production, public with an
 # outbound allowlist entry in demo, and key_vault_deployer_ip_rules never applies.
@@ -1239,7 +1244,7 @@ locals {
   # merge-safe). ca-workers' env and the pools' are the api's, so they get the audit, delivery and
   # erasure vaults' URLs; ca-frontend's env and caj-migrate's (migrate.tf) never merge this map. A
   # URL is not a grant: the core pool carries the delivery URL but holds no role on that vault, and
-  # no pool holds a role on the erasure vault yet.
+  # on the erasure vault each pool holds only the role modules/worker-pool-grants gives it.
   keyvault_env = var.enable_key_vault ? {
     MASTERLY_SECRET_STORE          = "keyvault"
     MASTERLY_KEYVAULT_URL          = azurerm_key_vault.this[0].vault_uri
@@ -1272,7 +1277,7 @@ output "delivery_key_vault_uri" {
 
 output "erasure_key_vault_uri" {
   value       = var.enable_key_vault ? azurerm_key_vault.erasure[0].vault_uri : null
-  description = "URI of the install's erasure Key Vault, reserved for the erasure signing keys, suppression keys and marks (ADR 0081, ADR 0120's erasure amendment): ca-workers' identity may create, read and sign keys and get and set secrets there, and ca-api's identity may read a key's public half and get a secret. Set on ca-api, ca-workers and the worker pools as MASTERLY_ERASURE_KEYVAULT_URL; application use requires a release that reads this variable. Null when enable_key_vault is off."
+  description = "URI of the install's erasure Key Vault, reserved for the erasure signing keys, suppression keys and marks (ADR 0081, ADR 0120's erasure amendment): ca-workers' identity, or with worker_pools the core pool's, may create, read and sign keys and get and set secrets there (the signing keys role), ca-api's identity may read a key's public half and get a secret, and the integration pool's identity may get a secret and nothing else (the erasure secret reader role). Set on ca-api, ca-workers and the worker pools as MASTERLY_ERASURE_KEYVAULT_URL; application use requires a release that reads this variable. Null when enable_key_vault is off."
 }
 
 # The posture, assertable. Never the material: these are names and a count.
