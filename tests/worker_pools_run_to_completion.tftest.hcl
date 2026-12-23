@@ -196,14 +196,14 @@ run "worker_pools_run_to_completion_off_by_default" {
 
   # Each pool's grants module plans no run_to_completion pair: one Receiver and one Data Owner, on
   # the continuous_worker queue, as before. Counted, as the scopes are unknown at plan: AcrPull, Key
-  # Vault Secrets User and the three Service Bus roles each, with core's two signing keys grants and
-  # integration's ACS email sender and delivery reader.
+  # Vault Secrets User and the three Service Bus roles each, with core's three signing keys grants and
+  # integration's ACS email sender, delivery reader and erasure secret reader.
   assert {
     condition = alltrue([
       for pool in ["core", "integration"] :
-      length(module.worker_pool_grants[pool].role_assignments) == 7
+      length(module.worker_pool_grants[pool].role_assignments) == 8
     ])
-    error_message = "Without run_to_completion each pool's grants must be those it held before: no run_to_completion Receiver or Data Owner."
+    error_message = "Without run_to_completion each pool must hold exactly eight role assignments: no run_to_completion Receiver or Data Owner."
   }
 }
 

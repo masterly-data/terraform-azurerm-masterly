@@ -1,9 +1,9 @@
 # The erasure vault (keyvault.tf, azurerm_key_vault.erasure; ADR 0081, ADR 0120's erasure
 # amendment): a fourth vault reserved for the erasure signing key, suppression key and mark of each
-# Environment, its private endpoint and diagnostic setting, the three grants on it and to whom,
-# MASTERLY_ERASURE_KEYVAULT_URL on ca-api and ca-workers and never on ca-frontend or caj-migrate, its
-# outbound allowlist entry, the apps' ordering after its grants, and the erasure_key_vault_uri
-# output.
+# Environment, its private endpoint and diagnostic setting, the grants on it and to whom (with
+# ca-workers, and with the worker pools in its place), MASTERLY_ERASURE_KEYVAULT_URL on ca-api and
+# ca-workers and never on ca-frontend or caj-migrate, its outbound allowlist entry, the apps'
+# ordering after its grants, and the erasure_key_vault_uri output.
 #
 # Applies, in its own file, for the reason workers_identity.tftest.hcl gives: the grants' scopes are
 # the vaults' ids, computed, so at plan they are unknown on Terraform 1.10. Each vault and each role
@@ -295,7 +295,66 @@ run "erasure_vault_documentation_requires_application_release_support" {
       strcontains(try(regex("(?s)### Erasure keys belong in your secret backup\n(.*?)\n### ", file("${path.module}/README.md"))[0], ""), "erasure vault") &&
       strcontains(file("${path.module}/docs/networking.md"), "erasure vault")
     )
-    error_message = "The README's erasure vault section must name its grants, the irreversible purge protection and the worker_pools gap; the backup note and docs/networking.md must name the erasure vault."
+    error_message = "The README's erasure vault section must name its grants, the irreversible purge protection and worker_pools; the backup note and docs/networking.md must name the erasure vault."
+  }
+
+  # The worker pools' two grants are named in the README section, the whole "Erasure vault" part of
+  # docs/identity.md (its grants are in the second paragraph) and docs/scaling.md, each beside the
+  # core pool's main-vault role, which stays until a release reads the erasure vault.
+  assert {
+    condition = alltrue([
+      for doc in [
+        {
+          text = try(regex("(?s)### Erasure vault\n(.*?)\n## ", file("${path.module}/README.md"))[0], "")
+          phrases = [
+            "With `worker_pools`, the integration pool's identity holds that secret reader role too, and no other role there.",
+            "The core pool's identity holds `Masterly signing keys` there, and no other pool's does.",
+            "The integration pool's identity holds `Masterly erasure secret reader` there (`getSecret` alone,",
+            "The core pool's `Masterly signing keys` on the main vault stays until an application release reads the erasure vault.",
+          ]
+        },
+        {
+          text = try(regex("(?s)\\*\\*Erasure vault\\.\\*\\*(.*?)\n\n\\*\\*The signing keys need", file("${path.module}/docs/identity.md"))[0], "")
+          phrases = [
+            "one identity holds the signing keys role (create, read and sign keys; get and set secrets): `id-<prefix>-workers`, or with `worker_pools` the core pool's, `id-<prefix>-workers-core`.",
+            "`id-<prefix>-workers-integration`, holds the erasure secret reader role there and nothing else:",
+            "The core pool's signing keys role on the main vault stays until an application release reads the erasure vault.",
+          ]
+        },
+        {
+          text = file("${path.module}/docs/scaling.md")
+          phrases = [
+            "| The signing keys role on the main vault, on the audit vault and on the erasure vault | yes | no |",
+            "| The erasure secret reader role (`getSecret` alone) on the erasure vault | no | yes |",
+            "`core`'s signing keys role on the main vault stays until an application release reads the erasure vault.",
+          ]
+        },
+      ] : alltrue([for phrase in doc.phrases : strcontains(replace(doc.text, "/\\s+/", " "), phrase)])
+    ])
+    error_message = "README \"Erasure vault\", docs/identity.md and docs/scaling.md must each name the core pool's signing keys role and the integration pool's erasure secret reader role on the erasure vault, and say core's main-vault role stays until an application release reads that vault."
+  }
+
+  # And none of them, nor the unreleased changelog, still says that no pool is granted there.
+  assert {
+    condition = alltrue([
+      for text in concat(
+        [for f in ["README.md", "docs/identity.md", "docs/scaling.md"] : file("${path.module}/${f}")],
+        [for fragment in fileset(path.module, "changelog.d/*.md") : file("${path.module}/${fragment}")],
+        ) : alltrue([
+          for stale in [
+            "no pool holds a",
+            "no pool is granted",
+            "no identity holds `Masterly signing keys`",
+            "grant there comes in a later",
+            "grant on it comes in a later",
+            "pool's grant arrives in a later",
+            "the only identity that holds it there",
+            "`id-<prefix>-workers` alone holds",
+            "any role on the erasure vault (",
+          ] : !strcontains(replace(text, "/\\s+/", " "), stale)
+      ])
+    ])
+    error_message = "The docs and the unreleased changelog must not say that no pool holds a role on the erasure vault, or that the core pool's grant there comes later."
   }
 }
 
@@ -505,16 +564,17 @@ run "erasure_vault_production_with_workers_own_identity" {
 
   # Threat, an erasure grant reaches BYO-DB strings, app secrets or audit objects: Terraform writes
   # no secret or key into the erasure vault (every secret it writes is in the main vault), and the
-  # module's source names the erasure vault's id only in its grants, endpoint and diagnostic setting.
+  # module's source names the erasure vault's id only in its grants (three in the root, and the scope
+  # passed to the worker pools' grants module), endpoint and diagnostic setting.
   assert {
     condition = (
       alltrue([for s in values(azurerm_key_vault_secret.install) : s.key_vault_id == azurerm_key_vault.this[0].id]) &&
       alltrue([for s in concat(azurerm_key_vault_secret.migrate_api_role_password, azurerm_key_vault_secret.migrate_workers_role_password) : s.key_vault_id == azurerm_key_vault.this[0].id]) &&
       length(regexall("resource \"azurerm_key_vault_key\"", join("\n", [for f in fileset(path.module, "*.tf") : file("${path.module}/${f}")]))) == 0 &&
       length(regexall("key_vault_id\\s*=\\s*azurerm_key_vault\\.erasure", join("\n", [for f in fileset(path.module, "*.tf") : file("${path.module}/${f}")]))) == 0 &&
-      length(regexall("azurerm_key_vault\\.erasure\\[0\\]\\.id", join("\n", [for f in fileset(path.module, "*.tf") : file("${path.module}/${f}")]))) == 5
+      length(regexall("azurerm_key_vault\\.erasure\\[0\\]\\.id", join("\n", [for f in fileset(path.module, "*.tf") : file("${path.module}/${f}")]))) == 6
     )
-    error_message = "No azurerm_key_vault_secret or azurerm_key_vault_key may target the erasure vault, and its id may appear only in its three grants, its private endpoint and its diagnostic setting."
+    error_message = "No azurerm_key_vault_secret or azurerm_key_vault_key may target the erasure vault, and its id may appear only in its three root grants, once in module.worker_pool_grants (the pools' grants), in its private endpoint and in its diagnostic setting."
   }
 
   # Threat, the default deployer on the erasure vault: Terraform writes nothing there, so the
@@ -997,13 +1057,25 @@ run "erasure_vault_demo_is_public_and_allowlisted_for_api_and_workers" {
   }
 }
 
-# --- Demo with pools: ca-api's two reads, and no signing grant on the erasure vault -------------
+# --- Demo with both pools: ca-api's two reads, core's signing keys, integration's getSecret -----
 
-# Threat, the core role falls back to ca-api: with worker_pools and enable_workers = false, no
-# identity holds signing_keys on the erasure vault in this release (the core pool's grant comes in
-# a later one), and ca-api's identity holds the two read roles alone there.
-run "erasure_vault_with_pools_grants_only_the_api_reads" {
+# Threats: a pool other than core forges an erasure listing, replaces the suppression key or moves
+# the mark; or the core role falls back to ca-api. With worker_pools and enable_workers = false, the
+# core pool's identity alone holds signing_keys on the erasure vault, the integration pool's holds
+# getSecret alone, and ca-api's identity its two read roles.
+run "erasure_vault_with_pools_grants_core_signing_and_integration_get_secret" {
   command = apply
+
+  # Distinct principals: core c0c0, integration 1a1a.
+  override_module {
+    target  = module.worker_pool_identity["core"]
+    outputs = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-aca/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-masterly-workers-core", principal_id = "c0c0c0c0-c0c0-c0c0-c0c0-c0c0c0c0c0c0", client_id = "c0c0c0c0-c0c0-c0c0-c0c0-cccccccccccc", tenant_id = "00000000-0000-0000-0000-000000000000", name = "id-masterly-workers-core" }
+  }
+
+  override_module {
+    target  = module.worker_pool_identity["integration"]
+    outputs = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-aca/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-masterly-workers-integration", principal_id = "1a1a1a1a-1a1a-1a1a-1a1a-1a1a1a1a1a1a", client_id = "1a1a1a1a-1a1a-1a1a-1a1a-cccccccccccc", tenant_id = "00000000-0000-0000-0000-000000000000", name = "id-masterly-workers-integration" }
+  }
 
   variables {
     mode               = "demo"
@@ -1012,7 +1084,8 @@ run "erasure_vault_with_pools_grants_only_the_api_reads" {
     enable_service_bus = false
     database_auth      = "password"
     worker_pools = {
-      core = { min_replicas = 1, max_replicas = 1, cpu = 0.5, memory = "1Gi" }
+      core        = { min_replicas = 1, max_replicas = 1, cpu = 0.5, memory = "1Gi" }
+      integration = { min_replicas = 1, max_replicas = 1, cpu = 0.5, memory = "1Gi" }
     }
   }
 
@@ -1020,9 +1093,89 @@ run "erasure_vault_with_pools_grants_only_the_api_reads" {
     condition = (
       length(azurerm_key_vault.erasure) == 1 &&
       length(module.workers) == 0 &&
-      length(module.worker_pool) == 1 &&
+      length(module.worker_pool) == 2 &&
       length(azurerm_role_assignment.erasure_kv_signing_keys_workers) == 0 &&
-      toset([
+      module.worker_pool_identity["core"].principal_id == "c0c0c0c0-c0c0-c0c0-c0c0-c0c0c0c0c0c0" &&
+      module.worker_pool_identity["integration"].principal_id == "1a1a1a1a-1a1a-1a1a-1a1a-1a1a1a1a1a1a" &&
+      local.api_env["MASTERLY_ERASURE_KEYVAULT_URL"] == "https://kve-masterly-a1b2c3.vault.azure.net/"
+    )
+    error_message = "Both pools must run in place of ca-workers, each with its own principal, with no ca-workers grant on the erasure vault, or this run proves nothing."
+  }
+
+  # Every role assignment on the erasure vault, the root's and both pools' together, is exactly these
+  # four. A sorted list, not a set, so a second grant of the same role fails too.
+  assert {
+    condition = sort([
+      for ra in concat(
+        [
+          for ra in concat(
+            azurerm_role_assignment.frontend_certificate_reader, azurerm_role_assignment.edge_certificate_reader, azurerm_role_assignment.acr_pull_edge,
+            azurerm_role_assignment.acs_email_sender, azurerm_role_assignment.acs_email_sender_workers,
+            azurerm_role_assignment.acr_pull, azurerm_role_assignment.acr_pull_frontend, azurerm_role_assignment.acr_pull_migrate, azurerm_role_assignment.acr_pull_workers, azurerm_role_assignment.acr_pull_serve,
+            azurerm_role_assignment.kv_app_secrets, azurerm_role_assignment.kv_signing_key_reader, azurerm_role_assignment.kv_signing_keys, azurerm_role_assignment.kv_app_secrets_workers, azurerm_role_assignment.kv_signing_keys_workers,
+            azurerm_role_assignment.audit_kv_signing_key_reader, azurerm_role_assignment.audit_kv_head_reader, azurerm_role_assignment.audit_kv_signing_keys, azurerm_role_assignment.audit_kv_signing_keys_workers,
+            values(azurerm_role_assignment.kv_secrets_officer_deployer), values(azurerm_role_assignment.kv_secrets_user_frontend), values(azurerm_role_assignment.app_settings_secret_reader), values(azurerm_role_assignment.kv_secrets_user_migrate),
+            azurerm_role_assignment.kv_secrets_user_migrate_api_role_password, azurerm_role_assignment.kv_secrets_user_migrate_workers_role_password, azurerm_role_assignment.kv_secrets_user_serve, azurerm_role_assignment.kv_secrets_user_edge,
+            values(azurerm_role_assignment.kv_byo_database_reader_migrate), values(azurerm_role_assignment.kv_secrets_reader),
+            azurerm_role_assignment.sb_sender, azurerm_role_assignment.sb_receiver, azurerm_role_assignment.sb_sender_workers, azurerm_role_assignment.sb_receiver_workers, azurerm_role_assignment.sb_scaler, azurerm_role_assignment.sb_scaler_workers,
+            azurerm_role_assignment.delivery_kv_writer, azurerm_role_assignment.delivery_kv_reader, azurerm_role_assignment.delivery_kv_reader_workers,
+            azurerm_role_assignment.erasure_kv_signing_key_reader, azurerm_role_assignment.erasure_kv_secret_reader, azurerm_role_assignment.erasure_kv_signing_keys_workers,
+          ) : { scope = ra.scope, role_definition_name = ra.role_definition_name, role_definition_id = ra.role_definition_id, principal_id = ra.principal_id }
+        ],
+        [
+          for ra in concat(module.worker_pool_grants["core"].role_assignments, module.worker_pool_grants["integration"].role_assignments) :
+          { scope = ra.scope, role_definition_name = ra.role_definition_name, role_definition_id = ra.role_definition_id, principal_id = ra.principal_id }
+        ],
+      ) : "${ra.principal_id}|${ra.role_definition_name}|${ra.role_definition_id}|${ra.scope}"
+      if ra.scope == azurerm_key_vault.erasure[0].id || startswith(ra.scope, "${azurerm_key_vault.erasure[0].id}/")
+      ]) == sort([
+      "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa|(assigned by id)|${azurerm_role_definition.signing_key_reader[0].role_definition_resource_id}|${azurerm_key_vault.erasure[0].id}",
+      "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa|(assigned by id)|${azurerm_role_definition.erasure_secret_reader[0].role_definition_resource_id}|${azurerm_key_vault.erasure[0].id}",
+      "c0c0c0c0-c0c0-c0c0-c0c0-c0c0c0c0c0c0|(assigned by id)|${azurerm_role_definition.signing_keys[0].role_definition_resource_id}|${azurerm_key_vault.erasure[0].id}",
+      "1a1a1a1a-1a1a-1a1a-1a1a-1a1a1a1a1a1a|(assigned by id)|${azurerm_role_definition.erasure_secret_reader[0].role_definition_resource_id}|${azurerm_key_vault.erasure[0].id}",
+    ])
+    error_message = "With both pools, the erasure vault's role assignments must be exactly ca-api's signing key reader and erasure secret reader, the core pool's signing keys role and the integration pool's erasure secret reader."
+  }
+
+  # Threat, the integration pool gains a key action or a write on the erasure names: its one grant
+  # there is the erasure secret reader role, unconditioned, and that role is getSecret alone.
+  assert {
+    condition = (
+      [
+        for ra in module.worker_pool_grants["integration"].role_assignments : "${ra.principal_id}|${ra.role_definition_id}|${ra.scope}|${coalesce(ra.condition, "no condition")}"
+        if ra.scope == azurerm_key_vault.erasure[0].id || startswith(ra.scope, "${azurerm_key_vault.erasure[0].id}/")
+        ] == [
+        "1a1a1a1a-1a1a-1a1a-1a1a-1a1a1a1a1a1a|${azurerm_role_definition.erasure_secret_reader[0].role_definition_resource_id}|${azurerm_key_vault.erasure[0].id}|no condition",
+      ] &&
+      tolist(azurerm_role_definition.erasure_secret_reader[0].permissions[0].data_actions) == tolist(["Microsoft.KeyVault/vaults/secrets/getSecret/action"]) &&
+      length(azurerm_role_definition.erasure_secret_reader[0].permissions[0].actions) == 0 &&
+      length([for ra in module.worker_pool_grants["integration"].role_assignments : ra if ra.role_definition_id == azurerm_role_definition.signing_keys[0].role_definition_resource_id]) == 0
+    )
+    error_message = "The integration pool's only role on the erasure vault must be the erasure secret reader, whose data actions are exactly secrets/getSecret/action, and it must hold the signing keys role nowhere."
+  }
+
+  # The core pool's signing keys role: once on each of the main, audit and erasure vaults, and
+  # nowhere else. The main vault's grant keeps its install-* condition; the other two have none.
+  assert {
+    condition = (
+      sort([
+        for ra in module.worker_pool_grants["core"].role_assignments : "${ra.principal_id}|${ra.scope}|${coalesce(ra.condition, "no condition")}"
+        if ra.role_definition_id == azurerm_role_definition.signing_keys[0].role_definition_resource_id
+        ]) == sort([
+        "c0c0c0c0-c0c0-c0c0-c0c0-c0c0c0c0c0c0|${azurerm_key_vault.this[0].id}|${local.worker_pool_install_secret_conditions["core"].signing_keys}",
+        "c0c0c0c0-c0c0-c0c0-c0c0-c0c0c0c0c0c0|${azurerm_key_vault.audit[0].id}|no condition",
+        "c0c0c0c0-c0c0-c0c0-c0c0-c0c0c0c0c0c0|${azurerm_key_vault.erasure[0].id}|no condition",
+      ]) &&
+      strcontains(local.worker_pool_install_secret_conditions["core"].signing_keys, "install-")
+    )
+    error_message = "The core pool's identity must hold the signing keys role exactly once on each of the main vault (with its install-* condition), the audit vault and the erasure vault (both without a condition)."
+  }
+
+  # Threat, the grant spreads: the erasure secret reader is assigned on the erasure vault alone, the
+  # pools' grants included, and no root role assignment names a pool's principal.
+  assert {
+    condition = (
+      length([
         for ra in concat(
           azurerm_role_assignment.frontend_certificate_reader, azurerm_role_assignment.edge_certificate_reader, azurerm_role_assignment.acr_pull_edge,
           azurerm_role_assignment.acs_email_sender, azurerm_role_assignment.acs_email_sender_workers,
@@ -1035,24 +1188,16 @@ run "erasure_vault_with_pools_grants_only_the_api_reads" {
           azurerm_role_assignment.sb_sender, azurerm_role_assignment.sb_receiver, azurerm_role_assignment.sb_sender_workers, azurerm_role_assignment.sb_receiver_workers, azurerm_role_assignment.sb_scaler, azurerm_role_assignment.sb_scaler_workers,
           azurerm_role_assignment.delivery_kv_writer, azurerm_role_assignment.delivery_kv_reader, azurerm_role_assignment.delivery_kv_reader_workers,
           azurerm_role_assignment.erasure_kv_signing_key_reader, azurerm_role_assignment.erasure_kv_secret_reader, azurerm_role_assignment.erasure_kv_signing_keys_workers,
-        ) : "${ra.principal_id}|${ra.role_definition_name}|${ra.role_definition_id}"
-        if ra.scope == azurerm_key_vault.erasure[0].id || startswith(ra.scope, "${azurerm_key_vault.erasure[0].id}/")
-        ]) == toset([
-        "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa|(assigned by id)|${azurerm_role_definition.signing_key_reader[0].role_definition_resource_id}",
-        "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa|(assigned by id)|${azurerm_role_definition.erasure_secret_reader[0].role_definition_resource_id}",
-      ]) &&
-      local.api_env["MASTERLY_ERASURE_KEYVAULT_URL"] == "https://kve-masterly-a1b2c3.vault.azure.net/"
+        ) : ra
+        if contains(["c0c0c0c0-c0c0-c0c0-c0c0-c0c0c0c0c0c0", "1a1a1a1a-1a1a-1a1a-1a1a-1a1a1a1a1a1a"], ra.principal_id) ||
+        (ra.role_definition_id == azurerm_role_definition.erasure_secret_reader[0].role_definition_resource_id && ra.scope != azurerm_key_vault.erasure[0].id)
+      ]) == 0 &&
+      length([
+        for ra in concat(module.worker_pool_grants["core"].role_assignments, module.worker_pool_grants["integration"].role_assignments) : ra
+        if ra.role_definition_id == azurerm_role_definition.erasure_secret_reader[0].role_definition_resource_id && ra.scope != azurerm_key_vault.erasure[0].id
+      ]) == 0
     )
-    error_message = "With pools instead of ca-workers, the erasure vault must carry ca-api's two read grants alone, and no signing keys grant for any root identity."
-  }
-
-  # The core pool's grants module plans nothing on the erasure vault in this release.
-  assert {
-    condition = length([
-      for ra in module.worker_pool_grants["core"].role_assignments : ra
-      if ra.scope == azurerm_key_vault.erasure[0].id || startswith(ra.scope, "${azurerm_key_vault.erasure[0].id}/")
-    ]) == 0
-    error_message = "With pools, no pool may hold a grant on the erasure vault in this release: the core pool's grant there comes in a later release."
+    error_message = "The erasure secret reader role must be granted on the erasure vault alone, by the root and by the pools' grants, and no root role assignment may name a pool's principal."
   }
 }
 

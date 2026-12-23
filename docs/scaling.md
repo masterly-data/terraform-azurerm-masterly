@@ -144,10 +144,11 @@ What each pool's identity is granted:
 | `AcrPull` on `acr_id` (an identity mode, `acr_id` set, no `registry_identity_id`) | yes | yes |
 | Key Vault Secrets User on the main vault | yes | yes |
 | The Redis access policy (`redis_auth = "entra"`) | yes | yes |
-| The signing keys role on the main vault and on the audit vault | yes | no |
+| The signing keys role on the main vault, on the audit vault and on the erasure vault | yes | no |
 | The email sender role on the ACS resource (`email_acs_enabled`; no access keys, key rotation or delete) | no | yes |
 | The install credential (licence refresh and fleet telemetry: `MASTERLY_TELEMETRY_CLIENT_ID`, `MASTERLY_TELEMETRY_URL`, `MASTERLY_LICENSE_ISSUER_URL` and the `telemetry-client-secret` reference) | yes | no |
 | The delivery secrets reader role (`getSecret` alone) on the delivery vault | no | yes |
+| The erasure secret reader role (`getSecret` alone) on the erasure vault | no | yes |
 | Azure Service Bus Data Receiver and Data Owner on the pool's own queue (`enable_service_bus`) | yes | yes |
 | Azure Service Bus Data Sender on the namespace (`enable_service_bus`) | yes | yes |
 | Azure Service Bus Data Receiver and Data Owner on the pool's own `run_to_completion` queue (the pool's `run_to_completion` set) | if set | if set |
@@ -168,11 +169,12 @@ remain in the main vault, where both pools hold Key Vault Secrets User. See
 **`core`'s signing keys role reaches the whole main vault.** The role carries `setSecret` and key
 create and sign, scoped to the main vault, so `core` can set any secret there, not only the
 erasure names. That residual is accepted until the erasure names move to a vault of their own
-(MAS-4246). The module now creates that vault, the erasure vault ([identity.md](identity.md),
-"Erasure vault"), but in this release no pool holds a grant there: the core pool's grant on it
-comes in a later release, and the names move there only with an application release that reads
-`MASTERLY_ERASURE_KEYVAULT_URL`. The get-only erasure role for `integration` and the Blob and model-endpoint grants
-follow in MAS-4692.
+(MAS-4246). The module creates that vault, the erasure vault ([identity.md](identity.md),
+"Erasure vault"), and grants the pools on it: `core` holds the signing keys role there, and
+`integration` the erasure secret reader role, `getSecret` alone, so `integration` can neither sign
+nor write there. The names move there only with an application release that reads
+`MASTERLY_ERASURE_KEYVAULT_URL`, and `core`'s signing keys role on the main vault stays until an
+application release reads the erasure vault. The Blob and model-endpoint grants follow in MAS-4692.
 
 **Only `core` carries the install credential (ADR 0120 §6).** Licence refresh and the fleet
 snapshot run there, so `integration` gets neither the credential's env nor its Key Vault

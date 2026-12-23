@@ -1388,23 +1388,28 @@ existing grants. The module change alone does not move them or remove the main v
 grants; moving the keys and secrets of a live install is a step for whoever operates it.
 Application support is a separate release prerequisite; no supporting image is included here.
 
-Three grants, and no others:
+These grants, and no others:
 
-- `ca-workers`' own identity holds `Masterly signing keys` (create, read and sign keys; get and set
-  secrets), for the erasure job. Whoever holds it there can sign an erasure listing, replace the
-  suppression key or move the mark, so it is never `ca-api`'s: with the vault, `ca-workers` always
-  runs as its own identity, and with `enable_workers = false` and no `worker_pools` the plan refuses
-  the vault, so the erasure loop never runs in `ca-api` with this vault.
+- `ca-workers`' own identity, or with `worker_pools` the core pool's, holds `Masterly signing keys`
+  (create, read and sign keys; get and set secrets), for the erasure job. Whoever holds it there can
+  sign an erasure listing, replace the suppression key or move the mark, so it is never `ca-api`'s:
+  with the vault, `ca-workers` always runs as its own identity, and with `enable_workers = false` and
+  no `worker_pools` the plan refuses the vault, so the erasure loop never runs in `ca-api` with this
+  vault.
 - `ca-api`'s identity holds `Masterly signing key reader` (`keys/read`, a key's public half) and
   `Masterly erasure secret reader` (`getSecret` alone, the suppression key and the mark), a role
-  defined per install, assignable only in the data resource group.
+  defined per install, assignable only in the data resource group. With `worker_pools`, the
+  integration pool's identity holds that secret reader role too, and no other role there.
 - No built-in role, no other identity (`ca-frontend`, `ca-serve`, `ca-edge`, `caj-migrate`, the
   deployer, `key_vault_secret_operator_object_ids` or `key_vault_secret_reader_object_ids`), and so
   nothing with delete, purge, backup or restore. Terraform writes no key or secret there.
 
-With `worker_pools` in place of `ca-workers`, no identity holds `Masterly signing keys` on the
-erasure vault in this release: the core pool's grant there comes in a later release, so an install
-on worker pools must not move its erasure names to this vault before then.
+With `worker_pools` in place of `ca-workers`, two pool identities hold a role on the erasure vault.
+The core pool's identity holds `Masterly signing keys` there, and no other pool's does. The
+integration pool's identity holds `Masterly erasure secret reader` there (`getSecret` alone, the
+suppression key and the mark), so it cannot sign, create a key or write a secret on it. The core
+pool's `Masterly signing keys` on the main vault stays until an application release reads the
+erasure vault.
 
 Creating the vault needs `Microsoft.Authorization/roleDefinitions/write` for the new role, as the
 app secrets role does. In `mode = "production"` purge protection is **irreversible**: the vault, and
