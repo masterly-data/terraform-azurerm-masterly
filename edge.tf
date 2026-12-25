@@ -1283,3 +1283,13 @@ output "edge_identity_principal_id" {
   value       = one(module.edge_identity[*].principal_id)
   description = "Principal (object) id of ca-edge's own user-assigned identity (id-<prefix>-edge), with edge set; null otherwise. It needs AcrPull only when edge.image is on the install's registry and acr_id and registry_identity_id are left null; grant it there. It holds no other role."
 }
+
+# ca-edge on the frontend's Front Door allowlist with no lock of its own: Front Door's addresses
+# are shared by every profile in Azure, so any profile can relay to /v1 and /mcp. A warning, not a
+# refusal, as a plan that is open this way was valid before the check existed.
+check "edge_shares_a_front_door_allowlist_unchecked" {
+  assert {
+    condition     = !(local.edge_enabled && var.front_door_id != null && var.edge_ingress_allowed_cidrs == null && !local.edge_front_door_only)
+    error_message = "front_door_id is set and ca-edge is published on ingress_allowed_cidrs, the frontend's Front Door allowlist, without a Front Door lock of its own: Front Door's addresses are shared by every profile in Azure, so any profile, anyone's, can relay to /v1 and /mcp. Set edge.front_door_only = true if SDK and MCP clients reach ca-edge through your profile, or give ca-edge its own allowlist with edge_ingress_allowed_cidrs if they reach it directly."
+  }
+}

@@ -54,6 +54,7 @@ FILE_TITLES = {
     "registry.tf": "Registry private endpoint",
     "diagnostics.tf": "Diagnostics and alerts",
     "edge.tf": "Edge proxy",
+    "app-settings.tf": "Extra application settings",
 }
 
 SECTION_RE = re.compile(r"^# --- (?P<t>.+?) -{3,}\s*$")

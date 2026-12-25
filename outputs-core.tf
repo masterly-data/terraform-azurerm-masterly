@@ -58,7 +58,7 @@ output "install_id" {
 
 output "org_id" {
   value       = var.org_id
-  description = "The Organization that owns this Install (ADR 0039)."
+  description = "The Organization that owns this Install (ADR 0039); null on an install that takes the Organization from each request."
 }
 
 # What the install is, as far as the module knows at plan (ADR 0120 §8). The database profile is

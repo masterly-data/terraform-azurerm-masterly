@@ -180,12 +180,17 @@ resource "azurerm_container_app" "this" {
         # outbound TLS call the install makes -- telemetry, licence refresh, ACS email --
         # start failing certificate verification the moment the apply landed, because
         # SSL_CERT_FILE would name a file that no longer had those roots in it at all.
+        #
+        # The last printf writes one fixed line to stdout once the file is written. A silent
+        # init container cannot be told apart from one whose logs never arrived. It is chained
+        # with &&, so a failed write prints no line and exits non-zero. It holds the container
+        # name and the file path only: never add the content variable to it, or set -x here.
         command = [
           "/bin/sh", "-c",
           init_container.value.prepend_image_ca_bundle ? (
-            "umask 077 && cat /etc/ssl/certs/ca-certificates.crt > \"${init_container.value.mount_path}/${init_container.value.file_name}\" && printf '%s\n' \"$MASTERLY_FILE_CONTENT\" >> \"${init_container.value.mount_path}/${init_container.value.file_name}\""
+            "umask 077 && cat /etc/ssl/certs/ca-certificates.crt > \"${init_container.value.mount_path}/${init_container.value.file_name}\" && printf '%s\n' \"$MASTERLY_FILE_CONTENT\" >> \"${init_container.value.mount_path}/${init_container.value.file_name}\" && printf '%s\n' \"${init_container.key}-init: wrote ${init_container.value.mount_path}/${init_container.value.file_name}\""
             ) : (
-            "umask 077 && printf '%s\n' \"$MASTERLY_FILE_CONTENT\" > \"${init_container.value.mount_path}/${init_container.value.file_name}\""
+            "umask 077 && printf '%s\n' \"$MASTERLY_FILE_CONTENT\" > \"${init_container.value.mount_path}/${init_container.value.file_name}\" && printf '%s\n' \"${init_container.key}-init: wrote ${init_container.value.mount_path}/${init_container.value.file_name}\""
           )
         ]
 

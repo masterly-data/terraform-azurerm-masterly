@@ -870,6 +870,20 @@ locals {
     }
   } : {}
 
+  # The erasure vault (keyvault.tf) is allowlisted for ca-api and ca-workers alone, as the audit
+  # vault is: they are the only workloads holding a role on it. Application use requires a release
+  # that reads its URL.
+  outbound_erasure_key_vault_entries = var.enable_key_vault && local.key_vault_public ? {
+    "erasure-key-vault" = {
+      destination = "${azurerm_key_vault.erasure[0].name}.vault.azure.net"
+      kind        = "fqdn"
+      protocol    = "TCP"
+      ports       = ["443"]
+      why         = "The install's erasure Key Vault, public outside mode = \"production\": reserved for the erasure signing keys, suppression keys and marks, for an application release that reads MASTERLY_ERASURE_KEYVAULT_URL. Until then those objects remain in the main vault under its existing grants. In production the erasure vault has a private endpoint and no allowlist entry"
+      source      = "enable_key_vault"
+    }
+  } : {}
+
   outbound_service_bus_entries = var.enable_service_bus && !local.servicebus_private ? {
     "service-bus" = {
       destination = "${azurerm_servicebus_namespace.this[0].name}.servicebus.windows.net"
@@ -966,6 +980,7 @@ locals {
       local.outbound_key_vault_entries,
       local.outbound_audit_key_vault_entries,
       local.outbound_delivery_key_vault_entries,
+      local.outbound_erasure_key_vault_entries,
       local.outbound_service_bus_entries,
       local.outbound_acs_entries,
       try(local.outbound_database_entries["external_database_url"], {}),
@@ -976,6 +991,7 @@ locals {
       local.outbound_key_vault_entries,
       local.outbound_audit_key_vault_entries,
       local.outbound_delivery_key_vault_entries,
+      local.outbound_erasure_key_vault_entries,
       local.outbound_service_bus_entries,
       local.outbound_acs_entries,
       try(local.outbound_database_entries["external_database_url"], {}),

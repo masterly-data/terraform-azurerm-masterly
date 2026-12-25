@@ -371,6 +371,7 @@ and ports of `oidc_authority` and `oidc_jwks_uri`.
 | Key Vault (`<vault>.vault.azure.net`) | `enable_key_vault` outside `mode = "production"`, where the vault keeps public network access. In production it is reached over its private endpoint | A revision whose secrets are Key Vault references does not start: it has no ready replica |
 | The audit vault (`kva-<prefix>-<suffix>.vault.azure.net`) | `enable_key_vault` outside `mode = "production"`, from `ca-api` and `ca-workers` only. In production it has a private endpoint, which the front subnet does not reach | Once an application release reads `MASTERLY_AUDIT_KEYVAULT_URL`, blocking this vault prevents access to the audit checkpoint key and head there. Until then those objects remain in the main vault under its existing grants |
 | The delivery vault (`kvd-<prefix>-<suffix>.vault.azure.net`) | `enable_key_vault` outside `mode = "production"`, from `ca-api` and `ca-workers` only. In production it has a private endpoint, which the front subnet does not reach | Once an application release reads `MASTERLY_DELIVERY_KEYVAULT_URL`, blocking this vault prevents storing and reading delivery-target secrets there. Until then those secrets remain in the main vault under its existing grants |
+| The erasure vault (`kve-<prefix>-<suffix>.vault.azure.net`) | `enable_key_vault` outside `mode = "production"`, from `ca-api` and `ca-workers` only: `ca-workers`' identity holds the signing keys role there and `ca-api`'s the signing key reader and erasure secret reader roles. In production it has a private endpoint in the main vault's privatelink zone, which the front subnet does not reach, no public endpoint, and irreversible purge protection | It protects the erasure names only once an application release reads `MASTERLY_ERASURE_KEYVAULT_URL`; from then on, blocking this vault prevents the erasure job and the data plane's suppression check from reaching the erasure signing keys, suppression keys and marks, so they fail closed. Until then those objects remain in the main vault under its existing grants |
 | Your Key Vault holding the frontend or edge certificate | `frontend_custom_domain` or `edge_custom_domain` set, unless that vault has a private endpoint the environment reaches | The environment cannot read the certificate, so the binding of your hostname fails, at the first apply or at the next certificate rotation |
 | Service Bus (`<namespace>.servicebus.windows.net`, TCP 5671 and 443) | `enable_service_bus` with a public namespace: any SKU outside production, and Standard in production. A Premium namespace in production is private | The apps cannot open their Service Bus connection, so work handed over the bus does not run |
 | Azure Communication Services (`*.communication.azure.com`) | `email_acs_enabled` | Email is not sent |
@@ -696,6 +697,9 @@ Front Door's addresses in `edge_ingress_allowed_cidrs` (or leave it unset to sha
 not exactly `front_door_id`, before it counts, checks or routes it, so nothing reaches `ca-api`
 except through your profile. Nothing on `ca-edge` is exempt: its health probes are TCP, not HTTP.
 The plan is refused with `edge.front_door_only` set and `front_door_id` null.
+When `front_door_id` is set, `ca-edge` shares `ingress_allowed_cidrs`, and
+`edge.front_door_only` is unset, the plan warns (`edge_shares_a_front_door_allowlist_unchecked`):
+set `edge.front_door_only`, or give `ca-edge` its own allowlist.
 
 - **Front Door's health probes.** Front Door counts only `200 OK` as healthy, and `ca-edge` has
   no health path of its own: `/` and every path outside `/v1` and `/mcp` get `404`, and a probe
@@ -713,6 +717,11 @@ The plan is refused with `edge.front_door_only` set and `front_door_id` null.
   `ca-edge`'s access log records `response_code_details` as
   `rbac_access_denied_matched_policy[none]`. A `403` for a token whose audience the edge does not
   accept (`edge.jwt_authn`) is logged with a different detail.
+
+**No recovery window behind Front Door.** `builtin_auth_recovery_until` is refused with
+`front_door_id` set: the profile is public, so turning the gate off would open the application's
+sign-in to everyone. [Recovery fallback](identity.md#recovery-fallback-turning-the-gates-off-builtin_auth_recovery_until)
+says how to use the window on such an install.
 
 **Only with the proxy in front.** `forward_proxy` trusts a header. Set it only when every request
 reaches `ca-frontend` through a proxy that overwrites that header; a client that reaches the app

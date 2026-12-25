@@ -33,15 +33,25 @@ jobs:
   # first release whose azurerm backend signs in through an Azure DevOps service connection;
   # ADR 0141 amendment, open point 4), and 1.17.3 is the newest stable release, which a customer
   # installing Terraform today gets. Raise the newest leg as Terraform releases; leave the floor
-  # where required_version puts it. Each leg's check is named `validate (<version>)`, so the
-  # required `validate` context is reported by the aggregate job below, not by these legs.
+  # where required_version puts it. Each leg's check is named `validate (<version>, <shard>/6)`,
+  # so the required `validate` context is reported by the aggregate job below, not by these legs.
+  #
+  # Each version's `terraform test` suite is split across six shards that run in parallel. Run
+  # whole, it took about 55 minutes on a good day, and the hosted runners stopped it partway on a
+  # slow one with every test until then passing. A shard takes every sixth file of the sorted list
+  # `git ls-files` gives, so a new test file is picked up without editing this workflow, and no
+  # file can fall between shards. Formatting and validation do not depend on the shard, so they
+  # run once per version, on shard 1. The timeout is well above a shard's normal run time and well
+  # below the runner's limit, so a hung shard fails with a reason rather than without one.
   terraform:
-    name: validate (${{ matrix.terraform }})
+    name: validate (${{ matrix.terraform }}, ${{ matrix.shard }}/6)
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         terraform: ["1.10.5", "1.12.2", "1.17.3"]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       # persist-credentials: false — actions/checkout otherwise leaves the job's
       # GITHUB_TOKEN in .git/config for the rest of the run, where any later step or
@@ -61,9 +71,11 @@ jobs:
           terraform_version: ${{ matrix.terraform }}
 
       - name: Check formatting
+        if: matrix.shard == 1
         run: terraform fmt -check -recursive
 
       - name: Validate the module (root)
+        if: matrix.shard == 1
         run: |
           terraform init -backend=false -input=false
           terraform validate
@@ -74,6 +86,7 @@ jobs:
       # example's STRUCTURE. Deliberately not committed: a fake key sitting in a public
       # repo next to a real one is a worse trap than the one this closes.
       - name: Validate the production example
+        if: matrix.shard == 1
         run: |
           printf '{"kty":"EC","crv":"P-256","x":"AAAA","y":"AAAA","kid":"ci-placeholder"}' \
             > examples/production/license-issuer.jwk.json
@@ -81,8 +94,32 @@ jobs:
           terraform -chdir=examples/production validate
           rm -f examples/production/license-issuer.jwk.json
 
+      # The init above runs only on shard 1, so the other shards initialise the module here.
+      - name: Initialise the module
+        if: matrix.shard != 1
+        run: terraform init -backend=false -input=false
+
+      # The shard's files come from git, not from a glob: a glob over a directory nobody listed
+      # tests nothing there and passes. A shard that selects no file fails rather than passing
+      # having tested nothing.
       - name: Test the module (mock providers — guards, residency, conditional branches)
-        run: terraform test
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          args=()
+          i=0
+          while IFS= read -r file; do
+            if (( i % 6 == SHARD - 1 )); then
+              echo "$file"
+              args+=("-filter=$file")
+            fi
+            i=$((i + 1))
+          done < <(git ls-files 'tests/*.tftest.hcl' | LC_ALL=C sort)
+          if (( ${#args[@]} == 0 )); then
+            echo "::error::Shard $SHARD has no test files (the suite has $i)"
+            exit 1
+          fi
+          terraform test "${args[@]}"
 
   # The one required check, `validate`, which has no `name:` so its context stays exactly that.
   # `if: always()` makes it run when a leg failed or was cancelled (a skipped required check

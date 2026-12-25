@@ -202,10 +202,9 @@ run "worker_pools_servicebus_none_without_pools" {
   }
 }
 
-# The default is unchanged where the job loop runs as the apps identity: with worker_pools = {} and
-# ca-workers on the apps identity (migrations = "start" on "entra"), that identity keeps its
-# namespace-wide Data Receiver. Only worker_pools takes it away.
-run "worker_pools_servicebus_apps_receiver_kept_without_pools" {
+# With worker_pools = {} and migrations = "start" on "entra", ca-workers runs as its own identity.
+# Its namespace-wide Data Receiver moves with it; the apps identity keeps Data Sender alone.
+run "worker_pools_servicebus_workers_receiver_without_pools_on_start_entra" {
   command = plan
 
   # migrations = "start" in production plans, with the check's warning (migrate.tf).
@@ -216,17 +215,18 @@ run "worker_pools_servicebus_apps_receiver_kept_without_pools" {
     enable_workers = true
     migrations     = "start"
     database_auth  = "entra"
+    api_image      = "masterly.azurecr.io/release/api:v0.147.0"
   }
 
   assert {
     condition = (
-      !local.workers_own_identity &&
-      length(azurerm_role_assignment.sb_receiver) == 1 &&
-      azurerm_role_assignment.sb_receiver[0].role_definition_name == "Azure Service Bus Data Receiver" &&
+      local.workers_own_identity &&
+      length(azurerm_role_assignment.sb_receiver) == 0 &&
+      azurerm_role_assignment.sb_receiver_workers[0].role_definition_name == "Azure Service Bus Data Receiver" &&
       length(azurerm_role_assignment.sb_sender) == 1 &&
-      length(azurerm_role_assignment.sb_receiver_workers) == 0
+      length(azurerm_role_assignment.sb_receiver_workers) == 1
     )
-    error_message = "With worker_pools = {} and ca-workers on the apps identity, the apps identity must keep its namespace-wide Service Bus Data Receiver."
+    error_message = "With worker_pools = {} and start+Entra, ca-workers' own identity must hold the namespace-wide Service Bus Data Receiver, and the apps identity must keep Data Sender alone."
   }
 }
 

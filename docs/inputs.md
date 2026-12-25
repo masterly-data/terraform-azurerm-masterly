@@ -9,7 +9,7 @@ group heading, and on the Terraform Registry. **Required** means the input has n
 Production (`mode = "production"`) refuses a plan until more inputs are set: the plan names
 each one that is missing.
 
-163 inputs in 30 groups.
+164 inputs in 31 groups.
 
 ## Groups
 
@@ -34,6 +34,7 @@ each one that is missing.
 - [The front, app and workers environments (ADR 0120)](#the-front-app-and-workers-environments-adr-0120) (4)
 - [Images and registry pull credential](#images-and-registry-pull-credential) (10)
 - [Key Vault database secret names](#key-vault-database-secret-names) (1)
+- [Extra application settings](#extra-application-settings) (1)
 - [Diagnostics and alerts](#diagnostics-and-alerts) (12)
 - [Edge proxy](#edge-proxy) (2)
 - [Email](#email) (2)
@@ -310,6 +311,14 @@ In `variables-keyvault.tf`.
 | Input | Type | Default | Description |
 |---|---|---|---|
 | `migrate_byo_database_secret_names` | `set(string)` | `[]` | Existing per-Environment BYO-DB connection secret names in this install's Key Vault that the migrate job may read. |
+
+## Extra application settings
+
+In `app-settings.tf`.
+
+| Input | Type | Default | Description |
+|---|---|---|---|
+| `app_settings` | `object(...)` | `{}` | Extra environment variables for the apps, for settings the module has no input of its own for. |
 
 ## Diagnostics and alerts
 

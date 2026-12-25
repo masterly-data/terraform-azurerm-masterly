@@ -150,9 +150,12 @@ run "serve_identity_is_id_prefix_serve_in_production" {
 run "serve_identity_is_absent_in_demo" {
   command = apply
 
+  # "start" on the file's "entra": ca-workers signs in as the role ca-api creates at start, which
+  # needs api v0.147.0 or later (identity.tf, api_image_floor).
   variables {
     mode       = "demo"
     migrations = "start"
+    api_image  = "masterly.azurecr.io/release/api:v0.147.0"
   }
 
   assert {
@@ -237,7 +240,7 @@ run "serve_identity_holds_acr_pull_alone_and_no_app_attaches_it" {
 
   # The list below names every azurerm_role_assignment in the module, so a new one must be added.
   assert {
-    condition     = length(regexall("resource \"azurerm_role_assignment\"", join("\n", [for f in fileset(path.module, "*.tf") : file("${path.module}/${f}")]))) == 40
+    condition     = length(regexall("resource \"azurerm_role_assignment\"", join("\n", [for f in fileset(path.module, "*.tf") : file("${path.module}/${f}")]))) == 44
     error_message = "A role assignment was added or removed: name it in this file's grant list."
   }
 
@@ -254,9 +257,10 @@ run "serve_identity_holds_acr_pull_alone_and_no_app_attaches_it" {
           azurerm_role_assignment.audit_kv_signing_key_reader, azurerm_role_assignment.audit_kv_head_reader, azurerm_role_assignment.audit_kv_signing_keys, azurerm_role_assignment.audit_kv_signing_keys_workers,
           azurerm_role_assignment.kv_secrets_user_migrate_api_role_password, azurerm_role_assignment.kv_secrets_user_migrate_workers_role_password, azurerm_role_assignment.kv_secrets_user_serve, azurerm_role_assignment.kv_secrets_user_edge,
           azurerm_role_assignment.kv_secrets_user_migrate_serve_role_password, azurerm_role_assignment.kv_secrets_user_migrate_serve_audit_role_password, values(azurerm_role_assignment.kv_secrets_user_serve_database),
-          values(azurerm_role_assignment.kv_secrets_officer_deployer), values(azurerm_role_assignment.kv_secrets_user_frontend), values(azurerm_role_assignment.kv_secrets_user_migrate),
+          values(azurerm_role_assignment.kv_secrets_officer_deployer), values(azurerm_role_assignment.kv_secrets_user_frontend), values(azurerm_role_assignment.app_settings_secret_reader), values(azurerm_role_assignment.kv_secrets_user_migrate),
           values(azurerm_role_assignment.kv_byo_database_reader_migrate), values(azurerm_role_assignment.kv_secrets_reader), azurerm_role_assignment.frontend_certificate_reader, azurerm_role_assignment.edge_certificate_reader,
           azurerm_role_assignment.delivery_kv_writer, azurerm_role_assignment.delivery_kv_reader, azurerm_role_assignment.delivery_kv_reader_workers,
+          azurerm_role_assignment.erasure_kv_signing_key_reader, azurerm_role_assignment.erasure_kv_secret_reader, azurerm_role_assignment.erasure_kv_signing_keys_workers,
         ) : ra.id if ra.principal_id == "5e5e5e5e-5e5e-5e5e-5e5e-5e5e5e5e5e5e"
       ]) == tolist([azurerm_role_assignment.acr_pull_serve[0].id]) &&
       length([
@@ -494,10 +498,12 @@ run "serve_image_refuses_a_reference_that_is_not_a_serve_image" {
 run "serve_app_is_absent_in_demo" {
   command = apply
 
+  # The api image at the floor of "start" on "entra" (identity.tf, api_image_floor).
   variables {
     mode        = "demo"
     migrations  = "start"
     serve_image = "masterly.azurecr.io/release/serve:v0.138.0"
+    api_image   = "masterly.azurecr.io/release/api:v0.147.0"
   }
 
   assert {
@@ -762,9 +768,10 @@ run "serve_app_runs_as_id_prefix_serve_and_its_audit_identity" {
           azurerm_role_assignment.audit_kv_signing_key_reader, azurerm_role_assignment.audit_kv_head_reader, azurerm_role_assignment.audit_kv_signing_keys, azurerm_role_assignment.audit_kv_signing_keys_workers,
           azurerm_role_assignment.kv_secrets_user_migrate_api_role_password, azurerm_role_assignment.kv_secrets_user_migrate_workers_role_password, azurerm_role_assignment.kv_secrets_user_serve, azurerm_role_assignment.kv_secrets_user_edge,
           azurerm_role_assignment.kv_secrets_user_migrate_serve_role_password, azurerm_role_assignment.kv_secrets_user_migrate_serve_audit_role_password, values(azurerm_role_assignment.kv_secrets_user_serve_database),
-          values(azurerm_role_assignment.kv_secrets_officer_deployer), values(azurerm_role_assignment.kv_secrets_user_frontend), values(azurerm_role_assignment.kv_secrets_user_migrate),
+          values(azurerm_role_assignment.kv_secrets_officer_deployer), values(azurerm_role_assignment.kv_secrets_user_frontend), values(azurerm_role_assignment.app_settings_secret_reader), values(azurerm_role_assignment.kv_secrets_user_migrate),
           values(azurerm_role_assignment.kv_byo_database_reader_migrate), values(azurerm_role_assignment.kv_secrets_reader), azurerm_role_assignment.frontend_certificate_reader, azurerm_role_assignment.edge_certificate_reader,
           azurerm_role_assignment.delivery_kv_writer, azurerm_role_assignment.delivery_kv_reader, azurerm_role_assignment.delivery_kv_reader_workers,
+          azurerm_role_assignment.erasure_kv_signing_key_reader, azurerm_role_assignment.erasure_kv_secret_reader, azurerm_role_assignment.erasure_kv_signing_keys_workers,
         ) : ra.id if ra.principal_id == "5e5e5e5e-5e5e-5e5e-5e5e-5e5e5e5e5e5e"
       ]) == sort(concat([azurerm_role_assignment.acr_pull_serve[0].id], [for ra in values(azurerm_role_assignment.kv_secrets_user_serve_database) : ra.id]))
     )
@@ -784,9 +791,10 @@ run "serve_app_runs_as_id_prefix_serve_and_its_audit_identity" {
           azurerm_role_assignment.audit_kv_signing_key_reader, azurerm_role_assignment.audit_kv_head_reader, azurerm_role_assignment.audit_kv_signing_keys, azurerm_role_assignment.audit_kv_signing_keys_workers,
           azurerm_role_assignment.kv_secrets_user_migrate_api_role_password, azurerm_role_assignment.kv_secrets_user_migrate_workers_role_password, azurerm_role_assignment.kv_secrets_user_serve, azurerm_role_assignment.kv_secrets_user_edge,
           azurerm_role_assignment.kv_secrets_user_migrate_serve_role_password, azurerm_role_assignment.kv_secrets_user_migrate_serve_audit_role_password, values(azurerm_role_assignment.kv_secrets_user_serve_database),
-          values(azurerm_role_assignment.kv_secrets_officer_deployer), values(azurerm_role_assignment.kv_secrets_user_frontend), values(azurerm_role_assignment.kv_secrets_user_migrate),
+          values(azurerm_role_assignment.kv_secrets_officer_deployer), values(azurerm_role_assignment.kv_secrets_user_frontend), values(azurerm_role_assignment.app_settings_secret_reader), values(azurerm_role_assignment.kv_secrets_user_migrate),
           values(azurerm_role_assignment.kv_byo_database_reader_migrate), values(azurerm_role_assignment.kv_secrets_reader), azurerm_role_assignment.frontend_certificate_reader, azurerm_role_assignment.edge_certificate_reader,
           azurerm_role_assignment.delivery_kv_writer, azurerm_role_assignment.delivery_kv_reader, azurerm_role_assignment.delivery_kv_reader_workers,
+          azurerm_role_assignment.erasure_kv_signing_key_reader, azurerm_role_assignment.erasure_kv_secret_reader, azurerm_role_assignment.erasure_kv_signing_keys_workers,
         ) : ra.id if ra.principal_id == "5a5a5a5a-5a5a-5a5a-5a5a-5a5a5a5a5a5a"
       ]) == 0 &&
       length([
@@ -850,6 +858,8 @@ run "serve_env_is_its_client_id_alone_with_migrations_at_start" {
   variables {
     serve_image = "masterly.azurecr.io/release/serve:v0.138.0"
     migrations  = "start"
+    # The api image at the floor of "start" on the file's "entra" (identity.tf, api_image_floor).
+    api_image = "masterly.azurecr.io/release/api:v0.147.0"
   }
 
   override_module {
@@ -1200,9 +1210,10 @@ run "serve_app_reads_registry_password_and_its_dsns_alone_in_the_token_mode" {
           azurerm_role_assignment.audit_kv_signing_key_reader, azurerm_role_assignment.audit_kv_head_reader, azurerm_role_assignment.audit_kv_signing_keys, azurerm_role_assignment.audit_kv_signing_keys_workers,
           azurerm_role_assignment.kv_secrets_user_migrate_api_role_password, azurerm_role_assignment.kv_secrets_user_migrate_workers_role_password, azurerm_role_assignment.kv_secrets_user_serve, azurerm_role_assignment.kv_secrets_user_edge,
           azurerm_role_assignment.kv_secrets_user_migrate_serve_role_password, azurerm_role_assignment.kv_secrets_user_migrate_serve_audit_role_password, values(azurerm_role_assignment.kv_secrets_user_serve_database),
-          values(azurerm_role_assignment.kv_secrets_officer_deployer), values(azurerm_role_assignment.kv_secrets_user_frontend), values(azurerm_role_assignment.kv_secrets_user_migrate),
+          values(azurerm_role_assignment.kv_secrets_officer_deployer), values(azurerm_role_assignment.kv_secrets_user_frontend), values(azurerm_role_assignment.app_settings_secret_reader), values(azurerm_role_assignment.kv_secrets_user_migrate),
           values(azurerm_role_assignment.kv_byo_database_reader_migrate), values(azurerm_role_assignment.kv_secrets_reader), azurerm_role_assignment.frontend_certificate_reader, azurerm_role_assignment.edge_certificate_reader,
           azurerm_role_assignment.delivery_kv_writer, azurerm_role_assignment.delivery_kv_reader, azurerm_role_assignment.delivery_kv_reader_workers,
+          azurerm_role_assignment.erasure_kv_signing_key_reader, azurerm_role_assignment.erasure_kv_secret_reader, azurerm_role_assignment.erasure_kv_signing_keys_workers,
         ) : ra.id if ra.principal_id == "5e5e5e5e-5e5e-5e5e-5e5e-5e5e5e5e5e5e"
       ]) == sort(concat([azurerm_role_assignment.kv_secrets_user_serve[0].id], [for ra in values(azurerm_role_assignment.kv_secrets_user_serve_database) : ra.id])) &&
       toset(concat(["registry-password"], keys(azurerm_role_assignment.kv_secrets_user_serve_database))) == toset(keys(module.serve[0].secret_refs)) &&
@@ -1309,9 +1320,11 @@ run "serve_gate_is_not_recorded_for_serve_image_with_the_input_unset" {
 run "serve_gate_is_not_recorded_in_demo_with_a_gated_release" {
   command = plan
 
+  # The api image at the floor of "start" on "entra" (identity.tf, api_image_floor).
   variables {
     mode       = "demo"
     migrations = "start"
+    api_image  = "masterly.azurecr.io/release/api:v0.147.0"
   }
 
   override_module {

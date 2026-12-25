@@ -134,10 +134,16 @@ variable "worker_pools" {
     max_replicas = number
     cpu          = number
     memory       = string
+    run_to_completion = optional(object({
+      replica_timeout_in_seconds = number
+      max_executions             = number
+      cpu                        = optional(number)
+      memory                     = optional(string)
+    }))
   }))
   default     = {}
   nullable    = false
-  description = "Worker pools (ADR 0102, ADR 0120 §6): one Container App, ca-workers-<pool>, per entry, each running as its own identity, id-<prefix>-workers-<pool>, in the environment ca-workers would use (workers_environment). Keys: \"core\" and \"integration\". Off by default ({}), and not for use on a live install yet: pools take over the job loop from ca-api (MASTERLY_INPROCESS_WORKER=false) in place of ca-workers, and the application release that runs them is not yet verified. image defaults to the api image, command to [\"python\", \"-m\", \"masterly_app.apps.worker_<pool>\"]; min_replicas, max_replicas, cpu and memory size the app as app_resources does (1 vCPU : 2 GiB). Each pool's identity gets AcrPull on acr_id, Key Vault Secrets User on the main vault and its Redis access policy; core also gets the signing keys role on the main and audit vaults, and integration the ACS email sender role and the delivery secrets reader role (getSecret alone) on the delivery vault, on which core gets nothing. No pool gets the app secrets role. With enable_service_bus = true each pool gets its own queue, masterly-jobs-<pool>-continuous_worker, Azure Service Bus Data Receiver and Data Owner on that queue alone, Data Sender on the namespace, and a scale rule on its queue's length (workers_scale_messages_per_replica); ca-api and every pool then route each job's signal to its pool's queue (MASTERLY_SERVICEBUS_QUEUE_PER_POOL). On the polling binding a pool gets no queue, Service Bus role or scale rule. The plan refuses worker_pools with enable_workers, with database_auth = \"entra\" on the starter server, and without enable_key_vault; a pool with max_replicas below min_replicas; min_replicas below 1 in mode=production; and any other key. See docs/scaling.md, \"Worker pools\"."
+  description = "Worker pools (ADR 0102, ADR 0120 §6): one Container App, ca-workers-<pool>, per entry, each running as its own identity, id-<prefix>-workers-<pool>, in the environment ca-workers would use (workers_environment). Keys: \"core\" and \"integration\". Off by default ({}), and not for use on a live install yet: pools take over the job loop from ca-api (MASTERLY_INPROCESS_WORKER=false) in place of ca-workers, and the application release that runs them is not yet verified. image defaults to the api image, command to [\"python\", \"-m\", \"masterly_app.apps.worker_<pool>\"]; min_replicas, max_replicas, cpu and memory size the app as app_resources does (1 vCPU : 2 GiB). Each pool's identity gets AcrPull on acr_id, Key Vault Secrets User on the main vault and its Redis access policy; core also gets the signing keys role on the main and audit vaults, and integration the ACS email sender role and the delivery secrets reader role (getSecret alone) on the delivery vault, on which core gets nothing. No pool gets the app secrets role. With enable_service_bus = true each pool gets its own queue, masterly-jobs-<pool>-continuous_worker, Azure Service Bus Data Receiver and Data Owner on that queue alone, Data Sender on the namespace, and a scale rule on its queue's length (workers_scale_messages_per_replica); ca-api and every pool then route each job's signal to its pool's queue (MASTERLY_SERVICEBUS_QUEUE_PER_POOL). On the polling binding a pool gets no queue, Service Bus role or scale rule. run_to_completion (optional, off by default: null plans nothing new) gives the pool an event-triggered Container Apps job for its run-to-completion kinds, such as a full rebuild (ADR 0102 A2), so that such a job does not hold one of the pool's worker lanes: a queue, masterly-jobs-<pool>-run_to_completion; a job, caj-workers-<pool>-rtc, in the pool's environment, running as the pool's identity on the pool's image and env with the command [\"python\", \"-m\", \"masterly_app.workers\", \"--run-one\", \"--pool\", \"<pool>\"], one execution per message on that queue, each claiming one job, running it and exiting; and Azure Service Bus Data Receiver and Data Owner for the pool's identity on that queue alone. ca-api, every pool and every such job then get MASTERLY_WORKER_RUN_TO_COMPLETION_POOLS, the sorted, comma-separated pools that set it, which routes those kinds to the run_to_completion queue; without it a pool's continuous worker runs them itself. replica_timeout_in_seconds is how long one execution may run and must be greater than the job lease, 900 seconds; max_executions caps the executions running at once; cpu and memory default to the pool's. The trigger authenticates as the pool's identity, never with a SAS or connection-string secret. The plan refuses run_to_completion with enable_service_bus = false, where there is no queue to trigger the job (the polling binding: the pool's continuous worker runs those jobs), a replica_timeout_in_seconds of 900 or less, and a max_executions below 1. The plan refuses worker_pools with enable_workers, with database_auth = \"entra\" on the starter server, and without enable_key_vault; a pool with max_replicas below min_replicas; min_replicas below 1 in mode=production; and any other key. See docs/scaling.md, \"Worker pools\"."
 
   validation {
     condition     = alltrue([for pool in keys(var.worker_pools) : contains(["core", "integration"], pool)])
@@ -171,6 +177,32 @@ variable "worker_pools" {
     condition     = length(var.worker_pools) == 0 || var.enable_key_vault
     error_message = "worker_pools requires enable_key_vault = true: each pool resolves its secrets from the vault as its own identity."
   }
+
+  # The run_to_completion job is triggered by its pool's run_to_completion queue, which exists only
+  # on the Service Bus binding. `? :` rather than `||`, which Terraform before 1.12 evaluates on both
+  # sides.
+  validation {
+    condition     = alltrue([for pool in values(var.worker_pools) : pool.run_to_completion == null ? true : var.enable_service_bus])
+    error_message = "worker_pools.<pool>.run_to_completion requires enable_service_bus = true: the run_to_completion job is triggered by its pool's Service Bus queue, and the polling binding has none. On the polling binding leave run_to_completion unset; the pool's continuous worker runs those jobs."
+  }
+
+  # A replica timeout at or below the job lease would let the lease reaper requeue a job that is
+  # still running, into a second, concurrent execution.
+  validation {
+    condition = alltrue([
+      for pool in values(var.worker_pools) :
+      pool.run_to_completion == null ? true : pool.run_to_completion.replica_timeout_in_seconds > local.worker_pool_job_lease_seconds
+    ])
+    error_message = "worker_pools.<pool>.run_to_completion.replica_timeout_in_seconds must be greater than the job lease, ${local.worker_pool_job_lease_seconds} seconds: at or below it, the lease could expire while the job still runs and a second execution would claim the same job."
+  }
+
+  validation {
+    condition = alltrue([
+      for pool in values(var.worker_pools) :
+      pool.run_to_completion == null ? true : pool.run_to_completion.max_executions >= 1 && floor(pool.run_to_completion.max_executions) == pool.run_to_completion.max_executions
+    ])
+    error_message = "worker_pools.<pool>.run_to_completion.max_executions must be a whole number of at least 1: it caps the job's executions running at once."
+  }
 }
 
 locals {
@@ -185,25 +217,33 @@ locals {
   workers_scale_on_queue = var.enable_workers && var.enable_service_bus
 
   # Whether ca-workers runs as its own identity (id-<prefix>-workers, identity.tf): wherever it
-  # exists, with two exceptions where it stays on the apps identity.
-  #   - migrations = "start" with database_auth = "entra" on the starter server: the shared DSN's
-  #     user is the apps identity's name, the server's Entra administrator, because both apps
-  #     migrate at start, and its token is minted for AZURE_CLIENT_ID (an ADR 0120 §6 departure;
-  #     migrations = "job" avoids it).
-  #   - An install without the Key Vault that pulls from a registry as its identities and grants
-  #     AcrPull out of band (acr_id null, no token): the identity would be created in the same apply
-  #     that moves ca-workers to it, before anyone could grant it AcrPull, and ca-workers could not
-  #     pull. Through 0.26.0 every install without the vault kept ca-workers on the apps identity;
-  #     it moves now where the module grants AcrPull itself (acr_id), pulls with a token, or pulls
-  #     public images. An install with the vault moved in 0.24.0, with the out-of-band grant made
-  #     first, as its upgrade note says. With registry_identity_id set nothing pulls as
-  #     id-<prefix>-workers, so no grant has to reach it first and it moves there too.
+  # exists, with one exception where it stays on the apps identity: an install without the Key
+  # Vault that pulls from a registry as its identities and grants AcrPull out of band (acr_id null,
+  # no token). There the identity would be created in the same apply that moves ca-workers to it,
+  # before anyone could grant it AcrPull, and ca-workers could not pull. Through 0.26.0 every
+  # install without the vault kept ca-workers on the apps identity; it moves now where the module
+  # grants AcrPull itself (acr_id), pulls with a token, or pulls public images. An install with the
+  # vault moved in 0.24.0, with the out-of-band grant made first, as its upgrade note says. With
+  # registry_identity_id set nothing pulls as id-<prefix>-workers, so no grant has to reach it
+  # first and it moves there too.
+  # migrations = "start" with database_auth = "entra" on the starter server is no exception any
+  # more: there ca-workers signs in as its own role, masterly_workers, which ca-api creates at start
+  # (workers_role_at_start below).
   # Every `*_workers` grant and Redis policy counts on this, so an install without ca-workers gets
-  # none of them. nonsensitive() on database_entra alone, the same narrow unmarking as main.tf's
-  # presence tests: whether a DSN was supplied is not the secret, and a marked value here would hide
-  # which identity ca-workers runs as from every plan.
+  # none of them.
   workers_pull_needs_a_manual_grant = !var.enable_key_vault && !local.registry_token_mode && var.acr_id == null && local.registry_server != "" && var.registry_identity_id == null
-  workers_own_identity              = var.enable_workers && (local.migrate_app_roles || !nonsensitive(local.database_entra)) && !local.workers_pull_needs_a_manual_grant
+  workers_own_identity              = var.enable_workers && !local.workers_pull_needs_a_manual_grant
+
+  # Whether ca-api creates ca-workers' database role at start: migrations = "start" with
+  # database_auth = "entra" on the starter server (database_entra implies it), with ca-workers on
+  # its own identity. ca-api, the server's Entra administrator there, creates masterly_workers as an
+  # Entra principal for id-<prefix>-workers' object id at each start and grants it on the control
+  # plane and on every Environment's database (MASTERLY_API_WORKERS_ROLE, main.tf; api v0.147.0
+  # and later, identity.tf), and ca-workers signs in as that role, not as the administrator, with
+  # MASTERLY_MIGRATIONS = "job" (workers_env, main.tf). nonsensitive() on database_entra alone, the
+  # same narrow unmarking as main.tf's presence tests: whether a DSN was supplied is not the
+  # secret, and a marked value here would hide which role ca-workers signs in as from every plan.
+  workers_role_at_start = local.workers_own_identity && !local.migrate_job && nonsensitive(local.database_entra)
 
   # Whether ca-workers' env names its own identity's client id (workers_env, main.tf): where it runs
   # as its own identity and the api's env names one, which the Key Vault, Service Bus and Entra
@@ -214,12 +254,14 @@ locals {
   workers_own_client_id = local.workers_own_identity && (var.enable_key_vault || var.enable_service_bus || nonsensitive(local.database_entra) || local.redis_entra)
 
   # Whether ca-workers signs in as its own database role, masterly_workers, with its own DSN
-  # secrets: only where the migrate job creates that role (migrate_app_roles) and ca-workers exists.
-  # Separate from the identity above, because that role and its URLs need the starter server,
-  # which BYO-DB does not have: elsewhere ca-workers reads the shared database-url, through its own
-  # identity where it has one (backend_vault_secret_refs, keyvault.tf). The worker pools read the
-  # same DSNs as ca-workers would (the backend_* set), so they sign in as masterly_workers too.
-  workers_own_dsn = local.migrate_app_roles && var.enable_workers || local.migrate_app_roles && local.worker_pools_enabled
+  # secrets: where the migrate job creates that role (migrate_app_roles) and ca-workers exists, and
+  # where ca-api creates it at start (workers_role_at_start, above; on "entra", so the URLs carry
+  # no password). Separate from the identity above, because that role and its URLs need the starter
+  # server, which BYO-DB does not have: elsewhere ca-workers reads the shared database-url, through
+  # its own identity where it has one (backend_vault_secret_refs, keyvault.tf). The worker pools
+  # read the same DSNs as ca-workers would (the backend_* set), so they sign in as masterly_workers
+  # too; they are refused on "entra" with the starter server, so never with the last term.
+  workers_own_dsn = local.migrate_app_roles && var.enable_workers || local.migrate_app_roles && local.worker_pools_enabled || local.workers_role_at_start
 
   # The identity ca-workers runs as, pulls with, resolves its vault references with and scales
   # with: its own when workers_own_identity, the apps identity otherwise, as before.
@@ -331,10 +373,11 @@ module "workers" {
   # it gets the backend_* set, which is the api's without it (main.tf); with its own identity
   # its AZURE_CLIENT_ID is its own (workers_env), and with its own role so are its DSNs
   # (workers-database-url).
-  env                = local.workers_env
+  # app_settings.workers (app-settings.tf) last, beside the module's own names, which it may not repeat.
+  env                = merge(local.workers_env, local.app_settings_env.workers)
   secrets            = local.backend_value_secrets
-  secret_refs        = local.backend_vault_secret_refs
-  env_secret_refs    = local.backend_env_secret_refs
+  secret_refs        = merge(local.backend_vault_secret_refs, { for name, id in local.app_settings_secret_refs.workers : name => { kv_secret_id = id, identity_id = local.workers_identity_id } })
+  env_secret_refs    = merge(local.backend_env_secret_refs, local.app_settings_env_secret_refs.workers)
   secret_file_mounts = local.ca_bundle_secret_file_mounts
 
   tags = local.tags
@@ -351,7 +394,10 @@ module "workers" {
     azurerm_private_dns_zone_virtual_network_link.key_vault,
     azurerm_private_endpoint.key_vault_audit,
     azurerm_private_endpoint.key_vault_delivery,
+    azurerm_private_endpoint.key_vault_erasure,
     azurerm_role_assignment.kv_app_secrets,
+    # app_settings' Key Vault references resolve as this app's identity: its grants first.
+    azurerm_role_assignment.app_settings_secret_reader,
     azurerm_role_assignment.sb_sender,
     # On an install where ca-workers moves to its own identity, the first two edges also make
     # Terraform remove the apps identity's Receiver and scaler grant only after this app's update,
@@ -362,7 +408,9 @@ module "workers" {
     azurerm_postgresql_flexible_server_active_directory_administrator.apps,
     azurerm_managed_redis_access_policy_assignment.apps,
     azurerm_redis_cache_access_policy_assignment.apps,
-    # Where ca-workers runs as the apps identity, the signing keys grant it creates and signs with.
+    # Where ca-workers ran as the apps identity with the vault, the signing keys grant it created
+    # and signed with. It has no instance now (keyvault.tf); the edge stays, with the two below, so
+    # that an upgrade from that shape removes each grant only after this app's update.
     azurerm_role_assignment.kv_signing_keys,
     # The same on the audit vault (keyvault.tf), for the audit checkpoint key and head.
     azurerm_role_assignment.audit_kv_signing_keys,
@@ -374,6 +422,8 @@ module "workers" {
     azurerm_role_assignment.kv_signing_keys_workers,
     azurerm_role_assignment.audit_kv_signing_keys_workers,
     azurerm_role_assignment.delivery_kv_reader_workers,
+    # The signing keys grant on the erasure vault, for the erasure job (keyvault.tf).
+    azurerm_role_assignment.erasure_kv_signing_keys_workers,
     azurerm_role_assignment.sb_sender_workers,
     azurerm_role_assignment.sb_receiver_workers,
     azurerm_role_assignment.sb_scaler_workers,
@@ -384,6 +434,13 @@ module "workers" {
     azurerm_private_dns_zone_virtual_network_link.servicebus,
     # MASTERLY_MIGRATIONS = job, as on the api (migrate.tf).
     azapi_resource_action.migrate_start,
+    # With migrations = "start" and database_auth = "entra", ca-api creates ca-workers' role,
+    # masterly_workers, at start (workers_role_at_start): this app's update follows ca-api's, so its
+    # new revision does not ask for the role well before ca-api's has started. Terraform waits for
+    # ca-api's update, not for its start; a ca-workers replica that starts first restarts until the
+    # role exists. Every shape gets the edge (depends_on cannot be conditional); it only orders the
+    # two apps' updates, and this module has no data source for it to defer.
+    module.api,
     # With egress_firewall, the first pull takes the firewall's route, as on the api (main.tf).
     azurerm_subnet_route_table_association.aca,
     azurerm_subnet_route_table_association.environment,
@@ -421,6 +478,21 @@ locals {
       command = spec.command != null ? spec.command : ["python", "-m", "masterly_app.apps.worker_${pool}"]
     }
   }
+
+  # The job lease: how long a claimed job stays the claimant's before the lease reaper requeues it.
+  # This is the application's default (job_lease_seconds, 900 seconds), which the module does not
+  # override (it sets no MASTERLY_JOB_LEASE_SECONDS). A run_to_completion job's replica timeout must
+  # exceed it (the refusal on worker_pools above), so that no execution still running loses its job
+  # to a second one.
+  worker_pool_job_lease_seconds = 900
+
+  # The pools with a run_to_completion job (ADR 0102 A2), each with its run_to_completion settings.
+  # Only on the Service Bus binding, where the plan otherwise refuses run_to_completion, so such a
+  # plan stops at that one refusal.
+  worker_pools_run_to_completion = var.enable_service_bus ? {
+    for pool, spec in local.worker_pools_planned : pool => spec.run_to_completion
+    if spec.run_to_completion != null
+  } : {}
 }
 
 module "worker_pool_identity" {
@@ -477,6 +549,10 @@ module "worker_pool_grants" {
   service_bus              = var.enable_service_bus
   service_bus_namespace_id = var.enable_service_bus ? azurerm_servicebus_namespace.this[0].id : null
   service_bus_queue_id     = var.enable_service_bus ? azurerm_servicebus_queue.worker_pool[each.key].id : null
+
+  # The pool's run_to_completion job's pair, on that job's queue alone (ADR 0102 A2).
+  run_to_completion          = contains(keys(local.worker_pools_run_to_completion), each.key)
+  run_to_completion_queue_id = contains(keys(local.worker_pools_run_to_completion), each.key) ? azurerm_servicebus_queue.worker_pool_run_to_completion[each.key].id : null
 }
 
 module "worker_pool" {
@@ -560,10 +636,11 @@ module "worker_pool" {
   # and telemetry-client-secret), as licence refresh and the fleet snapshot run there (ADR 0120
   # §6). Every input is the pool's own; its value secrets are always empty, as the pools need the
   # vault.
-  env                = local.worker_pools_env[each.key]
+  # app_settings.workers (app-settings.tf) last, resolved as the pool's own identity.
+  env                = merge(local.worker_pools_env[each.key], local.app_settings_env.workers)
   secrets            = local.worker_pool_value_secrets[each.key]
-  secret_refs        = local.worker_pool_vault_secret_refs[each.key]
-  env_secret_refs    = local.worker_pools_env_secret_refs[each.key]
+  secret_refs        = merge(local.worker_pool_vault_secret_refs[each.key], { for name, id in local.app_settings_secret_refs.workers : name => { kv_secret_id = id, identity_id = module.worker_pool_identity[each.key].id } })
+  env_secret_refs    = merge(local.worker_pools_env_secret_refs[each.key], local.app_settings_env_secret_refs.workers)
   secret_file_mounts = local.ca_bundle_secret_file_mounts
 
   tags = local.tags
@@ -581,7 +658,10 @@ module "worker_pool" {
     azurerm_private_dns_zone_virtual_network_link.key_vault,
     azurerm_private_endpoint.key_vault_audit,
     azurerm_private_endpoint.key_vault_delivery,
+    azurerm_private_endpoint.key_vault_erasure,
     azurerm_role_assignment.kv_app_secrets,
+    # app_settings' Key Vault references resolve as this app's identity: its grants first.
+    azurerm_role_assignment.app_settings_secret_reader,
     azurerm_role_assignment.sb_sender,
     azurerm_role_assignment.sb_receiver,
     azurerm_role_assignment.sb_scaler,
@@ -613,6 +693,274 @@ module "worker_pool" {
     module.worker_pool_grants,
     azurerm_servicebus_queue.worker_pool,
   ]
+}
+
+# --- Run-to-completion jobs (ADR 0102 A2) ----------------------------------------------------------
+#
+# A pool with run_to_completion set gets an event-triggered Container Apps job beside its app. Each
+# message on the pool's run_to_completion queue starts one execution, which receives that one
+# signal, claims and runs its job under the normal lease, settles the message and exits
+# (`--run-one`): exit 0 when the job succeeded, was deferred or there was nothing to claim, 1 when
+# it failed. So a full rebuild, rematch or reindex holds no lane of the pool's continuous worker.
+# Which kinds run to completion is the application's routing table, never this module's.
+#
+# The job is the pool's in every other respect: its identity, image, env, secrets, vault references
+# and CA bundle, as module.worker_pool gets them. Its trigger reads the run_to_completion queue
+# alone, and the pool's app still scales on its continuous_worker queue alone (pool-queue above), so
+# neither takes the other's signals (ADR 0102 A3).
+
+locals {
+  # Each job's one trigger rule: KEDA's Service Bus scaler on the pool's run_to_completion queue, on
+  # the module's namespace, one execution per message. The job (azurerm) and its identity patch
+  # (azapi) below both write it from here, so the two cannot disagree on the queue.
+  worker_pool_run_to_completion_rules = {
+    for pool in keys(local.worker_pools_run_to_completion) : pool => {
+      name = "rtc-queue"
+      type = "azure-servicebus"
+      metadata = {
+        namespace    = azurerm_servicebus_namespace.this[0].name
+        queueName    = azurerm_servicebus_queue.worker_pool_run_to_completion[pool].name
+        messageCount = "1"
+      }
+    }
+  }
+
+  # How often the trigger reads the queue's length, in seconds: Azure's default.
+  worker_pool_run_to_completion_polling_seconds = 30
+}
+
+resource "azurerm_container_app_job" "worker_pool_run_to_completion" {
+  for_each = local.worker_pools_run_to_completion
+
+  name                         = "caj-workers-${each.key}-rtc"
+  location                     = var.location
+  resource_group_name          = azurerm_resource_group.aca.name
+  container_app_environment_id = local.workers_environment_id
+
+  # An execution still running at the timeout is stopped. It must outlast the job lease (the refusal
+  # on worker_pools), so the lease never lapses under a running job. No retry: a failed --run-one
+  # abandons its message, which Service Bus delivers again (up to the queue's max_delivery_count),
+  # starting a new execution.
+  replica_timeout_in_seconds = each.value.replica_timeout_in_seconds
+  replica_retry_limit        = 0
+
+  # The pool's own identity, and the caller's pull identity (registry_identity_id) when it pulls
+  # with one, as modules/aca-container-app attaches them.
+  identity {
+    type         = "UserAssigned"
+    identity_ids = local.registry_server != "" && local.registry_username == null && local.registry_identity_id != null ? [module.worker_pool_identity[each.key].id, local.registry_identity_id] : [module.worker_pool_identity[each.key].id]
+  }
+
+  # KEDA's Service Bus scaler on the pool's run_to_completion queue alone. One execution per message.
+  # The rule carries no authentication secret: it authenticates as the pool's identity, which holds
+  # Data Owner on that queue alone (modules/worker-pool-grants), and the identity is set by
+  # azapi_update_resource.worker_pool_run_to_completion_trigger below, as azurerm's job rule has no
+  # identity argument. Both read the one rule in local.worker_pool_run_to_completion_rules.
+  event_trigger_config {
+    parallelism              = 1
+    replica_completion_count = 1
+
+    scale {
+      min_executions              = 0
+      max_executions              = each.value.max_executions
+      polling_interval_in_seconds = local.worker_pool_run_to_completion_polling_seconds
+
+      rules {
+        name             = local.worker_pool_run_to_completion_rules[each.key].name
+        custom_rule_type = local.worker_pool_run_to_completion_rules[each.key].type
+        metadata         = local.worker_pool_run_to_completion_rules[each.key].metadata
+      }
+    }
+  }
+
+  # The pool's registry block (modules/aca-container-app): its own identity, or the caller's pull
+  # identity when registry_identity_id is set.
+  dynamic "registry" {
+    for_each = local.registry_server == "" ? [] : [1]
+    content {
+      server               = local.registry_server
+      identity             = local.registry_username == null ? (local.registry_identity_id != null ? local.registry_identity_id : module.worker_pool_identity[each.key].id) : null
+      username             = local.registry_username
+      password_secret_name = local.registry_password_secret_name
+    }
+  }
+
+  # Exactly the pool's secrets: its value secrets (always empty, as the pools need the vault) and
+  # its Key Vault references, resolved as the pool's identity.
+  dynamic "secret" {
+    for_each = local.worker_pool_value_secrets[each.key]
+    content {
+      name  = secret.key
+      value = secret.value
+    }
+  }
+
+  dynamic "secret" {
+    for_each = local.worker_pool_vault_secret_refs[each.key]
+    content {
+      name                = secret.key
+      identity            = secret.value.identity_id
+      key_vault_secret_id = secret.value.kv_secret_id
+    }
+  }
+
+  template {
+    # The CA bundle mount the pool gets (main.tf, ca_bundle_secret_file_mounts), written by an init
+    # container as modules/aca-container-app writes it.
+    dynamic "volume" {
+      for_each = local.ca_bundle_secret_file_mounts
+      content {
+        name         = "${volume.key}-vol"
+        storage_type = "EmptyDir"
+      }
+    }
+
+    dynamic "init_container" {
+      for_each = local.ca_bundle_secret_file_mounts
+      content {
+        name  = "${init_container.key}-init"
+        image = local.worker_pools_resolved[each.key].image
+        # Set explicitly: with no cpu or memory the provider sends cpu 0, which the Container Apps
+        # API refuses (ContainerAppInvalidCpuResource). The smallest valid pair; it writes one
+        # file and exits.
+        cpu    = 0.25
+        memory = "0.5Gi"
+        # The last printf logs one fixed line, never the content, once the file is written
+        # (see modules/aca-container-app/main.tf).
+        command = [
+          "/bin/sh", "-c",
+          init_container.value.prepend_image_ca_bundle ? (
+            "umask 077 && cat /etc/ssl/certs/ca-certificates.crt > \"${init_container.value.mount_path}/${init_container.value.file_name}\" && printf '%s\n' \"$MASTERLY_FILE_CONTENT\" >> \"${init_container.value.mount_path}/${init_container.value.file_name}\" && printf '%s\n' \"${init_container.key}-init: wrote ${init_container.value.mount_path}/${init_container.value.file_name}\""
+            ) : (
+            "umask 077 && printf '%s\n' \"$MASTERLY_FILE_CONTENT\" > \"${init_container.value.mount_path}/${init_container.value.file_name}\" && printf '%s\n' \"${init_container.key}-init: wrote ${init_container.value.mount_path}/${init_container.value.file_name}\""
+          )
+        ]
+
+        env {
+          name        = "MASTERLY_FILE_CONTENT"
+          secret_name = init_container.value.secret_name
+        }
+
+        volume_mounts {
+          name = "${init_container.key}-vol"
+          path = init_container.value.mount_path
+        }
+      }
+    }
+
+    container {
+      name    = "workers-${each.key}-rtc"
+      image   = local.worker_pools_resolved[each.key].image
+      command = ["python", "-m", "masterly_app.workers", "--run-one", "--pool", each.key]
+      cpu     = each.value.cpu != null ? each.value.cpu : var.worker_pools[each.key].cpu
+      memory  = each.value.memory != null ? each.value.memory : var.worker_pools[each.key].memory
+
+      # The pool's env (worker_pools_env, main.tf), with its own AZURE_CLIENT_ID and
+      # MASTERLY_WORKER_RUN_TO_COMPLETION_POOLS, and its secret-sourced env. MASTERLY_WORKER_HEALTH_PORT
+      # comes with it; the job has no ingress and no probe, so nothing reads that port.
+      dynamic "env" {
+        for_each = local.worker_pools_env[each.key]
+        content {
+          name  = env.key
+          value = env.value
+        }
+      }
+
+      dynamic "env" {
+        for_each = local.worker_pools_env_secret_refs[each.key]
+        content {
+          name        = env.key
+          secret_name = env.value
+        }
+      }
+
+      dynamic "volume_mounts" {
+        for_each = local.ca_bundle_secret_file_mounts
+        content {
+          name = "${volume_mounts.key}-vol"
+          path = volume_mounts.value.mount_path
+        }
+      }
+    }
+  }
+
+  tags = local.tags
+
+  lifecycle {
+    # As on the apps and caj-migrate: CD owns the running image, Terraform seeds it on create and
+    # then ignores drift. Azure back-fills "Consumption" in a VNet-integrated environment.
+    ignore_changes = [template[0].container[0].image, workload_profile_name]
+  }
+
+  # module.worker_pool's list: the trigger authenticates with the queue-scoped Data Owner grant
+  # (module.worker_pool_grants), and the first pull and secret read need the pool's other grants.
+  depends_on = [
+    azurerm_postgresql_flexible_server_configuration.pgbouncer,
+    azurerm_network_security_group.private_endpoints,
+    azurerm_private_endpoint.postgres,
+    azurerm_private_dns_zone_virtual_network_link.postgres,
+    azurerm_private_endpoint.redis,
+    azurerm_private_dns_zone_virtual_network_link.redis,
+    azurerm_private_endpoint.key_vault,
+    azurerm_private_dns_zone_virtual_network_link.key_vault,
+    azurerm_private_endpoint.key_vault_audit,
+    azurerm_private_endpoint.key_vault_delivery,
+    azurerm_private_endpoint.key_vault_erasure,
+    azurerm_private_endpoint.servicebus,
+    azurerm_private_dns_zone_virtual_network_link.servicebus,
+    azapi_resource_action.migrate_start,
+    azurerm_subnet_route_table_association.aca,
+    azurerm_subnet_route_table_association.environment,
+    azurerm_subnet_network_security_group_association.environment,
+    time_sleep.environment_move["worker_pools"],
+    module.worker_pool_grants,
+    azurerm_servicebus_queue.worker_pool_run_to_completion,
+  ]
+}
+
+# The job's trigger rule authenticates as the pool's identity. azurerm's job resource has no
+# argument for a scale rule's identity (the app's custom_scale_rule has identity_id; the job's rules
+# block does not), and the namespace refuses SAS, so the rule's identity is set here, on the job the
+# resource above created: azapi reads the job, replaces its event trigger with the same one whose
+# rule names the pool's identity, never an authentication secret, and writes the job back. That
+# read-and-write keeps every other setting, as the job's secrets are all Key Vault references (a
+# pool's value secrets are always empty, as the pools need the vault). azurerm does not read a
+# rule's identity, so it plans no change for it; but its own update of the job writes the rule
+# without one, so any update or replacement of the job replaces this resource too
+# (replace_triggered_by), which writes the identity again in the same apply.
+resource "azapi_update_resource" "worker_pool_run_to_completion_trigger" {
+  for_each = local.worker_pools_run_to_completion
+
+  type        = "Microsoft.App/jobs@2026-07-01"
+  resource_id = azurerm_container_app_job.worker_pool_run_to_completion[each.key].id
+
+  body = {
+    properties = {
+      configuration = {
+        triggerType = "Event"
+        eventTriggerConfig = {
+          parallelism            = 1
+          replicaCompletionCount = 1
+          scale = {
+            minExecutions   = 0
+            maxExecutions   = each.value.max_executions
+            pollingInterval = local.worker_pool_run_to_completion_polling_seconds
+            rules = [merge(local.worker_pool_run_to_completion_rules[each.key], {
+              identity = module.worker_pool_identity[each.key].id
+            })]
+          }
+        }
+      }
+    }
+  }
+
+  lifecycle {
+    replace_triggered_by = [azurerm_container_app_job.worker_pool_run_to_completion[each.key]]
+  }
+
+  # The scaler reads the queue with the Data Owner grant, which must exist before the rule names
+  # the identity.
+  depends_on = [module.worker_pool_grants]
 }
 
 output "worker_pools_app_names" {

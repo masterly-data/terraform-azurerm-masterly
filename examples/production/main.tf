@@ -36,6 +36,8 @@ module "masterly" {
 
   # --- Identity -------------------------------------------------------------------
   # Your install, your directory. Masterly is not in this path.
+  # org_id names your one Organization. Leave it set: null is only for an install that takes the
+  # Organization from each request, which needs app_settings too (see the org_id description).
   org_id     = var.org_id
   install_id = var.install_id
   org_name   = var.org_name
@@ -260,4 +262,19 @@ output "outbound_allowlist" {
 output "deployment_stamp" {
   value       = module.masterly.deployment_stamp
   description = "What this install is: module_version, release_ring, capacity_profile, add_ons, environments and database_provider_profile."
+}
+
+output "key_vault_id" {
+  value       = module.masterly.key_vault_id
+  description = "The install's Key Vault's resource id, for referencing it from another root (a role assignment or a secret of your own)."
+}
+
+output "virtual_network_id" {
+  value       = module.masterly.virtual_network_id
+  description = "The install's VNet's resource id, for peering your hub to it."
+}
+
+output "identities" {
+  value       = module.masterly.identities
+  description = "Each app identity's id, name, principal_id and client_id, keyed apps, frontend, migrate, workers, serve, edge and worker_pools (null where the install has no such identity)."
 }

@@ -3,8 +3,9 @@
 # subscription. No pool gets the app secrets role, Key Vault Secrets Officer or Crypto Officer, or the
 # signing key reader, audit head reader or delivery secrets writer roles. Only the integration pool
 # gets the delivery secrets reader role; the core pool gets nothing on the delivery vault (ADR 0120
-# §6). On the Service Bus binding a pool receives and scales on its own queue alone, and publishes
-# at namespace scope (ADR 0102 §1, A3).
+# §6). On the Service Bus binding a pool receives and scales on its own queues alone (its
+# continuous_worker queue and, with its run_to_completion job, its run_to_completion queue), and
+# publishes at namespace scope (ADR 0102 §1, A2, A3).
 
 # Image pull, as acr_pull_workers (identity.tf): the app's registry block pulls as its first
 # identity, the pool's own, unless registry_identity_id is set.
@@ -80,24 +81,38 @@ resource "azurerm_role_assignment" "sb_sender" {
   principal_id         = var.principal_id
 }
 
-# It receives from its own queue alone, never the namespace, the masterly-jobs queue or another
-# pool's queue, so no pool can drain or dead-letter another's signals.
-resource "azurerm_role_assignment" "sb_receiver" {
-  count = var.service_bus ? 1 : 0
+# The pool's own queues, each the scope of the pair below: its continuous_worker queue first (index
+# 0, as before), then, with the pool's run_to_completion job (ADR 0102 A2), its run_to_completion
+# queue, which that job receives and settles one message from, and whose length its event trigger
+# reads. The list's length is known at plan, as both switches are.
+locals {
+  service_bus_queue_ids = var.service_bus ? concat(
+    [var.service_bus_queue_id],
+    var.run_to_completion ? [var.run_to_completion_queue_id] : [],
+  ) : []
+}
 
-  scope                = var.service_bus_queue_id
+# It receives from its own queues alone, never the namespace, the masterly-jobs queue or another
+# pool's queue, so no pool, and no pool's run_to_completion job, can drain or dead-letter another's
+# signals. The namespace-scope Data Sender above covers the sweep's re-signal to the
+# run_to_completion queue.
+resource "azurerm_role_assignment" "sb_receiver" {
+  count = length(local.service_bus_queue_ids)
+
+  scope                = local.service_bus_queue_ids[count.index]
   role_definition_name = "Azure Service Bus Data Receiver"
   principal_id         = var.principal_id
 }
 
-# The pool's scale rule reads its queue's message count, which needs the Manage right that only
-# Data Owner carries, as sb_scaler_workers (workers.tf). On the pool's own queue alone, so it can
-# create, delete or purge no other entity. Data Owner includes receive, so it overlaps the grant
-# above; the two are kept apart so that the scaler's grant can change without touching receive.
+# The pool's scale rule, and its run_to_completion job's trigger, read their queue's message count,
+# which needs the Manage right that only Data Owner carries, as sb_scaler_workers (workers.tf). On
+# the pool's own queues alone, so it can create, delete or purge no other entity. Data Owner
+# includes receive, so it overlaps the grant above; the two are kept apart so that the scaler's
+# grant can change without touching receive.
 resource "azurerm_role_assignment" "sb_scaler" {
-  count = var.service_bus ? 1 : 0
+  count = length(local.service_bus_queue_ids)
 
-  scope                = var.service_bus_queue_id
+  scope                = local.service_bus_queue_ids[count.index]
   role_definition_name = "Azure Service Bus Data Owner"
   principal_id         = var.principal_id
 }

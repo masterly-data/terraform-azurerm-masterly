@@ -45,8 +45,9 @@ variables {
 # no_data_plane_grant_reaches_the_frontend, so the wiring is checkable at plan.
 
 # The default, "start", is main's install: no job, no migrate identity, no grant, no second
-# administrator, no MASTERLY_MIGRATIONS, so an install on a backend release up to v0.135.0, which
-# has no migrate entry point, is not broken by the upgrade.
+# administrator, and no MASTERLY_MIGRATIONS on ca-api, which migrates at start. On "entra" ca-workers
+# signs in as the role ca-api creates at start (workers.tf, workers_role_at_start), so it carries
+# MASTERLY_MIGRATIONS = job and reads its own DSN, and the api image is at that shape's floor.
 run "migrations_default_to_start_and_create_no_migrate_job" {
   command = plan
 
@@ -56,6 +57,7 @@ run "migrations_default_to_start_and_create_no_migrate_job" {
     enable_key_vault      = true
     database_auth         = "entra"
     acr_id                = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-shared/providers/Microsoft.ContainerRegistry/registries/masterly"
+    api_image             = "masterly.azurecr.io/release/api:v0.147.0"
   }
 
   assert {
@@ -80,43 +82,41 @@ run "migrations_default_to_start_and_create_no_migrate_job" {
   assert {
     condition = (
       !contains(module.api.env_names, "MASTERLY_MIGRATIONS") &&
-      !contains(module.workers[0].env_names, "MASTERLY_MIGRATIONS") &&
+      contains(module.workers[0].env_names, "MASTERLY_MIGRATIONS") &&
+      contains(module.api.env_names, "MASTERLY_API_WORKERS_ROLE") &&
+      !contains(module.workers[0].env_names, "MASTERLY_API_WORKERS_ROLE") &&
       length(azurerm_postgresql_flexible_server_active_directory_administrator.apps) == 1 &&
       !contains(keys(azurerm_key_vault_secret.install), "migrate-database-url")
     )
-    error_message = "With migrations left at \"start\" ca-api and ca-workers must carry no MASTERLY_MIGRATIONS, so they migrate at start as on main."
+    error_message = "With migrations left at \"start\" on entra ca-api must carry no MASTERLY_MIGRATIONS, so it migrates at start as on main, and ca-workers MASTERLY_MIGRATIONS without ca-api's role settings."
   }
 
-  # Nor does "start" on "entra" create the workers' identity, its grant copies, its Redis policies
-  # or the per-app DSNs: both apps keep id-<prefix>-apps and the shared database-url, as on main.
+  # "start" on "entra" creates the workers' identity, with its own grants, and its DSN only; no
+  # migrate app role or ca-api DSN.
   assert {
     condition = (
-      !local.workers_own_identity &&
-      length(module.workers_identity) == 0 &&
-      length(azurerm_role_assignment.kv_app_secrets_workers) == 0 &&
-      length(azurerm_role_assignment.kv_signing_keys_workers) == 0 &&
-      length(azurerm_role_assignment.acr_pull_workers) == 0 &&
-      length(azurerm_role_assignment.acs_email_sender_workers) == 0 &&
-      length(azurerm_role_assignment.sb_sender_workers) == 0 &&
-      length(azurerm_role_assignment.sb_receiver_workers) == 0 &&
-      length(azurerm_role_assignment.sb_scaler_workers) == 0 &&
-      length(azurerm_managed_redis_access_policy_assignment.workers) == 0 &&
-      length(azurerm_redis_cache_access_policy_assignment.workers) == 0 &&
+      local.workers_own_identity &&
+      local.workers_role_at_start &&
+      length(module.workers_identity) == 1 &&
+      length(azurerm_role_assignment.kv_app_secrets_workers) == 1 &&
+      length(azurerm_role_assignment.kv_signing_keys_workers) == 1 &&
+      length(azurerm_role_assignment.acr_pull_workers) == 1 &&
       length(module.postgres_connection_urls_api) == 0 &&
-      length(module.postgres_connection_urls_workers) == 0 &&
-      output.workers_identity_principal_id == null
+      length(module.postgres_connection_urls_workers) == 1 &&
+      length(random_password.migrate_api_role) + length(random_password.migrate_workers_role) == 0
     )
-    error_message = "With migrations left at \"start\" the module must create no workers' identity, workers grant, workers Redis policy or per-app DSN."
+    error_message = "With migrations left at \"start\" on entra the module must create the workers' identity, its grants and its DSN, and no ca-api DSN or app-role password."
   }
 
   assert {
     condition = (
       contains(module.api.vault_backed_secret_names, "database-url") &&
-      contains(module.workers[0].vault_backed_secret_names, "database-url") &&
+      contains(module.workers[0].vault_backed_secret_names, "workers-database-url") &&
+      !contains(module.workers[0].vault_backed_secret_names, "database-url") &&
       !contains(keys(azurerm_key_vault_secret.install), "api-database-url") &&
-      !contains(keys(azurerm_key_vault_secret.install), "workers-database-url")
+      contains(keys(azurerm_key_vault_secret.install), "workers-database-url")
     )
-    error_message = "With migrations left at \"start\" both backend apps must read the shared database-url, and no per-app DSN secret may exist."
+    error_message = "With migrations left at \"start\" on entra ca-api must read the shared database-url and ca-workers workers-database-url, and no ca-api DSN secret may exist."
   }
 }
 
@@ -149,13 +149,15 @@ run "workers_identity_follows_the_vault_and_its_dsn_the_app_roles" {
 }
 
 # migrations_default_to_start_and_create_no_migrate_job again, with every feature a workers grant
-# copies switched on (Service Bus with the queue scaler, ACS email, Entra Redis on each offering):
-# the shared grants exist, their workers copies do not, because ca-workers stays on the apps
-# identity with "start" on "entra", whatever features are on.
-run "migrations_start_creates_no_workers_grant_with_every_feature_on" {
+# copies switched on (Service Bus with the queue scaler, ACS email, Entra Redis on each offering).
+# Through 0.28.0 ca-workers stayed on the apps identity with "start" on "entra", so only the shared
+# grants existed. It now runs as its own identity there: each workers copy exists, and the apps
+# identity keeps ca-api's grants alone, without the Receiver and the queue's Data Owner.
+run "migrations_start_on_entra_creates_every_workers_grant_with_every_feature_on" {
   command = plan
 
   variables {
+    api_image                      = "masterly.azurecr.io/release/api:v0.147.0"
     mode                           = "production"
     database_auth                  = "entra"
     ingress_allowed_cidrs          = ["203.0.113.7/32"]
@@ -197,35 +199,35 @@ run "migrations_start_creates_no_workers_grant_with_every_feature_on" {
       length(azurerm_role_assignment.acr_pull) == 1 &&
       length(azurerm_role_assignment.acs_email_sender) == 1 &&
       length(azurerm_role_assignment.sb_sender) == 1 &&
-      length(azurerm_role_assignment.sb_receiver) == 1 &&
-      length(azurerm_role_assignment.sb_scaler) == 1 &&
       length(azurerm_managed_redis_access_policy_assignment.apps) == 1
     )
-    error_message = "This run must switch on every feature a workers grant copies, or its absence checks below prove nothing."
+    error_message = "This run must switch on every feature a workers grant copies, or its checks below prove nothing."
   }
 
   assert {
     condition = (
-      length(module.workers_identity) == 0 &&
-      length(azurerm_role_assignment.kv_app_secrets_workers) == 0 &&
-      length(azurerm_role_assignment.kv_signing_keys_workers) == 0 &&
-      length(azurerm_role_assignment.acr_pull_workers) == 0 &&
-      length(azurerm_role_assignment.acs_email_sender_workers) == 0 &&
-      length(azurerm_role_assignment.sb_sender_workers) == 0 &&
-      length(azurerm_role_assignment.sb_receiver_workers) == 0 &&
-      length(azurerm_role_assignment.sb_scaler_workers) == 0 &&
-      length(azurerm_managed_redis_access_policy_assignment.workers) == 0 &&
+      length(module.workers_identity) == 1 &&
+      length(azurerm_role_assignment.kv_app_secrets_workers) == 1 &&
+      length(azurerm_role_assignment.kv_signing_keys_workers) == 1 &&
+      length(azurerm_role_assignment.acr_pull_workers) == 1 &&
+      length(azurerm_role_assignment.acs_email_sender_workers) == 1 &&
+      length(azurerm_role_assignment.sb_sender_workers) == 1 &&
+      length(azurerm_role_assignment.sb_receiver_workers) == 1 &&
+      length(azurerm_role_assignment.sb_scaler_workers) == 1 &&
+      length(azurerm_managed_redis_access_policy_assignment.workers) == 1 &&
+      length(azurerm_role_assignment.sb_receiver) + length(azurerm_role_assignment.sb_scaler) + length(azurerm_role_assignment.kv_signing_keys) == 0 &&
       length(module.postgres_connection_urls_api) == 0 &&
-      length(module.postgres_connection_urls_workers) == 0
+      length(module.postgres_connection_urls_workers) == 1
     )
-    error_message = "With migrations = \"start\" no workers grant, Redis policy or per-app DSN may exist, whatever features are on."
+    error_message = "With migrations = \"start\" on entra every workers grant, Redis policy and the workers DSN must exist, and the apps identity must give up the Receiver, the queue's Data Owner and the signing keys role."
   }
 }
 
-run "migrations_start_creates_no_workers_redis_policy_on_azure_cache_for_redis" {
+run "migrations_start_on_entra_creates_the_workers_redis_policy_on_azure_cache_for_redis" {
   command = plan
 
   variables {
+    api_image                      = "masterly.azurecr.io/release/api:v0.147.0"
     mode                           = "production"
     database_auth                  = "entra"
     ingress_allowed_cidrs          = ["203.0.113.7/32"]
@@ -258,9 +260,9 @@ run "migrations_start_creates_no_workers_redis_policy_on_azure_cache_for_redis" 
   assert {
     condition = (
       length(azurerm_redis_cache_access_policy_assignment.apps) == 1 &&
-      length(azurerm_redis_cache_access_policy_assignment.workers) == 0
+      length(azurerm_redis_cache_access_policy_assignment.workers) == 1
     )
-    error_message = "With migrations = \"start\" on Azure Cache for Redis, only the apps identity may hold an access policy."
+    error_message = "With migrations = \"start\" on entra on Azure Cache for Redis, the apps identity and id-<prefix>-workers must each hold an access policy."
   }
 }
 
@@ -672,6 +674,9 @@ run "production_explicit_start_plans_with_a_warning" {
     postgres_sku_name              = "GP_Standard_D2ds_v5"
     postgres_backup_retention_days = 14
     migrations                     = "start"
+    # On production's default "entra", ca-workers signs in as the role ca-api creates at start,
+    # which needs api v0.147.0 or later (identity.tf, api_image_floor).
+    api_image = "masterly.azurecr.io/release/api:v0.147.0"
   }
 
   expect_failures = [check.production_migrations_at_start, check.builtin_auth_opted_out_in_production]

@@ -70,9 +70,16 @@ is never used. Adding a ring key, or rotating one, takes a reviewed pull request
 `main`: the owner exports the public key of `ring-signing-v1` (or its successor) from the signing
 Key Vault as a JWK with `kty` `EC`, `crv` `P-256`, `x`, `y` and its `kid`, and nothing else
 secret. A keyset that holds a non-EC key, a private part (`d`) or a kid twice is refused whole.
-Until a ring key is pinned the keyset is `{"keys": []}` and every record is refused as an unknown
+With no ring key pinned the keyset is `{"keys": []}` and every record is refused as an unknown
 kid: no tag can be cut. Retiring a key is removing it in the same way; a record signed by a
 removed key is then refused.
+
+`ring-signing-v1` was pinned on 2026-12-18 (MAS-6676), for 0.28.0, the first release cut here. Its
+public JWK came from license-issuer's published key set
+(`https://eu.cp.masterlydata.com/v1/.well-known/license-keys.json`, which `promote.yml` already
+verifies every Stable record against), not from the vault, and before the pull request
+`scripts/release_gate.py --record-only` verified v0.28.0-rc.14's signed Stable record with it. A
+rotation can take its key the same way: the key set is public, and the record proves the match.
 
 Once the tag is at the commit, the `tag` job sends a `repository_dispatch` to
 `masterly-data/masterly-release-tests`:
@@ -150,6 +157,14 @@ release: customers were installing images under a scan exception until a new ver
 published. The decision and the tracking are on MAS-4312. This is a recorded exception for that
 version, not a change to the rule: the next version is not tagged while an entry is open unless
 the owner records the same kind of decision for it.
+
+**Released with checks open: 0.28.0 (owner decision, 2026-12-18).** The owner chose to release
+0.28.0 with every entry below still open, the two it is the first release to carry among them
+(`ca-workers` on its own identity with `migrations = "start"` on `database_auth = "entra"`, MAS-4510,
+and the recovery window's `ca-api` revision, MAS-5233), and to track them after the tag rather than
+hold the release: 0.28.0 never reached customers, so the Registry has stood at 0.27.0 since
+2026-12-02, and the test install runs `"job"` on `"entra"`, the shape that cannot show MAS-4510.
+Like 0.24.0's, this is a recorded exception for that version, not a change to the rule.
 
 ### Open
 
@@ -248,7 +263,27 @@ applied from the candidate:
    as the new identity, and on the Service Bus binding the scaler still reads the queue. Email
    and Redis work as the new identity.
 5. **The shapes that do not move plan no change from this.** The same candidate against an install
-   on `"start"` with `database_auth = "entra"` shows no identity, grant or env change.
+   on `"start"` with `database_auth = "entra"` showed no identity, grant or env change in 0.24.0.
+   That shape moves in a later release; the next list covers it.
+
+**`ca-workers` on its own identity with `migrations = "start"` on `database_auth = "entra"`**
+(MAS-4510; in 0.28.0 in the [changelog](../CHANGELOG.md)). Before the release
+that carries it ships, on a live install on that shape with `ca-workers` on:
+
+1. **The floor names the right backend release.** The backend release that folded
+   `changelog.d/api-workers-role.md` (ca-api grants the workers role on every Environment's
+   database) is v0.147.0, or `api_image_workers_role_floor` (identity.tf) is corrected to it, and
+   the channel's api image in `MANIFEST.json` is that release or later. With an older channel
+   image the plan refuses every install on this shape that leaves `api_image` unset.
+2. **The plan moves only `ca-workers`' identity and role.** It creates `id-<prefix>-workers`, its
+   grants and `workers-database-url`, updates `ca-api` in place with `MASTERLY_API_WORKERS_ROLE`
+   and `MASTERLY_API_WORKERS_ROLE_OBJECT_ID` only, updates `ca-workers` in place (identity, DSN
+   references, `AZURE_CLIENT_ID`, `MASTERLY_MIGRATIONS=job`), and removes the grants
+   `id-<prefix>-apps` held only for `ca-workers`. The apps' Entra administrator does not change,
+   and no administrator names `id-<prefix>-workers`.
+3. **`ca-workers` signs in after `ca-api`'s new revision has started.** Note whether a
+   `ca-workers` replica restarted before the role existed, and that a job queued before the apply
+   and one queued after it both run, in the control plane and in an Environment's database.
 
 **Removing the apps' Postgres Entra administrator** (MAS-4061; in 0.24.0 in the
 [changelog](../CHANGELOG.md)). The changelog and "The migrate job" in docs/data-plane.md promised this was
@@ -265,6 +300,36 @@ that section gives, and separately on one moving from `"start"` straight to `"jo
 
 When it passes, replace the "has not yet been confirmed" sentences in docs/data-plane.md's "The migrate
 job" and in the 0.24.0 changelog entry with what the run showed.
+
+**The recovery window's `ca-api` revision** (MAS-5233; in 0.28.0 in the
+[changelog](../CHANGELOG.md)). With `builtin_auth_api`, opening the window now
+changes `ca-api`'s environment (`MASTERLY_BUILTIN_AUTH_RECOVERY_UNTIL`), so it rolls a new
+`ca-api` revision during the outage the fallback is for. Mock providers cannot show whether that
+revision starts. On a live install with `builtin_auth_api = true` and an api image at `v0.146.0`
+or later, with `builtin_auth_recovery_until` set to a time within 60 minutes, planned and applied
+from the candidate:
+
+1. **The plan changes `ca-api`'s environment and the two gates.** It updates `ca-api` in place,
+   adding `MASTERLY_BUILTIN_AUTH_RECOVERY_UNTIL`, and turns both gates' `platform.enabled` off.
+   It shows no change to `ca-workers`, a worker pool, `ca-frontend`'s environment or `ca-edge`.
+2. **The new revision starts with managed-identity tokens.** As `id-<prefix>-apps` it resolves
+   its Key Vault secret references, pulls its image where the registry is read with a managed
+   identity, and on `database_auth = "entra"` or `redis_auth = "entra"` signs in to PostgreSQL
+   or Redis. It becomes ready and takes all traffic, and the previous revision is deactivated.
+   Note how long that took out of the window's 60 minutes.
+3. **The application admits the recovery session.** With the window open, a break-glass sign-in
+   and a signed-in session's call through the BFF succeed on the new revision. Note what the
+   previous revision answered them with while the new one was starting.
+4. **Closing rolls it back.** The first plan and apply after the time removes the variable,
+   starts another `ca-api` revision that becomes ready, and turns both gates back on.
+
+This run is made with Entra working, so it does not show what an Entra outage does to the
+managed-identity tokens the revision starts with. Record that separately if it can be observed,
+and say which of the two the run showed.
+
+When it passes, replace the "has not yet been confirmed on a live install" sentence in
+docs/identity.md's "Recovery fallback", and the matching sentence in the changelog entry, with
+what the run showed.
 
 ## What makes the workflow the only path
 

@@ -12,7 +12,7 @@
 variable "migrations" {
   type        = string
   default     = null
-  description = "Where schema migrations run. \"job\" (recommended, and what examples/production sets): the migrate Container Apps job (caj-migrate) runs them as its own identity, id-<prefix>-migrate, the only Postgres administrator on the starter server, and ca-api and ca-workers get MASTERLY_MIGRATIONS=job and connect as the DML-only roles masterly_api and masterly_workers, so no Container App identity is a database administrator (ADR 0120 §6). \"start\": ca-api and ca-workers migrate at start and the module creates no migrate job; on the starter server with database_auth = \"entra\" the api's identity, id-<prefix>-apps, is then the server's Entra administrator and ca-workers runs as it too, a departure from ADR 0120 §6 that every production plan warns about. Required in mode = \"production\", where no default is safe: \"job\" is right for a new install, while a running install on \"start\" must move its databases deliberately (see \"The migrate job\" in docs/data-plane.md). Unset outside production means \"start\". \"job\" requires mode = \"production\" and an api image from a backend release later than v0.135.0 (the plan checks a tagged image)."
+  description = "Where schema migrations run. \"job\" (recommended, and what examples/production sets): the migrate Container Apps job (caj-migrate) runs them as its own identity, id-<prefix>-migrate, the only Postgres administrator on the starter server, and ca-api and ca-workers get MASTERLY_MIGRATIONS=job and connect as the DML-only roles masterly_api and masterly_workers, so no Container App identity is a database administrator (ADR 0120 §6). \"start\": ca-api and ca-workers migrate at start and the module creates no migrate job; on the starter server with database_auth = \"entra\" ca-api alone migrates, and the api's identity, id-<prefix>-apps, is then the server's Entra administrator, a departure from ADR 0120 §6 that every production plan warns about, while ca-workers runs as its own identity and signs in as masterly_workers, which ca-api creates at start (an api image from v0.147.0, which the plan checks for a tagged image). Required in mode = \"production\", where no default is safe: \"job\" is right for a new install, while a running install on \"start\" must move its databases deliberately (see \"The migrate job\" in docs/data-plane.md). Unset outside production means \"start\". \"job\" requires mode = \"production\" and an api image from a backend release later than v0.135.0 (the plan checks a tagged image)."
 
   validation {
     # Not coalesce(): it skips "", which would then pass as unset.
@@ -44,7 +44,7 @@ locals {
 check "production_migrations_at_start" {
   assert {
     condition     = !(var.mode == "production" && var.migrations == "start")
-    error_message = "migrations = \"start\" in mode = \"production\": ca-api and ca-workers run the schema migrations, so on the starter server with database_auth = \"entra\" the api's identity (id-<prefix>-apps) stays the server's Entra administrator and ca-workers runs as it, a departure from ADR 0120 §6. Move to migrations = \"job\" (see \"The migrate job\" in docs/data-plane.md)."
+    error_message = "migrations = \"start\" in mode = \"production\": ca-api runs the schema migrations, so on the starter server with database_auth = \"entra\" the api's identity (id-<prefix>-apps) stays the server's Entra administrator, a departure from ADR 0120 §6. ca-workers runs as its own identity (id-<prefix>-workers) there and signs in as masterly_workers, the DML-only role ca-api creates at start. Move to migrations = \"job\" (see \"The migrate job\" in docs/data-plane.md)."
   }
 }
 
@@ -146,9 +146,9 @@ locals {
 
   migrate_env = merge(
     {
-      MASTERLY_ORG_ID = var.org_id
-      MASTERLY_MODE   = var.mode
+      MASTERLY_MODE = var.mode
     },
+    var.org_id != null ? { MASTERLY_ORG_ID = var.org_id } : {},
     var.org_name != null ? { MASTERLY_ORG_NAME = var.org_name } : {},
     var.mode == "production" ? { MASTERLY_CONTROLPLANE_STORE = "postgres" } : {},
     # The licence verification key, as on ca-api (main.tf): public material, plain env. With the
@@ -293,6 +293,16 @@ resource "azurerm_container_app_job" "migrate" {
     }
   }
 
+  # app_settings.migrate's Key Vault references (app-settings.tf), resolved as the job's identity.
+  dynamic "secret" {
+    for_each = local.app_settings_secret_refs.migrate
+    content {
+      name                = secret.key
+      identity            = module.migrate_identity[0].id
+      key_vault_secret_id = secret.value
+    }
+  }
+
   template {
     # The CA bundle mount the apps get (main.tf, ca_bundle_secret_file_mounts): the job connects
     # to the same database and must trust the same CA.
@@ -312,9 +322,11 @@ resource "azurerm_container_app_job" "migrate" {
         # Set explicitly: with no cpu or memory the provider sends cpu 0, which the Container Apps
         # API refuses (ContainerAppInvalidCpuResource), so the job could not be created on an
         # install with ca_bundle_pem. The smallest valid pair; it writes one file and exits.
-        cpu     = 0.25
-        memory  = "0.5Gi"
-        command = ["/bin/sh", "-c", "umask 077 && cat /etc/ssl/certs/ca-certificates.crt > \"${init_container.value.mount_path}/${init_container.value.file_name}\" && printf '%s\n' \"$MASTERLY_FILE_CONTENT\" >> \"${init_container.value.mount_path}/${init_container.value.file_name}\""]
+        cpu    = 0.25
+        memory = "0.5Gi"
+        # The last printf logs one fixed line, never the content, once the file is written
+        # (see modules/aca-container-app/main.tf).
+        command = ["/bin/sh", "-c", "umask 077 && cat /etc/ssl/certs/ca-certificates.crt > \"${init_container.value.mount_path}/${init_container.value.file_name}\" && printf '%s\n' \"$MASTERLY_FILE_CONTENT\" >> \"${init_container.value.mount_path}/${init_container.value.file_name}\" && printf '%s\n' \"${init_container.key}-init: wrote ${init_container.value.mount_path}/${init_container.value.file_name}\""]
 
         env {
           name        = "MASTERLY_FILE_CONTENT"
@@ -351,6 +363,23 @@ resource "azurerm_container_app_job" "migrate" {
         }
       }
 
+      # app_settings.migrate (app-settings.tf), after the module's own names, which it may not repeat.
+      dynamic "env" {
+        for_each = local.app_settings_env.migrate
+        content {
+          name  = env.key
+          value = env.value
+        }
+      }
+
+      dynamic "env" {
+        for_each = local.app_settings_env_secret_refs.migrate
+        content {
+          name        = env.key
+          secret_name = env.value
+        }
+      }
+
       dynamic "volume_mounts" {
         for_each = local.ca_bundle_secret_file_mounts
         content {
@@ -381,6 +410,8 @@ resource "azurerm_container_app_job" "migrate" {
     azurerm_role_assignment.kv_secrets_user_migrate_workers_role_password,
     azurerm_role_assignment.kv_secrets_user_migrate_serve_role_password,
     azurerm_role_assignment.kv_secrets_user_migrate_serve_audit_role_password,
+    # app_settings' Key Vault references resolve as this app's identity: its grants first.
+    azurerm_role_assignment.app_settings_secret_reader,
     azurerm_private_endpoint.registry,
     azurerm_private_dns_zone_virtual_network_link.registry,
     azurerm_private_endpoint.key_vault,

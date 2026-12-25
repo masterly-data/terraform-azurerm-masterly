@@ -237,7 +237,35 @@ def generate(root: Path) -> dict[str, object]:
             "env": sorted(names_in(attrs.get("env", ""), locals_by_name)),
             "env_secret_refs": sorted(names_in(attrs.get("env_secret_refs", ""), locals_by_name)),
         }
-    return {"schema_version": SCHEMA_VERSION, "module": module_name, "apps": manifest_apps}
+    manifest: dict[str, object] = {"schema_version": SCHEMA_VERSION, "module": module_name, "apps": manifest_apps}
+    binding = organization_binding(locals_by_name)
+    if binding is not None:
+        manifest["organization_binding"] = binding
+    return manifest
+
+
+#: The locals that name the application's Organization binding (organization-binding.tf), and the
+#: manifest field each becomes.
+ORGANIZATION_BINDING_LOCALS = {"org_binding_setting": "setting", "org_binding_per_request": "per_request"}
+
+
+def organization_binding(locals_by_name: dict[str, str]) -> dict[str, str] | None:
+    """The setting that binds the Organization per request, and its per-request value, as the
+    module requires them under org_id = null; None in a tree that declares neither. Each must be a
+    plain string literal: the manifest is what the application's repository checks them against."""
+    present = [name for name in ORGANIZATION_BINDING_LOCALS if name in locals_by_name]
+    if not present:
+        return None
+    if len(present) != len(ORGANIZATION_BINDING_LOCALS):
+        missing = sorted(set(ORGANIZATION_BINDING_LOCALS) - set(present))
+        raise CheckError(f"organization binding: local.{missing[0]} is not declared beside local.{present[0]}")
+    binding: dict[str, str] = {}
+    for name, field in ORGANIZATION_BINDING_LOCALS.items():
+        literal = QUOTED.match(locals_by_name[name].strip())
+        if literal is None or not literal.group(1):
+            raise CheckError(f"organization binding: local.{name} must be a plain string literal, not {locals_by_name[name].strip()!r}")
+        binding[field] = literal.group(1)
+    return binding
 
 
 def render(manifest: dict[str, object]) -> str:
@@ -295,6 +323,11 @@ def describe_drift(committed: object, generated: dict[str, object]) -> str:
         )
     if committed.get("module") != generated["module"]:
         lines.append(f"  module: committed {committed.get('module')!r}, generated {generated['module']!r}")
+    if committed.get("organization_binding") != generated.get("organization_binding"):
+        lines.append(
+            f"  organization_binding: committed {committed.get('organization_binding')!r}, "
+            f"generated {generated.get('organization_binding')!r}"
+        )
     committed_apps = committed.get("apps") if isinstance(committed.get("apps"), dict) else {}
     generated_apps = apps_of(generated)
     for app in sorted(set(committed_apps) | set(generated_apps)):
@@ -525,8 +558,29 @@ def _scenarios() -> list[tuple[str, dict[str, object], int, str]]:
     reordered = json.dumps(CANONICAL_MANIFEST) + "\n"
     allowlist_unset = CANONICAL_BUNDLE_SCRIPT.replace('"MASTERLY_MODE"', '"MASTERLY_MOED"')
     allowlist_other_app = CANONICAL_BUNDLE_SCRIPT.replace('"MASTERLY_MODE"', '"MASTERLY_NOT_AN_APP"')
+    binding_tf = 'locals {\n  org_binding_setting     = "MASTERLY_ORG_BINDING"\n  org_binding_per_request = "request"\n}\n'
+    binding_manifest = {**CANONICAL_MANIFEST, "organization_binding": {"setting": "MASTERLY_ORG_BINDING", "per_request": "request"}}
+    binding_tf_computed = binding_tf.replace('"MASTERLY_ORG_BINDING"', "upper(var.binding)")
     return [
         ("the canonical tree passes", {}, 0, "every one of the"),
+        (
+            "a declared organization binding is published in the manifest",
+            {"extra_tf": CANONICAL_EXTRA_TF + binding_tf, "manifest": binding_manifest},
+            0,
+            "every one of the",
+        ),
+        (
+            "an organization binding the manifest does not carry fails",
+            {"extra_tf": CANONICAL_EXTRA_TF + binding_tf},
+            1,
+            "organization_binding: committed None",
+        ),
+        (
+            "an organization binding that is not a plain string literal fails",
+            {"extra_tf": CANONICAL_EXTRA_TF + binding_tf_computed, "manifest": binding_manifest},
+            1,
+            "local.org_binding_setting must be a plain string literal",
+        ),
         (
             "a name the module starts setting fails until the manifest is regenerated",
             {"main_tf": main_with_new_name},

@@ -4,8 +4,9 @@
 # per-install vault (RBAC mode, no access policies) and grants the apps identity a custom
 # data-plane role that reads, writes and deletes secrets and nothing more (app_secrets, below),
 # plus key read for the erasure keys of ADR 0081 (the grants below say why those are vault-scoped),
-# a second, audit vault reserved for the audit checkpoint key and head, and a third, delivery
-# vault for delivery-target secrets alone (each with an application release prerequisite below).
+# a second, audit vault reserved for the audit checkpoint key and head, a third, delivery
+# vault for delivery-target secrets alone, and a fourth, erasure vault for the erasure signing
+# key, suppression key and mark alone (each with an application release prerequisite below).
 # The api is flipped to
 # MASTERLY_SECRET_STORE=keyvault and handed the vault URI; auth is the managed identity via
 # AZURE_CLIENT_ID — no secret.
@@ -285,11 +286,16 @@ moved {
 # dedicated vault below (ADR 0033 §10, ADR 0120 §6), where these two roles are granted again, with
 # a getSecret-only head reader role for ca-api, and nothing else is. That boundary protects the
 # audit objects only once an application release reads MASTERLY_AUDIT_KEYVAULT_URL; until then
-# they remain in the main vault under its existing grants. The erasure names still sit in this
-# vault, so here the roles reach every key in it, which holds no keys besides its Environments'
-# signing keys, and the role carries no delete or purge. In mode = "production" purge protection
-# is armed on the vault above as well. Losing a signing key is consequential all the same: see
-# "Erasure keys belong in your secret backup" in the README.
+# they remain in the main vault under its existing grants. The erasure names (each Environment's
+# erasure signing key, suppression key and mark) get a vault of their own the same way (the erasure
+# vault below, ADR 0120's erasure amendment): signing_keys for ca-workers' own identity,
+# signing_key_reader and a getSecret-only erasure secret reader for ca-api's, and nothing else. That
+# boundary protects the erasure objects only once an application release reads
+# MASTERLY_ERASURE_KEYVAULT_URL; until then they sit in this vault, so here the roles below reach
+# every key in it, which holds no keys besides its Environments' signing keys, and the role carries
+# no delete or purge. The grants on this vault stay until a release reads the erasure vault. In
+# mode = "production" purge protection is armed on the vault above as well. Losing a signing key is
+# consequential all the same: see "Erasure keys belong in your secret backup" in the README.
 #
 # Creating either needs Microsoft.Authorization/roleDefinitions/write, as app_secrets does.
 resource "azurerm_role_definition" "signing_key_reader" {
@@ -354,10 +360,12 @@ moved {
   to   = azurerm_role_assignment.kv_signing_key_reader
 }
 
-# Where ca-workers runs as the apps identity (migrations = "start" with database_auth = "entra" on
-# the starter server, workers.tf), that identity also needs the signing keys role, because the
-# workers process creates and signs. ca-workers depends on it, so it exists before ca-workers'
-# update.
+# Where ca-workers runs as the apps identity, that identity also needs the signing keys role,
+# because the workers process creates and signs. With the vault ca-workers now always runs as its
+# own identity (workers.tf, workers_own_identity; migrations = "start" with database_auth = "entra"
+# was the last shape that kept it on the apps identity), so this has no instance; it stays so that
+# an install upgrading from that shape has it removed, and ca-workers depends on it, so Terraform
+# removes it only after ca-workers' update.
 resource "azurerm_role_assignment" "kv_signing_keys" {
   count = var.enable_key_vault && var.enable_workers && !local.workers_own_identity ? 1 : 0
 
@@ -544,7 +552,7 @@ resource "azurerm_role_definition" "audit_head_reader" {
 }
 
 # ca-api's read grants: keys/read and getSecret on the audit vault. The shared-identity signing
-# grant below is the exception when ca-workers also runs as the apps identity.
+# grant below was the exception when ca-workers also ran as the apps identity.
 resource "azurerm_role_assignment" "audit_kv_signing_key_reader" {
   count = var.enable_key_vault ? 1 : 0
 
@@ -562,10 +570,12 @@ resource "azurerm_role_assignment" "audit_kv_head_reader" {
 }
 
 # The core pool's signing keys grant, as on the main vault: the apps identity where ca-workers runs
-# as it, which gives ca-api the five actions on this vault too (the README names that shape), and
-# ca-workers' own identity where it has one. The vault is refused without a workers process
-# (enable_workers' validations), so the checkpoint signer never runs in ca-api's in-process loop,
-# and ca-api's own identity gets no signing grant here unless ca-workers runs as it.
+# as it, which would give ca-api the five actions on this vault too, and ca-workers' own identity
+# where it has one. With the vault ca-workers now always has one, so the apps identity's grant has
+# no instance and stays only so that an upgrade from the last shared shape removes it. The vault is
+# refused without a workers process (enable_workers' validations), so the checkpoint signer never
+# runs in ca-api's in-process loop, and ca-api's own identity gets no signing grant here unless
+# ca-workers runs as it.
 resource "azurerm_role_assignment" "audit_kv_signing_keys" {
   count = var.enable_key_vault && var.enable_workers && !local.workers_own_identity ? 1 : 0
 
@@ -700,10 +710,12 @@ resource "azurerm_role_assignment" "delivery_kv_writer" {
   principal_id       = module.apps_identity.principal_id
 }
 
-# Where delivery jobs run as the apps identity: ca-workers on the shared identity (migrations =
-# "start" with database_auth = "entra" on the starter server, workers.tf, workers_own_identity).
-# With the vault on, a workers process always runs (enable_workers' validations), and
-# enable_workers and worker_pools are exclusive.
+# Where delivery jobs run as the apps identity: ca-workers on the shared identity (workers.tf,
+# workers_own_identity). With the vault on, a workers process always runs (enable_workers'
+# validations), enable_workers and worker_pools are exclusive, and ca-workers now always runs as
+# its own identity (migrations = "start" with database_auth = "entra" was the last shape that kept
+# it on the apps identity), so this has no instance; it stays so that an install upgrading from
+# that shape has it removed after ca-workers' update, which depends on it.
 resource "azurerm_role_assignment" "delivery_kv_reader" {
   count = var.enable_key_vault && !local.workers_own_identity && !local.worker_pools_enabled ? 1 : 0
 
@@ -742,6 +754,129 @@ resource "azurerm_private_endpoint" "key_vault_delivery" {
 
   private_dns_zone_group {
     name                 = "key-vault-delivery"
+    private_dns_zone_ids = [local.key_vault_dns_zone_id]
+  }
+
+  tags = local.tags
+}
+
+# --- The erasure vault: the erasure names alone (ADR 0120 §6, erasure amendment) ----------------
+#
+# A fourth vault reserved for the erasure names of ADR 0081: per Environment, the erasure signing
+# key, the suppression key and the mark. ADR 0120's erasure amendment lets an erasure grant reach
+# those names only, and an Azure role assignment cannot be scoped to a key or secret that does not
+# exist yet, so the grants here are vault-scoped on a vault that holds erasure objects alone. The
+# protection takes effect only once an application release reads MASTERLY_ERASURE_KEYVAULT_URL and
+# moves the erasure names here. Until then they remain in the main vault under its existing grants
+# (above), which stay until that release. This module provisions the boundary and passes the URL;
+# application support is a separate release prerequisite.
+#
+# Three grants, by role and principal, and no others:
+#
+#   signing_keys          ca-workers' own identity (workers.tf, workers_own_identity), which runs
+#                         the erasure job: create, read and sign keys; get and set secrets. With the
+#                         vault on, ca-workers always runs as its own identity, and the vault is
+#                         refused without a workers process (enable_workers' validations), so
+#                         ca-api's identity never holds this role here. No condition: the vault
+#                         holds no install-* names.
+#   signing_key_reader    ca-api's identity: keys/read, a key's properties and public half.
+#   erasure_secret_reader ca-api's identity: getSecret alone, the suppression key and the mark.
+#
+# With worker pools in place of ca-workers, no pool is granted on this vault yet: the core pool's
+# grant comes in a later release. No built-in role is granted, so no principal gets delete, purge,
+# backup or restore on this vault through these grants. Terraform writes no data-plane object here,
+# so the deployer and the planner get no grant on it. Its posture is the audit vault's: RBAC, the
+# same soft-delete retention, purge protection and a private endpoint in production, public with an
+# outbound allowlist entry in demo, and key_vault_deployer_ip_rules never applies.
+resource "azurerm_key_vault" "erasure" {
+  count = var.enable_key_vault ? 1 : 0
+
+  # 4 + 13 + 1 + 6 = 24, as the audit vault's, and never the main, audit or delivery vault's name. A
+  # cut that ends in a hyphen loses it: Azure refuses two hyphens in a row in a vault name.
+  name                = "kve-${replace(substr(var.name_prefix, 0, 13), "/-+$/", "")}-${random_string.install.result}"
+  resource_group_name = azurerm_resource_group.data.name
+  location            = var.location
+  tenant_id           = data.azurerm_client_config.current.tenant_id
+  sku_name            = "standard"
+
+  rbac_authorization_enabled = true
+
+  soft_delete_retention_days = var.key_vault_soft_delete_retention_days
+  purge_protection_enabled   = var.mode == "production"
+
+  public_network_access_enabled = local.key_vault_public
+
+  network_acls {
+    bypass         = "AzureServices"
+    default_action = local.key_vault_public ? "Allow" : "Deny"
+    ip_rules       = []
+  }
+
+  tags = local.tags
+}
+
+# The erasure secret reader permits only getSecret, defined like audit_head_reader.
+resource "azurerm_role_definition" "erasure_secret_reader" {
+  count = var.enable_key_vault ? 1 : 0
+
+  name        = "Masterly erasure secret reader (${var.name_prefix}-${random_string.install.result})"
+  scope       = azurerm_resource_group.data.id
+  description = "Read the secrets in the Masterly install's erasure Key Vault: the erasure suppression key and mark. No write, list, delete, purge, backup, restore or recover."
+
+  permissions {
+    actions = []
+    data_actions = [
+      "Microsoft.KeyVault/vaults/secrets/getSecret/action",
+    ]
+  }
+
+  assignable_scopes = [azurerm_resource_group.data.id]
+}
+
+resource "azurerm_role_assignment" "erasure_kv_signing_key_reader" {
+  count = var.enable_key_vault ? 1 : 0
+
+  scope              = azurerm_key_vault.erasure[0].id
+  role_definition_id = azurerm_role_definition.signing_key_reader[0].role_definition_resource_id
+  principal_id       = module.apps_identity.principal_id
+}
+
+resource "azurerm_role_assignment" "erasure_kv_secret_reader" {
+  count = var.enable_key_vault ? 1 : 0
+
+  scope              = azurerm_key_vault.erasure[0].id
+  role_definition_id = azurerm_role_definition.erasure_secret_reader[0].role_definition_resource_id
+  principal_id       = module.apps_identity.principal_id
+}
+
+resource "azurerm_role_assignment" "erasure_kv_signing_keys_workers" {
+  count = local.workers_own_identity && var.enable_key_vault ? 1 : 0
+
+  scope              = azurerm_key_vault.erasure[0].id
+  role_definition_id = azurerm_role_definition.signing_keys[0].role_definition_resource_id
+  principal_id       = module.workers_identity[0].principal_id
+}
+
+# Its private endpoint, beside the other vaults' on the private endpoints subnet, in the same
+# privatelink zone (the module's or the injected one). The front subnet's NSG exception names the
+# main vault's endpoint alone, so ca-frontend has no route to this one.
+resource "azurerm_private_endpoint" "key_vault_erasure" {
+  count = local.key_vault_private_endpoint ? 1 : 0
+
+  name                = "pe-${var.name_prefix}-kv-erasure"
+  resource_group_name = azurerm_resource_group.data.name
+  location            = var.location
+  subnet_id           = local.private_endpoints_subnet_id
+
+  private_service_connection {
+    name                           = "psc-${var.name_prefix}-kv-erasure"
+    private_connection_resource_id = azurerm_key_vault.erasure[0].id
+    subresource_names              = ["vault"]
+    is_manual_connection           = false
+  }
+
+  private_dns_zone_group {
+    name                 = "key-vault-erasure"
     private_dns_zone_ids = [local.key_vault_dns_zone_id]
   }
 
@@ -1172,14 +1307,16 @@ locals {
 locals {
   # Merged into the api's env in main.tf. AZURE_CLIENT_ID resolves the user-assigned
   # identity for DefaultAzureCredential (same key/value the servicebus binding sets —
-  # merge-safe). ca-workers' env and the pools' are the api's, so they get the audit and delivery
-  # vaults' URLs; ca-frontend's env and caj-migrate's (migrate.tf) never merge this map. A URL is
-  # not a grant: the core pool carries the delivery URL but holds no role on that vault.
+  # merge-safe). ca-workers' env and the pools' are the api's, so they get the audit, delivery and
+  # erasure vaults' URLs; ca-frontend's env and caj-migrate's (migrate.tf) never merge this map. A
+  # URL is not a grant: the core pool carries the delivery URL but holds no role on that vault, and
+  # no pool holds a role on the erasure vault yet.
   keyvault_env = var.enable_key_vault ? {
     MASTERLY_SECRET_STORE          = "keyvault"
     MASTERLY_KEYVAULT_URL          = azurerm_key_vault.this[0].vault_uri
     MASTERLY_AUDIT_KEYVAULT_URL    = azurerm_key_vault.audit[0].vault_uri
     MASTERLY_DELIVERY_KEYVAULT_URL = azurerm_key_vault.delivery[0].vault_uri
+    MASTERLY_ERASURE_KEYVAULT_URL  = azurerm_key_vault.erasure[0].vault_uri
     AZURE_CLIENT_ID                = module.apps_identity.client_id
   } : {}
 }
@@ -1202,6 +1339,11 @@ output "audit_key_vault_uri" {
 output "delivery_key_vault_uri" {
   value       = var.enable_key_vault ? azurerm_key_vault.delivery[0].vault_uri : null
   description = "URI of the install's delivery Key Vault, reserved for delivery-target secrets (ADR 0120 §6): ca-api's identity may write and delete there, and only the identities that run delivery jobs may read. Set on ca-api, ca-workers and the worker pools as MASTERLY_DELIVERY_KEYVAULT_URL; application use requires a release that reads this variable. Null when enable_key_vault is off."
+}
+
+output "erasure_key_vault_uri" {
+  value       = var.enable_key_vault ? azurerm_key_vault.erasure[0].vault_uri : null
+  description = "URI of the install's erasure Key Vault, reserved for the erasure signing keys, suppression keys and marks (ADR 0081, ADR 0120's erasure amendment): ca-workers' identity may create, read and sign keys and get and set secrets there, and ca-api's identity may read a key's public half and get a secret. Set on ca-api, ca-workers and the worker pools as MASTERLY_ERASURE_KEYVAULT_URL; application use requires a release that reads this variable. Null when enable_key_vault is off."
 }
 
 # The posture, assertable. Never the material: these are names and a count.

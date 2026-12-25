@@ -701,6 +701,7 @@ run "ca_bundle_is_absent_by_default" {
 
   variables {
     ingress_allowed_cidrs = ["203.0.113.7/32"]
+    enable_workers        = true
   }
 
   assert {
@@ -711,6 +712,11 @@ run "ca_bundle_is_absent_by_default" {
   assert {
     condition     = length(module.api.secret_file_mounts) == 0
     error_message = "The default must not put a CA bundle mount on ca-api."
+  }
+
+  assert {
+    condition     = length(module.api.init_containers) == 0 && length(module.workers[0].init_containers) == 0
+    error_message = "ca_bundle_pem unset must plan no init container on ca-api or ca-workers."
   }
 }
 
@@ -797,6 +803,16 @@ run "ca_bundle_reaches_the_backend_apps" {
       c.cpu == 0.25 && c.memory == "0.5Gi"
     ]) && length(module.api.init_containers) == 1 && length(module.workers[0].init_containers) == 1
     error_message = "Each CA bundle init container on ca-api and ca-workers must set cpu 0.25 and memory 0.5Gi: with none, the provider sends cpu 0 and Azure refuses the app."
+  }
+
+  # The whole command: owner-only mode, image roots before the bundle, and one fixed line to
+  # stdout, chained with && so it appears only when the file was written.
+  assert {
+    condition = alltrue([
+      for c in concat(module.api.init_containers, module.workers[0].init_containers) :
+      c.command == tolist(["/bin/sh", "-c", "umask 077 && cat /etc/ssl/certs/ca-certificates.crt > \"/mnt/secrets/ca-bundle/ca-bundle.pem\" && printf '%s\n' \"$MASTERLY_FILE_CONTENT\" >> \"/mnt/secrets/ca-bundle/ca-bundle.pem\" && printf '%s\n' \"ca-bundle-init: wrote /mnt/secrets/ca-bundle/ca-bundle.pem\""])
+    ])
+    error_message = "The ca-bundle-init command on ca-api and ca-workers must write the bundle and then one fixed line to stdout, never the content."
   }
 
   # And not the frontend, which makes none of these connections and reads no such setting.

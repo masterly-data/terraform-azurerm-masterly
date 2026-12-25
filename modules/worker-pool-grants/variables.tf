@@ -112,6 +112,18 @@ variable "service_bus_queue_id" {
   description = "Resource id of the pool's own Service Bus queue (masterly-jobs-<pool>-continuous_worker), the scope of Data Receiver and Data Owner. Read only with service_bus."
 }
 
+variable "run_to_completion" {
+  type        = bool
+  default     = false
+  description = "Grant Azure Service Bus Data Receiver and Data Owner on run_to_completion_queue_id too, the pool's run_to_completion queue, for the pool's run_to_completion job. Read only with service_bus; the root sets it when the pool's run_to_completion is set on the Service Bus binding."
+}
+
+variable "run_to_completion_queue_id" {
+  type        = string
+  default     = null
+  description = "Resource id of the pool's run_to_completion queue (masterly-jobs-<pool>-run_to_completion), the scope of that pair. Read only with run_to_completion."
+}
+
 variable "managed_redis" {
   type        = bool
   description = "Assign the Azure Managed Redis access policy: redis_auth = \"entra\" on the managed offering."

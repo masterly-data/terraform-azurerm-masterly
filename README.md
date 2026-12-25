@@ -91,8 +91,8 @@ module "masterly" {
   initial_owner_email = "mdm-owner@acme.example" # one-shot Owner bootstrap on first OIDC sign-in
   # The pair this module version was released against, from MANIFEST.json. Versioning names
   # the oldest image each app can run on, and the tags that have no published image.
-  api_image           = "masterly.azurecr.io/release/api:v0.147.0"
-  frontend_image      = "masterly.azurecr.io/release/frontend:v0.154.0"
+  api_image           = "masterly.azurecr.io/release/api:v0.149.0"
+  frontend_image      = "masterly.azurecr.io/release/frontend:v0.156.0"
 
   # Durable seams (required for production): sealed secrets + multi-replica sessions +
   # the dedicated pipeline workers.
@@ -214,7 +214,8 @@ runs as (`workers` is null unless `ca-workers` runs as its own), and `worker_poo
 a configuration of your own that writes secrets into the vault or peers a hub to the install.
 All three carry identifiers only. Each role runs as its own identity (ADR 0120 §6):
 `ca-api` as `id-<prefix>-apps`, `ca-frontend` as `id-<prefix>-frontend`, `ca-workers` as
-`id-<prefix>-workers` (except with `migrations = "start"` on `database_auth = "entra"`), and with
+`id-<prefix>-workers` (except on an install without the Key Vault whose out-of-band pull grant
+would have to reach it first), and with
 `migrations = "job"` the migrate job as `id-<prefix>-migrate` (see
 [docs/identity.md](docs/identity.md#workload-identities-one-per-role-adr-0120-6)), so an out-of-band
 `AcrPull` grant has to reach each of them, unless they all pull as one identity you name in
@@ -350,10 +351,10 @@ check, and a rebuilt app, both go by.
 | `rg-masterly-aca`, `rg-masterly-data` | Customer-naming resource groups (`rg-masterly-<purpose>`) |
 | VNet + runtime subnet (/23, only until `retire_runtime_environment`) + private-endpoints subnet + front, app and workers environment subnets | The install's network; ACA is VNet-integrated. A retired install has no runtime subnet, and fits a /24 plus a /28 ([docs/networking.md](docs/networking.md#a-24-and-a-28)). The environment subnets (ADR 0120) are each filtered by their own network security group; see [docs/networking.md](docs/networking.md#the-environment-subnets) |
 | Log Analytics + ACA environment (`aca-masterly`) | The runtime |
-| `id-masterly-apps` UAMI (+ optional AcrPull) | **`ca-api`'s identity** (ADR 0120 §6; the name predates the split). Image pull, plus the module's **app secrets role** on the vault (read, write and delete secrets: `getSecret`, `setSecret`, `delete` and `readMetadata`; unlike the built-in Key Vault Secrets Officer it replaces, no purge, backup, restore or recover), the **signing key reader role** on the vault (`keys/read` alone: a signing key's public half, never a signature; see [Erasure keys belong in your secret backup](#erasure-keys-belong-in-your-secret-backup)), on the **audit vault** the signing key reader role and the **audit head reader role** (`getSecret` alone; these grants permit reading keys and secrets, with no signing or writing), Service Bus send, the **email sender role** on the ACS resource (`Masterly email sender (<prefix>-<suffix>)`: read and write on the Communication Service and write on email services, as Microsoft documents for sending with an Entra identity; unlike the built-in Communication and Email Service Owner it replaces, no access keys, key rotation or delete; api v0.138.0 sends invitations and verification codes from `ca-api`), and on `redis_auth = "entra"` the Redis data access policy. **No Key Vault Crypto Officer.** With `migrations = "job"` (what a new production install sets) on the starter server it signs in as the DML-only role `masterly_api` and is **no** Postgres administrator. Only with `migrations = "start"` and `database_auth = "entra"` on the starter server is it the server's Entra administrator, and does `ca-workers` run as it too, with the signing keys role (on both vaults), Service Bus receive and the jobs queue's Data Owner. That shared identity is **the audit vault's residual**: there `ca-api` holds the signing keys role's five actions on the audit vault too, granting it key-signing and secret-write permissions there. Audit protection also requires an application release that reads `MASTERLY_AUDIT_KEYVAULT_URL`; until then the key and head remain in the main vault under its existing grants. See [Audit checkpoint vault](#audit-checkpoint-vault). See [docs/identity.md](docs/identity.md#workload-identities-one-per-role-adr-0120-6). Later install identity work (ADR 0020) |
+| `id-masterly-apps` UAMI (+ optional AcrPull) | **`ca-api`'s identity** (ADR 0120 §6; the name predates the split). Image pull, plus the module's **app secrets role** on the vault (read, write and delete secrets: `getSecret`, `setSecret`, `delete` and `readMetadata`; unlike the built-in Key Vault Secrets Officer it replaces, no purge, backup, restore or recover), the **signing key reader role** on the vault (`keys/read` alone: a signing key's public half, never a signature; see [Erasure keys belong in your secret backup](#erasure-keys-belong-in-your-secret-backup)), on the **audit vault** the signing key reader role and the **audit head reader role** (`getSecret` alone; these grants permit reading keys and secrets, with no signing or writing), Service Bus send, the **email sender role** on the ACS resource (`Masterly email sender (<prefix>-<suffix>)`: read and write on the Communication Service and write on email services, as Microsoft documents for sending with an Entra identity; unlike the built-in Communication and Email Service Owner it replaces, no access keys, key rotation or delete; api v0.138.0 sends invitations and verification codes from `ca-api`), and on `redis_auth = "entra"` the Redis data access policy. **No Key Vault Crypto Officer.** With `migrations = "job"` (what a new production install sets) on the starter server it signs in as the DML-only role `masterly_api` and is **no** Postgres administrator. Only with `migrations = "start"` and `database_auth = "entra"` on the starter server is it the server's Entra administrator; `ca-workers` runs as its own identity there too, and signs in as `masterly_workers`, the DML-only role `ca-api` creates at start. `ca-workers` runs as this identity only on an install without the vault whose `acr_id` is null and whose apps pull from a registry as their identities, and it then also holds Service Bus receive and the jobs queue's Data Owner. With the vault the two never share an identity, so `ca-api` holds no signing keys role on any of these vaults. Audit protection also requires an application release that reads `MASTERLY_AUDIT_KEYVAULT_URL`; until then the key and head remain in the main vault under its existing grants. See [Audit checkpoint vault](#audit-checkpoint-vault). On the **erasure vault** it holds the signing key reader role and the **erasure secret reader role** (`getSecret` alone), again no signing or writing; that boundary protects the erasure names only once an application release reads `MASTERLY_ERASURE_KEYVAULT_URL`. See [Erasure vault](#erasure-vault). See [docs/identity.md](docs/identity.md#workload-identities-one-per-role-adr-0120-6). Later install identity work (ADR 0020) |
 | `id-masterly-frontend` UAMI (+ optional AcrPull) | The **frontend's** identity. Image pull, plus, with `enable_key_vault`, **Key Vault Secrets User** (read) on each of its own secrets only — the BFF shared secret, and the registry password and OIDC client secret when set — never on the vault, and nothing else: `ca-frontend` is the only internet-facing app, so it does not carry the backend's grants |
 | `id-masterly-migrate` UAMI (+ optional AcrPull) — **only with `migrations = "job"`, which a new install in `mode = "production"` sets** | The **migrate job's** identity (`caj-migrate`), attached to no Container App. Image pull, plus **Key Vault Secrets User** on each of its vault-backed secrets and the per-Environment BYO-DB DSN secrets explicitly named in `migrate_byo_database_secret_names`; no vault copy or grant for `external_database_admin_url`. On `database_auth = "entra"`, the starter server's **only** Microsoft Entra administrator. No vault-scope, Officer or crypto role, no Service Bus, Redis or ACS. See [The migrate job](docs/data-plane.md#the-migrate-job) |
-| `id-masterly-workers` UAMI (+ optional AcrPull) — **wherever `ca-workers` exists, except `migrations = "start"` with `database_auth = "entra"` on the starter server, and an install without the vault whose `acr_id` is null and whose apps pull from a registry as their identities** | **`ca-workers`' own identity**: it runs, pulls, scales and resolves its Key Vault references as it. With `migrations = "job"` on the starter server it also signs in to Postgres as `masterly_workers` (on `"entra"`, the role the migrate job binds to this identity); elsewhere it reads the shared `database-url`. It holds the backend grants `ca-workers` needs — the app secrets role and the **signing keys role** on the vault, the signing keys role alone on the audit vault (create a signing key that is absent, read it and sign with it, and get and set secrets; no delete, purge, update, import, backup, restore, rotate or recover), AcrPull (through `acr_id`), the email sender role, Service Bus send + receive, Data Owner on the jobs queue when `ca-workers` scales on it, and its own Redis data access policy on `redis_auth = "entra"`. It is no Postgres administrator and holds no Key Vault Crypto Officer. See [docs/identity.md](docs/identity.md#workload-identities-one-per-role-adr-0120-6) and [The migrate job](docs/data-plane.md#the-migrate-job) |
+| `id-masterly-workers` UAMI (+ optional AcrPull) — **wherever `ca-workers` exists, except an install without the vault whose `acr_id` is null and whose apps pull from a registry as their identities** | **`ca-workers`' own identity**: it runs, pulls, scales and resolves its Key Vault references as it. With `migrations = "job"` on the starter server it also signs in to Postgres as `masterly_workers` (on `"entra"`, the role the migrate job binds to this identity), and so it does with `migrations = "start"` on `database_auth = "entra"` there, where `ca-api` creates that role for this identity at start (api v0.147.0 and later); elsewhere it reads the shared `database-url`. It holds the backend grants `ca-workers` needs — the app secrets role and the **signing keys role** on the vault, the signing keys role alone on the audit vault and on the erasure vault (create a signing key that is absent, read it and sign with it, and get and set secrets; no delete, purge, update, import, backup, restore, rotate or recover), AcrPull (through `acr_id`), the email sender role, Service Bus send + receive, Data Owner on the jobs queue when `ca-workers` scales on it, and its own Redis data access policy on `redis_auth = "entra"`. It is no Postgres administrator and holds no Key Vault Crypto Officer. See [docs/identity.md](docs/identity.md#workload-identities-one-per-role-adr-0120-6) and [The migrate job](docs/data-plane.md#the-migrate-job) |
 | `id-masterly-serve` UAMI (+ optional AcrPull) — **only in `mode = "production"`** | **`ca-serve`'s identity** (ADR 0120 §6), created ahead of the app: `ca-serve` is the only app that runs as it. It holds AcrPull (through `acr_id`, in an identity mode without `registry_identity_id`) or, in the token mode with `ca-serve` created, read of the `registry-password` secret alone; with `migrations = "job"` on the starter server, read of `ca-serve`'s two database URL secrets alone, and on `database_auth = "entra"` the read-only database role `masterly_serve`; nothing else: no queue, other secret or key rights and no write to served data. With `migrations = "job"` on the starter server and `database_auth = "entra"`, `id-masterly-serve-audit` is created for `ca-serve`'s audit role, `masterly_serve_audit`, and holds no Azure role. See [docs/identity.md](docs/identity.md#workload-identities-one-per-role-adr-0120-6) |
 | `caj-migrate` Container Apps job — **only with `migrations = "job"`** | Schema migrations and new Environments' databases (ADR 0120): `python -m masterly_app.apps.migrate` on the api image, no ingress, on `migrate_job_schedule`, once at install, and from your CD before each release rolls the apps |
 | Postgres Flexible Server (`psql-masterly-<suffix>`) — **starter data plane, skipped on BYO-DB** | Private-endpoint-only; per-Environment databases are created on it by the api |
@@ -857,6 +858,10 @@ Because it is on the environment, it covers `ca-api`, `ca-frontend`, `ca-workers
 later. It is created in every mode, whatever `enable_diagnostics` says: the diagnostic bundle
 reads these logs on any install.
 
+With `ca_bundle_pem` set, `ca-bundle-init` writes one line per replica start to
+`ContainerAppConsoleLogs`, `ca-bundle-init: wrote <path>`, once the file is written. The line
+never holds the certificate content.
+
 Installs created by an earlier version of the module have their older lines in the legacy
 custom tables `ContainerAppConsoleLogs_CL` and `ContainerAppSystemLogs_CL`, which get no new rows
 after the apply that moves the environment. The `api-latency` and `app-not-ready` alerts and the
@@ -1317,6 +1322,13 @@ after the apply — an Azure role assignment cannot name a key that does not exi
 Vault's conditions do not cover keys. `keyvault.tf` carries the same reasoning beside the
 resources.
 
+The module also provisions an **erasure vault**, `kve-<prefix>-<suffix>`, for these keys and the
+mark alone (see "Erasure vault" below). Once an application release reads
+`MASTERLY_ERASURE_KEYVAULT_URL` and moves the erasure names there, the signing keys, suppression
+keys and marks live in the erasure vault instead: back that vault up the same way, with the same
+care, and plan its restore destination too. Moving the keys and secrets of an existing install is
+a step for whoever operates it, not something Terraform does.
+
 ### Audit checkpoint vault
 
 The module provisions a dedicated **audit vault** for the audit checkpoint signing key
@@ -1333,13 +1345,13 @@ On the audit vault the core worker pool's identity holds `Masterly signing keys`
 on their own identity, `ca-api`'s identity holds only `keys/read` and `getSecret`, and nothing else
 in the install has a role on it. Once a supporting application release uses this vault, these
 grants prevent a compromised `ca-api` from signing a checkpoint or overwriting the head there.
-The residual: with `enable_workers = true` and
-`ca-workers` running as the apps identity (`migrations = "start"` with `database_auth = "entra"` on
-the starter server), that one identity is `ca-api`'s too, so `ca-api` holds the five actions on the
-audit vault. With `enable_workers = false` the vault needs the worker pools (the plan refuses it
+With `enable_workers = true`, `ca-workers` always runs as its own identity on an install with the
+vault, `migrations = "start"` with `database_auth = "entra"` on the starter server included, so
+`ca-api` never holds the five actions on the audit vault. With `enable_workers = false` the vault needs the worker pools (the plan refuses it
 without a workers process), and only the core pool's identity gets the signing keys role.
-The erasure keys still sit in the main vault, where the two roles above remain vault-wide. Back up
-the audit vault as you back up the main one. In `mode = "production"` each vault's purge protection
+The erasure keys sit in the main vault, where the two roles above remain vault-wide, until an
+application release reads the erasure vault (below). Back up the audit vault as you back up the
+main one. In `mode = "production"` each vault's purge protection
 means a key deleted in error stays recoverable for the soft-delete window and cannot be purged at
 all.
 
@@ -1358,6 +1370,50 @@ the main vault under its existing grants.
 Only the identity that runs delivery jobs reads (`getSecret`): the integration pool with
 `worker_pools`, and the core pool holds nothing there. See
 [docs/identity.md](docs/identity.md), "Delivery target vault".
+
+### Erasure vault
+
+The module provisions a dedicated **erasure vault**, `kve-<prefix>-<suffix>`, for the erasure names
+of ADR 0081 alone: per Environment, the erasure signing key, the suppression key and the mark. It
+is the infrastructure portion of ADR 0120's erasure amendment, which lets an erasure grant reach
+those names only. An Azure role assignment cannot name a key or secret that does not exist yet, so
+the grants are vault-scoped on a vault that holds erasure objects alone. The vault has the audit
+vault's posture: RBAC, the main vault's soft-delete retention, and in `mode = "production"` purge
+protection and a private endpoint in the main vault's privatelink zone, with no public endpoint
+whatever `key_vault_deployer_ip_rules` says. Outside production it is public, and `ca-api` and
+`ca-workers` get an outbound allowlist entry for it. It sets the URI on `ca-api`, `ca-workers` and
+the worker pools as `MASTERLY_ERASURE_KEYVAULT_URL` and publishes the output
+`erasure_key_vault_uri`.
+
+The protection takes effect only once an application release reads `MASTERLY_ERASURE_KEYVAULT_URL`
+and moves the erasure names there. Until then, the erasure names remain in the main vault under its
+existing grants. The module change alone does not move them or remove the main vault's signing
+grants; moving the keys and secrets of a live install is a step for whoever operates it.
+Application support is a separate release prerequisite; no supporting image is included here.
+
+Three grants, and no others:
+
+- `ca-workers`' own identity holds `Masterly signing keys` (create, read and sign keys; get and set
+  secrets), for the erasure job. Whoever holds it there can sign an erasure listing, replace the
+  suppression key or move the mark, so it is never `ca-api`'s: with the vault, `ca-workers` always
+  runs as its own identity, and with `enable_workers = false` and no `worker_pools` the plan refuses
+  the vault, so the erasure loop never runs in `ca-api` with this vault.
+- `ca-api`'s identity holds `Masterly signing key reader` (`keys/read`, a key's public half) and
+  `Masterly erasure secret reader` (`getSecret` alone, the suppression key and the mark), a role
+  defined per install, assignable only in the data resource group.
+- No built-in role, no other identity (`ca-frontend`, `ca-serve`, `ca-edge`, `caj-migrate`, the
+  deployer, `key_vault_secret_operator_object_ids` or `key_vault_secret_reader_object_ids`), and so
+  nothing with delete, purge, backup or restore. Terraform writes no key or secret there.
+
+With `worker_pools` in place of `ca-workers`, no identity holds `Masterly signing keys` on the
+erasure vault in this release: the core pool's grant there comes in a later release, so an install
+on worker pools must not move its erasure names to this vault before then.
+
+Creating the vault needs `Microsoft.Authorization/roleDefinitions/write` for the new role, as the
+app secrets role does. In `mode = "production"` purge protection is **irreversible**: the vault, and
+a key or secret deleted from it, cannot be purged before the soft-delete retention window ends, so
+the vault's name stays taken for that window even after a destroy. Back the vault up as the backup
+note above says. See [docs/identity.md](docs/identity.md), "Erasure vault".
 
 ## Rotating the session secret
 
@@ -1514,7 +1570,7 @@ manifest rather than copying out of this table — the table itself is generated
 <!-- release-manifest:begin -->
 | Module version | `api_image` | `frontend_image` | Released |
 |---|---|---|---|
-| `0.28.0` | `masterly.azurecr.io/release/api:v0.147.0` | `masterly.azurecr.io/release/frontend:v0.154.0` | 2026-12-16 |
+| `0.28.0` | `masterly.azurecr.io/release/api:v0.149.0` | `masterly.azurecr.io/release/frontend:v0.156.0` | 2026-12-21 |
 | `0.27.0` | `masterly.azurecr.io/release/api:v0.143.0` | `masterly.azurecr.io/release/frontend:v0.151.0` | 2026-12-02 |
 | `0.26.0` | `masterly.azurecr.io/release/api:v0.138.0` | `masterly.azurecr.io/release/frontend:v0.146.0` | 2026-11-23 |
 | `0.25.0` | `masterly.azurecr.io/release/api:v0.138.0` | `masterly.azurecr.io/release/frontend:v0.146.0` | 2026-11-20 |
@@ -1546,6 +1602,7 @@ manifest's `image_floors`:
 - An `api` image older than `v0.132.2` registers no job handlers on ca-workers, so the pipeline is silently inert.
 - The `api` tags `v0.133.9`, `v0.133.10`, `v0.133.11`, `v0.133.12` have no published image.
 - A `frontend` image older than `v0.138.2` leaves a fresh install unable to create its first Environment.
+- The `frontend` tag `v0.155.0` has no published image.
 <!-- release-manifest:floors:end -->
 
 If you are reading the manifest from a program rather than from this page,
