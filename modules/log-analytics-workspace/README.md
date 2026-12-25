@@ -5,7 +5,9 @@ Standard `PerGB2018` Log Analytics workspace that accepts Microsoft Entra ID onl
 workspace receives its data through diagnostic settings, such as the one the root module puts on
 the `aca-env-consumption` environment (container logs). Whether it answers queries over the
 public network is an input. The `AZKVAuditLogs` table (Key Vault audit events) carries its own
-retention; every other table follows the workspace's.
+retention; every other table follows the workspace's. The workspace's default data collection rule
+(`data_collection_rule_id`, its transformation rule) is ignored: a rule needs the workspace's ID
+first, so the caller links it, and the module neither sets nor clears it.
 
 ## Inputs
 
