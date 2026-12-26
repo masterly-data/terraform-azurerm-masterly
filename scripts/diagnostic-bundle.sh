@@ -32,12 +32,14 @@
 #   The app queries (q1..q3, q5) export lines the apps already redact at the formatter —
 #   identifiers, counts and durations — and q7 summarises the vault's audit log (AZKVAuditLogs)
 #   to operation names, result codes and counts. logs/q6-postgres-logs.json is a different
-#   thing: it is the starter Postgres server's OWN log stream (AzureDiagnostics /
-#   PostgreSQLLogs), which no Masterly formatter touches. A failing statement is logged with
-#   its text, and a statement carrying a literal value carries it there. The module sets the
-#   server to TERSE errors with no bound parameter values, but a server that has not had that
-#   applied, or has had it changed, also puts a constraint violation's conflicting values on a
-#   DETAIL: line — so q6 CAN echo attribute values from your data. logs/q4-request-trace.json
+#   thing: it is the starter Postgres server's OWN log stream (PGSQLServerLogs, and
+#   AzureDiagnostics for rows from before the log moved), which no Masterly formatter touches.
+#   q6 takes the time, the server's name and the message, never the columns that carry a
+#   constraint violation's values. But the message is the server's own text: a failing
+#   statement is logged with its text, and a statement carrying a literal value carries it
+#   there; and a server that is not set to TERSE errors, because the module's setting has not
+#   been applied or has been changed, also puts a violation's conflicting values on a DETAIL:
+#   line in it — so q6 CAN echo attribute values from your data. logs/q4-request-trace.json
 #   projects an exception string, which carries the same text when the error came from the
 #   database.
 #   The script flags those files by name at the end of the run and in manifest.json, and asks
@@ -506,11 +508,24 @@ $SYSTEM_LOGS"'
 | project TimeGenerated, ContainerAppName_s, RevisionName_s, Log_s
 | order by TimeGenerated desc'
 
+# The server's log is in the resource-specific PGSQLServerLogs table; rows from before the log
+# moved there are in AzureDiagnostics until the workspace's retention removes them. One union, on
+# the pattern of q1..q5 above. Three columns only: the ones that carry the values of a constraint
+# violation are never named here. AzureDiagnostics is shared, so it can exist without the
+# Postgres columns; column_ifexists keeps the query valid then. Resource is the server's name in
+# upper case in the old rows, and is derived in the same form for the new ones.
 if [[ -n "$POSTGRES_NAME" ]]; then
   kql "logs:q6-postgres-logs" "$BUNDLE/logs/q6-postgres-logs.json" "$SINCE" '
-AzureDiagnostics
-| where Category == "PostgreSQLLogs"
-| where column_ifexists("LogicalServerName_s", "") == "'"$POSTGRES_NAME"'"
+union isfuzzy=true
+  (datatable(TimeGenerated:datetime, Resource:string, Message:string)[]),
+  (PGSQLServerLogs
+   | where _ResourceId endswith "/flexibleServers/'"$POSTGRES_NAME"'"
+   | project TimeGenerated, Resource = toupper(extract("[^/]+$", 0, _ResourceId)), Message),
+  (AzureDiagnostics
+   | where Category == "PostgreSQLLogs"
+   | where column_ifexists("LogicalServerName_s", "") == "'"$POSTGRES_NAME"'"
+   | project TimeGenerated, Resource = column_ifexists("Resource", ""),
+             Message = column_ifexists("Message", ""))
 | project TimeGenerated, Resource, Message
 | order by TimeGenerated desc'
 else
@@ -560,8 +575,9 @@ fi
 
 # --- 5b. Statement-echo review flag -------------------------------------------------------
 # The one place this bundle can carry your data is a log line that echoes a statement: the
-# starter Postgres server logs a failing statement's text at its own defaults, and a
-# constraint violation puts the conflicting values on the DETAIL: line. That reaches
+# starter Postgres server logs a failing statement's text at its own defaults, and a server
+# that is not set to TERSE errors puts a constraint violation's conflicting values on a DETAIL:
+# line of the same message. That reaches
 # logs/q6-postgres-logs.json verbatim, and reaches logs/q4-request-trace.json when the same
 # error arrives as a Python exception string. No allow-list can see it — an attribute value
 # has no shape to match on — so the honest answer is to NAME THE FILES and make "read it
@@ -686,7 +702,7 @@ jq -n \
     record_data: {
       guaranteed_absent_in: "the log lines the applications themselves write (logs/q1, q2, q3, q5), redacted at the formatter to identifiers, counts and durations; the vault audit summary (logs/q7), which projects operation names, result codes and counts only; plus every file this script builds from Azure Resource Manager or /v1/ops/metrics",
       not_guaranteed_in: $not_guaranteed,
-      why: "q6 is the log stream of the Postgres server itself, which no Masterly formatter touches: a failing statement is logged with its text, which carries any literal value in it, and a server not set to TERSE errors also carries the conflicting values of a constraint violation on its DETAIL: line. q4 projects an exception string, which carries the same text when the error came from the database.",
+      why: "q6 is the log stream of the Postgres server itself, which no Masterly formatter touches. It holds the time, the server name and the message, not the columns that carry the values of a constraint violation, but the message is not redacted: a failing statement is logged with its text, which carries any literal value in it, and a server not set to TERSE errors also carries the conflicting values of a constraint violation on a DETAIL: line in the message. q4 projects an exception string, which carries the same text when the error came from the database.",
       needs_line_by_line_review: $review,
       statement_text_found_in: $matched,
       what_to_do: "Read the files listed in needs_line_by_line_review before sending this bundle: every collected file from not_guaranteed_in is on that list, whether or not the script found statement text in it, because an attribute value has no shape a scan can rule out. statement_text_found_in is the subset where it did find some. Delete any line you are not willing to send, and say in your message that you did."
@@ -718,9 +734,10 @@ What is here
                               WARNING lines from ca-frontend, so a ca-frontend row counts warnings
                            q4 request trace (ca-api, ca-workers; only with --request-id)
                            q5 revision failures (ca-api, ca-workers, ca-frontend)
-                           q6 the starter server's Postgres logs (absent on BYO-DB)
-                           q1..q5 read both the legacy and the resource-specific Container Apps
-                           log tables, and keep the legacy column names in both cases
+                           q6 the starter server's Postgres logs (absent on BYO-DB), from
+                              PGSQLServerLogs and, for older rows, AzureDiagnostics
+                           q1..q5 read the resource-specific Container Apps log tables only, and
+                           keep the legacy column names
   logs/q7-key-vault-failures.json
                            the vault's failed operations from AZKVAuditLogs, by operation
                            and result code (absent without a vault)
@@ -737,9 +754,11 @@ Record data — what is guaranteed, and where it is not
   names, result codes and counts. Those carry no attribute values.
 
   logs/q6-postgres-logs.json is NOT one of those. It is the starter Postgres server's own
-  log stream, which no Masterly formatter touches: a failing statement is logged with its
-  text, which carries any literal value in it, and a server not set to TERSE errors also
-  puts a constraint violation's conflicting values on a DETAIL: line.
+  log stream, which no Masterly formatter touches. It holds the time, the server's name and
+  the message, not the columns that carry a constraint violation's values. The message is not
+  redacted: a failing statement is logged with its text, which carries any literal value in
+  it, and a server not set to TERSE errors also puts a violation's conflicting values on a
+  DETAIL: line there.
   logs/q4-request-trace.json projects an exception string, which carries the
   same text when the error came from the database. Either file CAN therefore contain values
   from your own records. They are kept because the failing statement is often the whole

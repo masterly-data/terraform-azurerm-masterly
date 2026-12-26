@@ -876,14 +876,16 @@ check "enterprise_production_without_postgres_ha" {
   }
 }
 
-# What the server's own error log may carry (ADR 0080, amendment of 2026-09-10). That log
+# What the server writes to its own error log (ADR 0080, amendment of 2026-09-10). That log
 # reaches the install's workspace through the diagnostic setting in diagnostics.tf, and from
 # there the diagnostic bundle, so it should say what failed without repeating the values
 # involved:
 #
-#   * log_error_verbosity = TERSE drops the DETAIL:, HINT: and CONTEXT: lines. DETAIL: is where
-#     a unique or foreign-key violation prints the conflicting key values, and a check or
-#     not-null violation the whole failing row.
+#   * log_error_verbosity = TERSE drops the DETAIL:, HINT: and CONTEXT: lines from the log's
+#     text. DETAIL: is where a unique or foreign-key violation prints the conflicting key values,
+#     and a check or not-null violation the whole failing row. TERSE does not keep those values
+#     out of the workspace: Azure sends them there in columns of their own (Detail, DetailLog and
+#     Context). What empties those columns is the workspace transformation rule in diagnostics.tf.
 #   * log_parameter_max_length_on_error = 0 keeps a failing statement's bound parameter values
 #     out of the log.
 #   * log_parameter_max_length = 0 does the same for any statement logged for another reason,

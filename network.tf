@@ -871,8 +871,9 @@ locals {
   } : {}
 
   # The erasure vault (keyvault.tf) is allowlisted for ca-api and ca-workers alone, as the audit
-  # vault is: they are the only workloads holding a role on it. Application use requires a release
-  # that reads its URL.
+  # vault is. The worker pools hold roles on it too (modules/worker-pool-grants), but no pool has
+  # entries in this map for any destination yet. Application use requires a release that reads its
+  # URL.
   outbound_erasure_key_vault_entries = var.enable_key_vault && local.key_vault_public ? {
     "erasure-key-vault" = {
       destination = "${azurerm_key_vault.erasure[0].name}.vault.azure.net"

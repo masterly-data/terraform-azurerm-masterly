@@ -285,22 +285,144 @@ check "postgres_connections_alert_has_a_limit" {
 
 # --- Diagnostic settings -> the install's Log Analytics workspace -------------------
 
+# The starter server's log carries a constraint violation's values in columns of its own, whatever
+# the server's log_error_verbosity (main.tf): Detail, DetailLog and Context. They can be master
+# data, and everyone who can read the workspace can read them, so they are emptied before the row
+# is stored. That takes three resources and an order:
+#
+#   1. the rule (postgres_log), a workspace transformation on the PGSQLServerLogs table;
+#   2. the link (postgres_log_link), which makes it the workspace's default rule. An unlinked rule
+#      transforms nothing;
+#   3. the diagnostic setting, last, so no row is sent before the rule is linked.
+#
+# That orders the calls. It does not wait for Azure, which can take some time to start applying a
+# newly linked rule; a row stored in that time would still have its values.
+#
+# On the way down the order is reversed: the setting goes, then postgres_log_unlink clears the
+# link, then the rule is deleted.
+#
+# Message and every other column pass unchanged. A failing statement's text is one of them, and it
+# still carries any literal value written into it.
+#
+# A workspace has one default rule. An install that creates this one replaces a rule linked to its
+# workspace by hand.
+resource "azurerm_monitor_data_collection_rule" "postgres_log" {
+  count = local.diag_postgres ? 1 : 0
+
+  name                = "dcr-${var.name_prefix}-postgres-log"
+  resource_group_name = azurerm_resource_group.aca.name
+  location            = var.location
+  kind                = "WorkspaceTransforms"
+  description         = "Empties the Detail, DetailLog and Context columns of PGSQLServerLogs before a row is stored: they carry the values of a constraint violation."
+
+  destinations {
+    log_analytics {
+      name                  = "workspace"
+      workspace_resource_id = module.logs.id
+    }
+  }
+
+  data_flow {
+    streams       = ["Microsoft-Table-PGSQLServerLogs"]
+    destinations  = ["workspace"]
+    transform_kql = "source | extend Detail = \"\", DetailLog = \"\", Context = \"\""
+  }
+
+  tags = local.tags
+}
+
+# The link is a property of the workspace. The rule needs the workspace's ID and the workspace the
+# rule's, so it cannot be set where the workspace is created; azapi reads the workspace, sets this
+# one property and writes it back. The azurerm workspace ignores the property
+# (modules/log-analytics-workspace), or its next plan would clear it.
+#
+# ignore_missing_property = false: a workspace that has lost the link plans a change here, which
+# sets it again. At the provider's default, true, a cleared link would go unnoticed.
+# ignore_casing, because Azure may return the ID in another letter case.
+resource "azapi_update_resource" "postgres_log_link" {
+  count = local.diag_postgres ? 1 : 0
+
+  type        = "Microsoft.OperationalInsights/workspaces@2025-07-01"
+  resource_id = module.logs.id
+
+  body = {
+    properties = {
+      defaultDataCollectionRuleResourceId = azurerm_monitor_data_collection_rule.postgres_log[0].id
+    }
+  }
+
+  ignore_casing           = true
+  ignore_missing_property = false
+
+  # A recreated rule has the ID it had before, so the body alone would show nothing to write, while
+  # postgres_log_unlink has cleared the link on the old rule's way out.
+  lifecycle {
+    replace_triggered_by = [azurerm_monitor_data_collection_rule.postgres_log[count.index].id]
+  }
+
+  # The whole module: its table settings are written to the same workspace.
+  depends_on = [module.logs]
+}
+
+# Destroying the link above changes nothing in Azure, and the workspace ignores the property, so
+# without this a workspace would keep pointing at a deleted rule once diagnostics are turned off.
+# It acts on destroy only: a PATCH (JSON merge patch) that clears that one property. It depends on
+# the rule, so it runs before the rule is deleted.
+resource "azapi_resource_action" "postgres_log_unlink" {
+  count = local.diag_postgres ? 1 : 0
+
+  type        = "Microsoft.OperationalInsights/workspaces@2025-07-01"
+  resource_id = module.logs.id
+  method      = "PATCH"
+  when        = "destroy"
+
+  body = {
+    properties = {
+      defaultDataCollectionRuleResourceId = null
+    }
+  }
+
+  depends_on = [
+    azurerm_monitor_data_collection_rule.postgres_log,
+    azapi_update_resource.postgres_log_link,
+  ]
+
+  lifecycle {
+    replace_triggered_by = [azurerm_monitor_data_collection_rule.postgres_log[count.index].id]
+  }
+}
+
 resource "azurerm_monitor_diagnostic_setting" "postgres" {
   count = local.diag_postgres ? 1 : 0
 
   name                       = "diag-${var.name_prefix}-postgres"
   target_resource_id         = azurerm_postgresql_flexible_server.this[0].id
   log_analytics_workspace_id = module.logs.id
+  # PGSQLServerLogs, the table the rule above transforms. Without it the log lands in the shared
+  # AzureDiagnostics table, values included.
+  log_analytics_destination_type = "Dedicated"
 
-  # The server's own log, which the diagnostic bundle reads (AzureDiagnostics, Category ==
-  # "PostgreSQLLogs"); main.tf sets what that log may carry. The session, Query Store, table
-  # and transaction categories are not sent: Query Store runtime carries query text, and
-  # nothing in this module or the bundle reads any of them.
+  # The server's own log, which the diagnostic bundle reads (PGSQLServerLogs); main.tf sets what
+  # the server writes to it. The session, Query Store, table and transaction categories are not
+  # sent: Query Store runtime carries query text, and nothing in this module or the bundle reads
+  # any of them.
   enabled_log {
     category = "PostgreSQLLogs"
   }
   enabled_metric {
     category = "AllMetrics"
+  }
+
+  # Created after the link, and deleted before the link is cleared.
+  depends_on = [
+    azapi_update_resource.postgres_log_link,
+    azapi_resource_action.postgres_log_unlink,
+  ]
+
+  # While a rule is being recreated the workspace has none, so the setting is recreated around it:
+  # rows are not sent in between, instead of being stored with their values.
+  lifecycle {
+    replace_triggered_by = [azurerm_monitor_data_collection_rule.postgres_log[count.index].id]
   }
 }
 

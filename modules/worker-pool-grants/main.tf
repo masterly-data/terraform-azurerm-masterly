@@ -3,9 +3,11 @@
 # subscription. No pool gets the app secrets role, Key Vault Secrets Officer or Crypto Officer, or the
 # signing key reader, audit head reader or delivery secrets writer roles. Only the integration pool
 # gets the delivery secrets reader role; the core pool gets nothing on the delivery vault (ADR 0120
-# §6). On the Service Bus binding a pool receives and scales on its own queues alone (its
-# continuous_worker queue and, with its run_to_completion job, its run_to_completion queue), and
-# publishes at namespace scope (ADR 0102 §1, A2, A3).
+# §6). On the erasure vault the core pool gets the signing keys role and the integration pool the
+# erasure secret reader role (getSecret alone), and nothing else. On the Service Bus binding a pool
+# receives and scales on its own queues alone (its continuous_worker queue and, with its
+# run_to_completion job, its run_to_completion queue), and publishes at namespace scope (ADR 0102
+# §1, A2, A3).
 
 # Image pull, as acr_pull_workers (identity.tf): the app's registry block pulls as its first
 # identity, the pool's own, unless registry_identity_id is set.
@@ -28,10 +30,10 @@ resource "azurerm_role_assignment" "kv_secrets_user" {
   condition_version    = "2.0"
 }
 
-# The core pool's signing keys grants, as kv_signing_keys_workers and audit_kv_signing_keys_workers
-# (keyvault.tf). On the main vault this role reaches every key and secret in it, setSecret included,
-# until the erasure names move to a vault of their own, except the install-* secrets other than the
-# pool's own, which its condition keeps it off.
+# The core pool's signing keys grants, as kv_signing_keys_workers, audit_kv_signing_keys_workers and
+# erasure_kv_signing_keys_workers (keyvault.tf). On the main vault this role reaches every key and
+# secret in it, setSecret included, except the install-* secrets other than the pool's own, which its
+# condition keeps it off. That grant stays until an application release reads the erasure vault.
 resource "azurerm_role_assignment" "kv_signing_keys" {
   count = var.signing_keys ? 1 : 0
 
@@ -46,6 +48,17 @@ resource "azurerm_role_assignment" "audit_kv_signing_keys" {
   count = var.signing_keys ? 1 : 0
 
   scope              = var.audit_key_vault_id
+  role_definition_id = var.signing_keys_role_definition_id
+  principal_id       = var.principal_id
+}
+
+# On the erasure vault, for the erasure job. Whoever holds this role there can sign an erasure
+# listing, replace the suppression key or move the mark, so no other pool gets it. No condition: the
+# vault holds no install-* names.
+resource "azurerm_role_assignment" "erasure_kv_signing_keys" {
+  count = var.signing_keys ? 1 : 0
+
+  scope              = var.erasure_key_vault_id
   role_definition_id = var.signing_keys_role_definition_id
   principal_id       = var.principal_id
 }
@@ -67,6 +80,17 @@ resource "azurerm_role_assignment" "delivery_kv_reader" {
 
   scope              = var.delivery_key_vault_id
   role_definition_id = var.delivery_reader_role_definition_id
+  principal_id       = var.principal_id
+}
+
+# The integration pool reads the suppression key and the mark, for the suppression check, as
+# erasure_kv_secret_reader does for ca-api (keyvault.tf): getSecret alone, on the erasure vault
+# alone. No key right and no write there.
+resource "azurerm_role_assignment" "erasure_kv_secret_reader" {
+  count = var.erasure_secret_reader ? 1 : 0
+
+  scope              = var.erasure_key_vault_id
+  role_definition_id = var.erasure_secret_reader_role_definition_id
   principal_id       = var.principal_id
 }
 

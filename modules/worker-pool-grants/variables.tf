@@ -45,7 +45,7 @@ variable "signing_keys_condition" {
 
 variable "signing_keys" {
   type        = bool
-  description = "Grant the signing keys role on the main vault and on the audit vault. The root sets it for the core pool alone."
+  description = "Grant the signing keys role on the main vault, on the audit vault and on the erasure vault. The root sets it for the core pool alone."
 }
 
 variable "signing_keys_role_definition_id" {
@@ -58,6 +58,23 @@ variable "audit_key_vault_id" {
   type        = string
   default     = null
   description = "Resource id of the audit Key Vault. Read only with signing_keys."
+}
+
+variable "erasure_key_vault_id" {
+  type        = string
+  default     = null
+  description = "Resource id of the erasure Key Vault. Read only with signing_keys or erasure_secret_reader."
+}
+
+variable "erasure_secret_reader" {
+  type        = bool
+  description = "Grant the erasure secret reader role (getSecret alone: the suppression key and the mark) on the erasure vault. The root sets it for the integration pool alone."
+}
+
+variable "erasure_secret_reader_role_definition_id" {
+  type        = string
+  default     = null
+  description = "Role definition resource id of the install's erasure secret reader role (azurerm_role_definition.erasure_secret_reader). Read only with erasure_secret_reader."
 }
 
 variable "acs_email" {

@@ -13,15 +13,15 @@
   its purge protection is irreversible. The protection takes effect only once an application
   release reads `MASTERLY_ERASURE_KEYVAULT_URL` and moves the erasure names there. Until then, the
   erasure names remain in the main vault under its existing grants.
-- Three grants on the erasure vault and no others: `id-<prefix>-workers` holds `Masterly signing
-  keys` (create, read and sign keys; get and set secrets), and `id-<prefix>-apps` holds `Masterly
-  signing key reader` (`keys/read`) and a new role, `Masterly erasure secret reader`
-  (`secrets/getSecret/action` alone), defined on and assignable within the data resource group and
-  named with the install suffix. `ca-api`'s identity never holds the signing keys role there: with
-  the vault `ca-workers` always runs as its own identity, and the plan refuses the vault without a
-  workers process. With `worker_pools`, no pool is granted on the erasure vault in this release; the
-  core pool's grant there comes in a later one. No other principal and no built-in role is granted
-  there, and Terraform writes nothing into it.
+- Without `worker_pools`, three grants on the erasure vault and no others: `id-<prefix>-workers`
+  holds `Masterly signing keys` (create, read and sign keys; get and set secrets), and
+  `id-<prefix>-apps` holds `Masterly signing key reader` (`keys/read`) and a new role, `Masterly
+  erasure secret reader` (`secrets/getSecret/action` alone), defined on and assignable within the
+  data resource group and named with the install suffix. `ca-api`'s identity never holds the signing
+  keys role there: with the vault `ca-workers` always runs as its own identity, and the plan refuses
+  the vault without a workers process. With `worker_pools`, the core and integration pools hold a role there instead of
+  `id-<prefix>-workers` (the entry on the worker pools' erasure vault grants). No other principal and
+  no built-in role is granted there, and Terraform writes nothing into it.
 - `MASTERLY_ERASURE_KEYVAULT_URL` on `ca-api`, `ca-workers` and the worker pools (`RUNTIME_ENV.json`
   lists it, and the diagnostic bundle copies its value), never on `ca-frontend` or `caj-migrate`,
   and the output `erasure_key_vault_uri` (null with the vault off).
@@ -29,7 +29,7 @@
   until an application release reads the erasure vault. Creating the new role needs
   `Microsoft.Authorization/roleDefinitions/write` on the data resource group, as the existing ones
   do. Migration: none; with `enable_key_vault` an install's plan adds the vault, its endpoint and
-  diagnostic setting, the role and the three grants. Moving the erasure keys and secrets of a live
+  diagnostic setting, the role and the grants. Moving the erasure keys and secrets of a live
   install into the new vault is a step for whoever operates it, once a supporting application
   release is out; back the new vault up as the main one ("Erasure keys belong in your secret
   backup" in the README).
