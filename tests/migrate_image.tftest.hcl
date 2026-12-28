@@ -119,3 +119,75 @@ run "migrate_job_keeps_the_image_cd_owns" {
     error_message = "The start action's replace trigger must still follow the resolved api image."
   }
 }
+
+# ca-serve's roles (migrate.tf, migrate_serve_roles), on "entra": the job never alters a role that
+# exists, so the role names and the object ids it is given must not change between two applies with
+# the same inputs. The first apply records them; the second must pass the job the same ones. A
+# mock never replaces a resource (tests/README.md), so this shows what Terraform passes from state,
+# not that Azure keeps an identity: only a live plan shows a replacement.
+run "migrate_serve_roles_reach_the_job" {
+  command = apply
+
+  variables {
+    api_image     = "masterly.azurecr.io/release/api:v0.146.0"
+    serve_image   = "masterly.azurecr.io/release/serve:v0.146.0"
+    database_auth = "entra"
+  }
+
+  plan_options {
+    target = [
+      azurerm_container_app_job.migrate,
+      terraform_data.migrate_image,
+    ]
+  }
+
+  assert {
+    condition = (
+      one([for e in azurerm_container_app_job.migrate[0].template[0].container[0].env : e.value if e.name == "MASTERLY_MIGRATE_SERVE_ROLE"]) == "masterly_serve" &&
+      one([for e in azurerm_container_app_job.migrate[0].template[0].container[0].env : e.value if e.name == "MASTERLY_MIGRATE_SERVE_AUDIT_ROLE"]) == "masterly_serve_audit" &&
+      one([for e in azurerm_container_app_job.migrate[0].template[0].container[0].env : e.value if e.name == "MASTERLY_MIGRATE_SERVE_ROLE_OBJECT_ID"]) == module.serve_identity[0].principal_id &&
+      one([for e in azurerm_container_app_job.migrate[0].template[0].container[0].env : e.value if e.name == "MASTERLY_MIGRATE_SERVE_AUDIT_ROLE_OBJECT_ID"]) == module.serve_audit_identity[0].principal_id &&
+      output.serve_identity_principal_id == module.serve_identity[0].principal_id &&
+      output.serve_audit_identity_principal_id == module.serve_audit_identity[0].principal_id
+    )
+    error_message = "With ca-serve's roles on entra the job must get masterly_serve and masterly_serve_audit with id-<prefix>-serve's and id-<prefix>-serve-audit's object ids."
+  }
+}
+
+run "migrate_serve_roles_are_unchanged_on_a_second_apply" {
+  command = apply
+
+  variables {
+    api_image     = "masterly.azurecr.io/release/api:v0.146.0"
+    serve_image   = "masterly.azurecr.io/release/serve:v0.146.0"
+    database_auth = "entra"
+  }
+
+  plan_options {
+    target = [
+      azurerm_container_app_job.migrate,
+      terraform_data.migrate_image,
+    ]
+  }
+
+  assert {
+    condition = (
+      one([for e in azurerm_container_app_job.migrate[0].template[0].container[0].env : e.value if e.name == "MASTERLY_MIGRATE_SERVE_ROLE"]) == "masterly_serve" &&
+      one([for e in azurerm_container_app_job.migrate[0].template[0].container[0].env : e.value if e.name == "MASTERLY_MIGRATE_SERVE_AUDIT_ROLE"]) == "masterly_serve_audit" &&
+      one([for e in azurerm_container_app_job.migrate[0].template[0].container[0].env : e.value if e.name == "MASTERLY_MIGRATE_SERVE_ROLE_OBJECT_ID"]) == run.migrate_serve_roles_reach_the_job.serve_identity_principal_id &&
+      output.serve_identity_principal_id == run.migrate_serve_roles_reach_the_job.serve_identity_principal_id &&
+      one([for e in azurerm_container_app_job.migrate[0].template[0].container[0].env : e.value if e.name == "MASTERLY_MIGRATE_SERVE_AUDIT_ROLE_OBJECT_ID"]) == run.migrate_serve_roles_reach_the_job.serve_audit_identity_principal_id &&
+      output.serve_audit_identity_principal_id == run.migrate_serve_roles_reach_the_job.serve_audit_identity_principal_id
+    )
+    error_message = "A second apply with the same inputs must pass the job the same serve role names and the same object ids as the first."
+  }
+
+  # The identities' names, and so the identities, are fixed by the prefix alone.
+  assert {
+    condition = (
+      strcontains(regex("(?s)module \"serve_identity\" \\{.*?\\n\\}", file("${path.module}/identity.tf")), "name                = \"id-$${var.name_prefix}-serve\"") &&
+      strcontains(regex("(?s)module \"serve_audit_identity\" \\{.*?\\n\\}", file("${path.module}/identity.tf")), "name                = \"id-$${var.name_prefix}-serve-audit\"")
+    )
+    error_message = "id-<prefix>-serve and id-<prefix>-serve-audit must be named from the prefix alone, so the same inputs never rename (and replace) either."
+  }
+}

@@ -205,6 +205,12 @@ override_module {
   outputs = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-aca/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-masterly-serve", principal_id = "5e5e5e5e-5e5e-5e5e-5e5e-5e5e5e5e5e5e", client_id = "5e5e5e5e-5e5e-5e5e-5e5e-cccccccccccc", tenant_id = "00000000-0000-0000-0000-000000000000", name = "id-masterly-serve" }
 }
 
+# ca-serve's audit identity, created with ca-serve's roles on database_auth = "entra" (identity.tf).
+override_module {
+  target  = module.serve_audit_identity
+  outputs = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-aca/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-masterly-serve-audit", principal_id = "5a5a5a5a-5a5a-5a5a-5a5a-5a5a5a5a5a5a", client_id = "5a5a5a5a-5a5a-5a5a-5a5a-cccccccccccc", tenant_id = "00000000-0000-0000-0000-000000000000", name = "id-masterly-serve-audit" }
+}
+
 override_module {
   target  = module.frontend_certificate_identity
   outputs = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-masterly-aca/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-masterly-frontend-cert", principal_id = "cccccccc-cccc-cccc-cccc-cccccccccccc", client_id = "cccccccc-cccc-cccc-cccc-dddddddddddd", tenant_id = "00000000-0000-0000-0000-000000000000", name = "id-masterly-frontend-cert" }
@@ -817,7 +823,10 @@ run "erasure_vault_no_other_principal" {
     # Derived from frontend_custom_domain's hostname.
     oidc_redirect_uri = null
     serve_image       = "masterly.azurecr.io/release/serve:v0.138.0"
-    edge              = { image = "masterly.azurecr.io/mirror/envoy:v1.40.2@sha256:1111111111111111111111111111111111111111111111111111111111111111" }
+    # ca-serve with migrations = "job" on the starter server needs the api image whose migrate job
+    # creates ca-serve's roles (identity.tf, api_image_input_floors).
+    api_image = "masterly.azurecr.io/release/api:v0.146.0"
+    edge      = { image = "masterly.azurecr.io/mirror/envoy:v1.40.2@sha256:1111111111111111111111111111111111111111111111111111111111111111" }
     frontend_custom_domain = {
       hostname                        = "masterly.example.com"
       certificate_key_vault_secret_id = "https://kv-customer-certs.vault.azure.net/secrets/masterly-example-com"
